@@ -1,0 +1,169 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Sidecar design tokens</title>
+<!-- View it served, so the icon sprite loads: `python3 -m http.server -d . 8000` from the repo root, then
+     open http://localhost:8000/design/preview.html. It reads the real stylesheets and sprite. -->
+<link rel="stylesheet" href="../crates/sidecar-web/static/tokens.css">
+<link rel="stylesheet" href="../crates/sidecar-web/static/sidecar.css">
+<style>
+  main { max-width: var(--sc-size-content-max); margin: 0 auto; padding: var(--sc-space-6); display: grid; gap: var(--sc-space-6); }
+  .top { display: flex; justify-content: space-between; align-items: center; gap: var(--sc-space-4); }
+  .grid { display: grid; gap: var(--sc-space-3); grid-template-columns: repeat(auto-fill, minmax(10rem, 1fr)); }
+  .swatch { border: var(--sc-border-width-thin) solid var(--sc-color-border); border-radius: var(--sc-radius-md); overflow: hidden; font-size: var(--sc-font-size-sm); }
+  .swatch div:first-child { height: 3rem; }
+  .swatch div:last-child { padding: var(--sc-space-2); background: var(--sc-color-surface); font-family: var(--sc-font-family-mono); font-size: var(--sc-font-size-xs); }
+  .row { display: flex; flex-wrap: wrap; gap: var(--sc-space-3); align-items: center; }
+  .space { display: flex; align-items: center; gap: var(--sc-space-3); font-family: var(--sc-font-family-mono); font-size: var(--sc-font-size-xs); }
+  .space span:first-child { width: 5rem; }
+  .space i { display: block; height: var(--sc-space-3); background: var(--sc-color-accent); border-radius: 2px; }
+  .radius { width: 4rem; height: 3rem; border: var(--sc-border-width-thick) solid var(--sc-color-accent); background: var(--sc-color-accent-subtle); display: grid; place-items: center; font-size: var(--sc-font-size-xs); }
+  .icons { display: grid; gap: var(--sc-space-2); grid-template-columns: repeat(auto-fill, minmax(9rem, 1fr)); }
+  .ic { display: flex; align-items: center; gap: var(--sc-space-2); font-size: var(--sc-font-size-sm); color: var(--sc-color-text-muted); }
+  .ic .sc-icon { color: var(--sc-color-text); }
+  .float { background: var(--sc-color-surface-raised); padding: var(--sc-space-4); border-radius: var(--sc-radius-lg); }
+</style>
+</head>
+<body>
+<main>
+  <div class="top">
+    <h1 style="font-size: var(--sc-font-size-2xl)">Sidecar design tokens</h1>
+    <div class="row">
+    <select id="palette" class="sc-input" aria-label="Theme" style="width:auto"></select>
+    <select id="density" class="sc-input" aria-label="Density" style="width:auto">
+      <option value="dense">Dense</option><option value="standard" selected>Standard</option><option value="comfy">Comfy</option>
+    </select>
+    <div class="row" role="group" aria-label="Mode">
+      <button class="sc-btn" type="button" data-set="">System</button>
+      <button class="sc-btn" type="button" data-set="light">Light</button>
+      <button class="sc-btn" type="button" data-set="dark">Dark</button>
+    </div>
+    </div>
+  </div>
+
+  <section class="sc-card">
+    <div class="sc-card-header"><h2>Colour</h2><span class="sc-meta">--sc-color-*</span></div>
+    <div class="grid" id="colors"></div>
+  </section>
+
+  <section class="sc-card">
+    <div class="sc-card-header"><h2>Type roles</h2><span class="sc-meta">--sc-type-* · .sc-text-*</span></div>
+    <p class="sc-text-display" style="margin:0">Display · 32 · big numbers</p>
+    <p class="sc-text-title" style="margin:0">Title · 22 · page titles</p>
+    <p class="sc-text-heading" style="margin:0">Heading · 17 · section and status values</p>
+    <p class="sc-text-subheading" style="margin:0">Subheading · 14 · card titles</p>
+    <p class="sc-text-stat" style="margin:0">Stat · 24 · metrics 1,284</p>
+    <p class="sc-text-body" style="margin:0">Body · 14 · notes, settings, paragraphs</p>
+    <p class="sc-text-body-sm" style="margin:0">Body small · 13 · rows, details</p>
+    <p class="sc-text-label" style="margin:0">Label · 13 · buttons, field labels, nav</p>
+    <p class="sc-text-caption" style="margin:0">Caption · 12 · metadata, hints</p>
+    <p class="sc-text-overline" style="margin:0">Overline · 11 · section labels</p>
+    <p style="margin-top: var(--sc-space-3)"><code>mono · 100.64.0.7 · sidecar.local</code></p>
+  </section>
+
+  <section class="sc-card">
+    <div class="sc-card-header"><h2>Components</h2><span class="sc-meta">sidecar.css</span></div>
+    <div class="row" style="margin-bottom: var(--sc-space-4)">
+      <button class="sc-btn sc-btn--primary" type="button"><svg class="sc-icon"><use href="../crates/sidecar-web/static/icons.svg#house"/></svg>Connect to home</button>
+      <button class="sc-btn" type="button"><svg class="sc-icon"><use href="../crates/sidecar-web/static/icons.svg#refresh-cw"/></svg>Scan again</button>
+      <button class="sc-btn sc-btn--outline" type="button">Outline</button>
+      <button class="sc-btn sc-btn--icon" type="button" aria-label="More"><svg class="sc-icon"><use href="../crates/sidecar-web/static/icons.svg#ellipsis"/></svg></button>
+      <button class="sc-btn sc-btn--quiet" type="button">Cancel</button>
+      <button class="sc-btn sc-btn--danger" type="button">Forget network</button>
+      <button class="sc-btn" type="button" disabled>Disabled</button>
+    </div>
+    <div class="row" style="margin-bottom: var(--sc-space-4)">
+      <span class="sc-tag">Default</span><span class="sc-tag sc-tag--accent">Pinned</span>
+      <span class="sc-tag sc-tag--ok">Connected</span><span class="sc-tag sc-tag--warn">Needs sign-in</span>
+      <span class="sc-tag sc-tag--bad">Offline</span><span class="sc-tag sc-tag--info">On host</span>
+    </div>
+    <div class="row" style="margin-bottom: var(--sc-space-4)">
+      <span class="sc-status sc-status--ok">Online</span><span class="sc-status sc-status--warn">Degraded</span>
+      <span class="sc-status sc-status--bad">Offline</span><span class="sc-status">Unknown</span>
+    </div>
+    <div class="sc-field">
+      <label for="ssid">Network name</label>
+      <input id="ssid" class="sc-input" value="Hotel-Guest">
+      <span class="sc-hint">Exactly as it appears in the hotel's instructions.</span>
+    </div>
+    <p class="sc-notice sc-notice--warn"><svg class="sc-icon"><use href="../crates/sidecar-web/static/icons.svg#triangle-alert"/></svg>Tailscale needs you to sign in again.</p>
+    <p class="sc-notice sc-notice--bad"><svg class="sc-icon"><use href="../crates/sidecar-web/static/icons.svg#circle-x"/></svg>The helper is not running. Restart Sidecar to fix it.</p>
+    <ul class="sc-list">
+      <li><span class="sc-row-main"><svg class="sc-icon"><use href="../crates/sidecar-web/static/icons.svg#wifi"/></svg><span class="sc-truncate">Home-5G</span><span class="sc-tag sc-tag--ok">Connected</span></span><span class="sc-meta">WPA3 · 5 GHz · 82%</span></li>
+      <li><span class="sc-row-main"><svg class="sc-icon"><use href="../crates/sidecar-web/static/icons.svg#wifi"/></svg><span class="sc-truncate">CoffeeShop</span></span><span class="sc-meta">Open · 2.4 GHz · 40%</span></li>
+    </ul>
+  </section>
+
+  <section class="sc-card">
+    <div class="sc-card-header"><h2>Icons</h2><span class="sc-meta">Lucide · design/icons.json</span></div>
+    <div class="icons"><div class="ic"><svg class="sc-icon sc-icon--md"><use href="../crates/sidecar-web/static/icons.svg#layout-dashboard"/></svg><span>layout-dashboard</span></div><div class="ic"><svg class="sc-icon sc-icon--md"><use href="../crates/sidecar-web/static/icons.svg#notebook-pen"/></svg><span>notebook-pen</span></div><div class="ic"><svg class="sc-icon sc-icon--md"><use href="../crates/sidecar-web/static/icons.svg#folder"/></svg><span>folder</span></div><div class="ic"><svg class="sc-icon sc-icon--md"><use href="../crates/sidecar-web/static/icons.svg#network"/></svg><span>network</span></div><div class="ic"><svg class="sc-icon sc-icon--md"><use href="../crates/sidecar-web/static/icons.svg#laptop"/></svg><span>laptop</span></div><div class="ic"><svg class="sc-icon sc-icon--md"><use href="../crates/sidecar-web/static/icons.svg#settings"/></svg><span>settings</span></div><div class="ic"><svg class="sc-icon sc-icon--md"><use href="../crates/sidecar-web/static/icons.svg#wifi"/></svg><span>wifi</span></div><div class="ic"><svg class="sc-icon sc-icon--md"><use href="../crates/sidecar-web/static/icons.svg#wifi-off"/></svg><span>wifi-off</span></div><div class="ic"><svg class="sc-icon sc-icon--md"><use href="../crates/sidecar-web/static/icons.svg#lock"/></svg><span>lock</span></div><div class="ic"><svg class="sc-icon sc-icon--md"><use href="../crates/sidecar-web/static/icons.svg#lock-open"/></svg><span>lock-open</span></div><div class="ic"><svg class="sc-icon sc-icon--md"><use href="../crates/sidecar-web/static/icons.svg#globe"/></svg><span>globe</span></div><div class="ic"><svg class="sc-icon sc-icon--md"><use href="../crates/sidecar-web/static/icons.svg#house"/></svg><span>house</span></div><div class="ic"><svg class="sc-icon sc-icon--md"><use href="../crates/sidecar-web/static/icons.svg#server"/></svg><span>server</span></div><div class="ic"><svg class="sc-icon sc-icon--md"><use href="../crates/sidecar-web/static/icons.svg#shield-check"/></svg><span>shield-check</span></div><div class="ic"><svg class="sc-icon sc-icon--md"><use href="../crates/sidecar-web/static/icons.svg#refresh-cw"/></svg><span>refresh-cw</span></div><div class="ic"><svg class="sc-icon sc-icon--md"><use href="../crates/sidecar-web/static/icons.svg#log-out"/></svg><span>log-out</span></div><div class="ic"><svg class="sc-icon sc-icon--md"><use href="../crates/sidecar-web/static/icons.svg#user"/></svg><span>user</span></div><div class="ic"><svg class="sc-icon sc-icon--md"><use href="../crates/sidecar-web/static/icons.svg#search"/></svg><span>search</span></div><div class="ic"><svg class="sc-icon sc-icon--md"><use href="../crates/sidecar-web/static/icons.svg#plus"/></svg><span>plus</span></div><div class="ic"><svg class="sc-icon sc-icon--md"><use href="../crates/sidecar-web/static/icons.svg#x"/></svg><span>x</span></div><div class="ic"><svg class="sc-icon sc-icon--md"><use href="../crates/sidecar-web/static/icons.svg#check"/></svg><span>check</span></div><div class="ic"><svg class="sc-icon sc-icon--md"><use href="../crates/sidecar-web/static/icons.svg#chevron-right"/></svg><span>chevron-right</span></div><div class="ic"><svg class="sc-icon sc-icon--md"><use href="../crates/sidecar-web/static/icons.svg#chevron-down"/></svg><span>chevron-down</span></div><div class="ic"><svg class="sc-icon sc-icon--md"><use href="../crates/sidecar-web/static/icons.svg#ellipsis"/></svg><span>ellipsis</span></div><div class="ic"><svg class="sc-icon sc-icon--md"><use href="../crates/sidecar-web/static/icons.svg#external-link"/></svg><span>external-link</span></div><div class="ic"><svg class="sc-icon sc-icon--md"><use href="../crates/sidecar-web/static/icons.svg#copy"/></svg><span>copy</span></div><div class="ic"><svg class="sc-icon sc-icon--md"><use href="../crates/sidecar-web/static/icons.svg#clipboard"/></svg><span>clipboard</span></div><div class="ic"><svg class="sc-icon sc-icon--md"><use href="../crates/sidecar-web/static/icons.svg#printer"/></svg><span>printer</span></div><div class="ic"><svg class="sc-icon sc-icon--md"><use href="../crates/sidecar-web/static/icons.svg#download"/></svg><span>download</span></div><div class="ic"><svg class="sc-icon sc-icon--md"><use href="../crates/sidecar-web/static/icons.svg#upload"/></svg><span>upload</span></div><div class="ic"><svg class="sc-icon sc-icon--md"><use href="../crates/sidecar-web/static/icons.svg#circle-check"/></svg><span>circle-check</span></div><div class="ic"><svg class="sc-icon sc-icon--md"><use href="../crates/sidecar-web/static/icons.svg#triangle-alert"/></svg><span>triangle-alert</span></div><div class="ic"><svg class="sc-icon sc-icon--md"><use href="../crates/sidecar-web/static/icons.svg#circle-x"/></svg><span>circle-x</span></div><div class="ic"><svg class="sc-icon sc-icon--md"><use href="../crates/sidecar-web/static/icons.svg#info"/></svg><span>info</span></div><div class="ic"><svg class="sc-icon sc-icon--md"><use href="../crates/sidecar-web/static/icons.svg#cpu"/></svg><span>cpu</span></div><div class="ic"><svg class="sc-icon sc-icon--md"><use href="../crates/sidecar-web/static/icons.svg#hard-drive"/></svg><span>hard-drive</span></div><div class="ic"><svg class="sc-icon sc-icon--md"><use href="../crates/sidecar-web/static/icons.svg#memory-stick"/></svg><span>memory-stick</span></div><div class="ic"><svg class="sc-icon sc-icon--md"><use href="../crates/sidecar-web/static/icons.svg#thermometer"/></svg><span>thermometer</span></div><div class="ic"><svg class="sc-icon sc-icon--md"><use href="../crates/sidecar-web/static/icons.svg#usb"/></svg><span>usb</span></div><div class="ic"><svg class="sc-icon sc-icon--md"><use href="../crates/sidecar-web/static/icons.svg#plug"/></svg><span>plug</span></div><div class="ic"><svg class="sc-icon sc-icon--md"><use href="../crates/sidecar-web/static/icons.svg#monitor-smartphone"/></svg><span>monitor-smartphone</span></div><div class="ic"><svg class="sc-icon sc-icon--md"><use href="../crates/sidecar-web/static/icons.svg#sun"/></svg><span>sun</span></div><div class="ic"><svg class="sc-icon sc-icon--md"><use href="../crates/sidecar-web/static/icons.svg#moon"/></svg><span>moon</span></div><div class="ic"><svg class="sc-icon sc-icon--md"><use href="../crates/sidecar-web/static/icons.svg#menu"/></svg><span>menu</span></div><div class="ic"><svg class="sc-icon sc-icon--md"><use href="../crates/sidecar-web/static/icons.svg#panel-left"/></svg><span>panel-left</span></div></div>
+  </section>
+
+  <section class="sc-card">
+    <div class="sc-card-header"><h2>Space, radius, elevation</h2></div>
+    <div id="space" style="display:grid; gap: var(--sc-space-2); margin-bottom: var(--sc-space-5)"></div>
+    <div class="row" style="margin-bottom: var(--sc-space-5)">
+      <div class="radius" style="border-radius: var(--sc-radius-sm)">sm</div>
+      <div class="radius" style="border-radius: var(--sc-radius-md)">md</div>
+      <div class="radius" style="border-radius: var(--sc-radius-lg)">lg</div>
+      <div class="radius" style="border-radius: var(--sc-radius-xl)">xl</div>
+      <div class="radius" style="border-radius: var(--sc-radius-pill)">pill</div>
+    </div>
+    <div class="row">
+      <div class="float" style="box-shadow: var(--sc-shadow-raised)">shadow-raised · menus</div>
+      <div class="float" style="box-shadow: var(--sc-shadow-overlay)">shadow-overlay · dialogs</div>
+    </div>
+  </section>
+</main>
+<script>
+const COLORS = ["bg","surface","surface-raised","surface-sunken","surface-hover","surface-selected",
+  "border","border-subtle","border-control","text","text-muted","text-disabled",
+  "accent","accent-hover","accent-fill","accent-fill-hover","accent-subtle","on-accent","focus-ring","neutral-dot",
+  "ok","ok-subtle","warn","warn-subtle","bad","bad-subtle","info","info-subtle"];
+const grid = document.getElementById("colors");
+function paint() {
+  const cs = getComputedStyle(document.documentElement);
+  grid.replaceChildren(...COLORS.map(n => {
+    const s = document.createElement("div"); s.className = "swatch";
+    const c = document.createElement("div"); c.style.background = `var(--sc-color-${n})`;
+    const l = document.createElement("div");
+    l.textContent = `${n} ${cs.getPropertyValue("--sc-color-" + n).trim()}`;
+    s.append(c, l); return s;
+  }));
+}
+const space = document.getElementById("space");
+for (const k of ["1","2","3","4","5","6","8","10","12","16"]) {
+  const r = document.createElement("div"); r.className = "space";
+  const a = document.createElement("span"); a.textContent = `space-${k}`;
+  const b = document.createElement("i"); b.style.width = `var(--sc-space-${k})`;
+  r.append(a, b); space.append(r);
+}
+for (const b of document.querySelectorAll("[data-set]")) b.addEventListener("click", () => {
+  if (b.dataset.set) document.documentElement.dataset.theme = b.dataset.set;
+  else delete document.documentElement.dataset.theme;
+  paint();
+});
+const params = new URLSearchParams(location.search);
+const q = params.get("theme");
+if (q) document.documentElement.dataset.theme = q;
+const sel = document.getElementById("palette");
+fetch("../crates/sidecar-web/static/themes.json").then((r) => r.json()).then((list) => {
+  for (const t of list) { const o = document.createElement("option"); o.value = t.id; o.textContent = t.label; sel.append(o); }
+  sel.value = params.get("palette") || "sidecar";
+  sel.dispatchEvent(new Event("change"));
+});
+document.getElementById("density").addEventListener("change", (e) => {
+  if (e.target.value === "standard") delete document.documentElement.dataset.density;
+  else document.documentElement.dataset.density = e.target.value;
+});
+sel.addEventListener("change", () => {
+  if (sel.value === "sidecar") delete document.documentElement.dataset.palette;
+  else document.documentElement.dataset.palette = sel.value;
+  paint();
+});
+paint();
+</script>
+</body>
+</html>

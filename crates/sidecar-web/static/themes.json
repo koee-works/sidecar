@@ -1,0 +1,74 @@
+[
+  {
+    "id": "sidecar",
+    "label": "Sidecar",
+    "swatches": {
+      "light": [
+        "#f4f5f6",
+        "#ffffff",
+        "#005fe0",
+        "#1c1e21"
+      ],
+      "dark": [
+        "#131416",
+        "#1c1e21",
+        "#4797ff",
+        "#f9fafa"
+      ]
+    }
+  },
+  {
+    "id": "gruvbox",
+    "label": "Gruvbox",
+    "swatches": {
+      "light": [
+        "#f2e5bc",
+        "#fbf1c7",
+        "#a83803",
+        "#3c3836"
+      ],
+      "dark": [
+        "#1d2021",
+        "#282828",
+        "#fe8019",
+        "#ebdbb2"
+      ]
+    }
+  },
+  {
+    "id": "nord",
+    "label": "Nord",
+    "swatches": {
+      "light": [
+        "#e5e9f0",
+        "#eceff4",
+        "#436184",
+        "#2e3440"
+      ],
+      "dark": [
+        "#2e3440",
+        "#3b4252",
+        "#a2cddb",
+        "#eceff4"
+      ]
+    }
+  },
+  {
+    "id": "catppuccin",
+    "label": "Catppuccin",
+    "swatches": {
+      "light": [
+        "#e6e9ef",
+        "#eff1f5",
+        "#7933d3",
+        "#4c4f69"
+      ],
+      "dark": [
+        "#181825",
+        "#1e1e2e",
+        "#cba6f7",
+        "#cdd6f4"
+      ]
+    }
+  }
+]

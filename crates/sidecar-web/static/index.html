@@ -4,10 +4,13 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Sidecar</title>
-<meta name="theme-color" content="#2c6a5a">
+<meta name="theme-color" content="#005fe0">
 <link rel="manifest" href="/manifest.webmanifest">
 <link rel="icon" href="/assets/icon.svg" type="image/svg+xml">
 <link rel="apple-touch-icon" href="/assets/apple-touch-icon.png">
+<script src="/assets/theme.js"></script>
+<link rel="stylesheet" href="/assets/tokens.css">
+<link rel="stylesheet" href="/assets/sidecar.css">
 <link rel="stylesheet" href="/assets/app.css">
 <script src="/assets/app.js" defer></script>
 </head>
@@ -15,20 +18,21 @@
 <a class="skip" href="#main">Skip to content</a>
 <div class="shell">
   <aside class="sidebar">
-    <div class="brand"><span class="brand-mark" aria-hidden="true"></span>Sidecar</div>
+    <div class="brand"><span class="brand-mark" aria-hidden="true"><svg class="sc-icon" aria-hidden="true"><use href="/assets/icons.svg#usb"/></svg></span>Sidecar</div>
     <nav aria-label="Main">
-      <a href="#/" data-route="home">Home</a>
-      <a href="#/notes" data-route="notes">Notes</a>
-      <a href="#/network" data-route="network">Network</a>
-      <a href="#/settings" data-route="settings">Settings</a>
+      <a href="#/" data-route="home"><svg class="sc-icon sc-icon--md" aria-hidden="true"><use href="/assets/icons.svg#layout-dashboard"/></svg><span>Home</span></a>
+      <a href="#/notes" data-route="notes"><svg class="sc-icon sc-icon--md" aria-hidden="true"><use href="/assets/icons.svg#notebook-pen"/></svg><span>Notes</span></a>
+      <a href="#/network" data-route="network"><svg class="sc-icon sc-icon--md" aria-hidden="true"><use href="/assets/icons.svg#network"/></svg><span>Network</span></a>
+      <a href="#/settings" data-route="settings"><svg class="sc-icon sc-icon--md" aria-hidden="true"><use href="/assets/icons.svg#settings"/></svg><span>Settings</span></a>
     </nav>
     <div class="sidebar-foot">
-      <button type="button" id="lock-btn" class="ghost small" hidden>Lock vault</button>
-      <div class="who"><span id="who"></span></div>
+      <button type="button" id="lock-btn" class="ghost small" hidden><svg class="sc-icon" aria-hidden="true"><use href="/assets/icons.svg#lock"/></svg>Lock vault</button>
+      <div class="who"><svg class="sc-icon" aria-hidden="true"><use href="/assets/icons.svg#user"/></svg><span id="who"></span></div>
     </div>
   </aside>
   <main id="main" tabindex="-1"></main>
 </div>
+<footer id="statusbar" class="statusbar" aria-label="Status"></footer>
 <div id="toast" role="status" aria-live="polite" hidden></div>
 </body>
 </html>

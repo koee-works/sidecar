@@ -22,6 +22,18 @@ function h(tag, attrs = {}, ...children) {
   return n;
 }
 
+/** A Lucide icon from the bundled sprite (design/icons.json lists what's available). */
+function icon(name, cls = "") {
+  const ns = "http://www.w3.org/2000/svg";
+  const svg = document.createElementNS(ns, "svg");
+  svg.setAttribute("class", `sc-icon ${cls}`.trim());
+  svg.setAttribute("aria-hidden", "true");
+  const use = document.createElementNS(ns, "use");
+  use.setAttribute("href", `/assets/icons.svg#${name}`);
+  svg.append(use);
+  return svg;
+}
+
 class ApiError extends Error {
   constructor(message, status, body) { super(message); this.status = status; this.body = body || {}; }
 }
@@ -281,6 +293,27 @@ async function navigate() {
   cleanup = routes[name](main) || null;
 }
 
+// ------------------------------------------------------------------ theme
+
+/** Display theme: palette (from /assets/themes.json), light/dark/system mode and density. */
+const theme = {
+  prefs: { palette: "sidecar", mode: "system", density: "standard" },
+  apply(p) {
+    this.prefs = p;
+    const root = document.documentElement;
+    if (p.palette && p.palette !== "sidecar") root.dataset.palette = p.palette; else delete root.dataset.palette;
+    if (p.mode === "light" || p.mode === "dark") root.dataset.theme = p.mode; else delete root.dataset.theme;
+    if (p.density === "dense" || p.density === "comfy") root.dataset.density = p.density; else delete root.dataset.density;
+    try { localStorage.setItem("sidecar.theme", JSON.stringify(p)); } catch { /* ignore */ }
+  },
+  async load() { this.apply(await api("GET", "/api/prefs")); },
+  async save(p) {
+    const before = this.prefs;
+    this.apply(p); // feel instant; roll back if the Sidecar refuses
+    try { this.apply(await api("PUT", "/api/prefs", p)); } catch (e) { this.apply(before); throw e; }
+  },
+};
+
 // ------------------------------------------------------------------ home
 
 const TS_STATE = {
@@ -290,24 +323,24 @@ const TS_STATE = {
 };
 const KIND = { wifi: "Wi-Fi", ethernet: "Ethernet", usb_host: "Computer (USB)", vpn: "VPN", other: "Other" };
 
-function statusTile(label) {
+function statusTile(label, iconName) {
   const value = h("div", { class: "value muted" }, "…");
-  return { el: h("div", { class: "status" }, h("div", { class: "label" }, label), value), value };
+  return { el: h("div", { class: "status" }, h("div", { class: "label" }, icon(iconName), label), value), value };
 }
 function setStatus(t, text, cls) { t.value.textContent = text; t.value.className = `value ${cls || ""}`; }
 
 function renderHome(main) {
-  const internet = statusTile("Internet");
-  const tailscale = statusTile("Home network (Tailscale)");
-  const vaultTile = statusTile("Vault");
+  const internet = statusTile("Internet", "globe");
+  const tailscale = statusTile("Home network (Tailscale)", "house");
+  const vaultTile = statusTile("Vault", "lock");
   main.append(h("div", { class: "page" },
     h("div", { class: "page-head" }, h("div", {}, h("h1", {}, "Home"), h("p", { class: "muted" }, "Your Sidecar at a glance."))),
     h("div", { class: "status-strip" }, internet.el, tailscale.el, vaultTile.el),
     h("h3", {}, "Apps"),
     h("div", { class: "tiles" },
-      h("a", { class: "tile", href: "#/notes" }, h("strong", {}, "Notes"), h("span", {}, "Encrypted markdown notes")),
-      h("a", { class: "tile", href: "#/network" }, h("strong", {}, "Network"), h("span", {}, "Wi-Fi, USB link and Tailscale")),
-      h("a", { class: "tile", href: "#/settings" }, h("strong", {}, "Settings"), h("span", {}, "Vault and account")))));
+      h("a", { class: "tile", href: "#/notes" }, icon("notebook-pen", "sc-icon--lg"), h("strong", {}, "Notes"), h("span", {}, "Encrypted markdown notes")),
+      h("a", { class: "tile", href: "#/network" }, icon("network", "sc-icon--lg"), h("strong", {}, "Network"), h("span", {}, "Wi-Fi, USB link and Tailscale")),
+      h("a", { class: "tile", href: "#/settings" }, icon("settings", "sc-icon--lg"), h("strong", {}, "Settings"), h("span", {}, "Vault and account")))));
 
   api("GET", "/api/network").then((n) => {
     if (!n.primary) return setStatus(internet, "Offline", "warn");
@@ -372,7 +405,7 @@ function notesApp(root) {
   let filter = "";
 
   const search = h("input", { type: "search", placeholder: "Search notes", "aria-label": "Search notes" });
-  const newBtn = h("button", { type: "button", class: "small" }, "New note");
+  const newBtn = h("button", { type: "button", class: "small" }, icon("plus"), "New note");
   const list = h("ul", { class: "notes-list", "aria-label": "Notes" });
   const side = h("div", { class: "notes-side" }, h("div", { class: "tools" }, search, newBtn), list);
   const editorPane = h("section", { class: "editor", "aria-label": "Editor" });
@@ -647,21 +680,21 @@ function renderNetwork(main) {
   const wifi = h("div", { "aria-live": "polite" }, skeleton(4));
   const ts = h("div", { "aria-live": "polite" }, skeleton(3));
   const vpnBox = h("div", {}, skeleton(2));
-  const scanBtn = h("button", { type: "button", class: "ghost small" }, "Scan again");
-  const tsBtn = h("button", { type: "button", class: "ghost small" }, "Refresh");
+  const scanBtn = h("button", { type: "button", class: "ghost small" }, icon("refresh-cw"), "Scan again");
+  const tsBtn = h("button", { type: "button", class: "ghost small" }, icon("refresh-cw"), "Refresh");
   const vpnCard = h("section", { class: "card", "aria-labelledby": "v-title", hidden: true },
-    h("div", { class: "card-head" }, h("h2", { id: "v-title" }, "VPN profiles")), vpnBox);
+    h("div", { class: "card-head" }, h("h2", { id: "v-title" }, icon("shield-check"), "VPN profiles")), vpnBox);
 
   main.append(h("div", { class: "page" },
     h("div", { class: "page-head" }, h("div", {}, h("h1", {}, "Network"),
       h("p", { class: "muted" }, "How the Sidecar reaches the internet and your home network."))),
     h("div", { class: "grid" },
       h("section", { class: "card", "aria-labelledby": "c-title" },
-        h("div", { class: "card-head" }, h("h2", { id: "c-title" }, "Connections")), conns),
+        h("div", { class: "card-head" }, h("h2", { id: "c-title" }, icon("network"), "Connections")), conns),
       h("section", { class: "card", "aria-labelledby": "t-title" },
-        h("div", { class: "card-head" }, h("h2", { id: "t-title" }, "Tailscale"), tsBtn), ts),
+        h("div", { class: "card-head" }, h("h2", { id: "t-title" }, icon("house"), "Tailscale"), tsBtn), ts),
       h("section", { class: "card", "aria-labelledby": "w-title" },
-        h("div", { class: "card-head" }, h("h2", { id: "w-title" }, "Wi-Fi networks"), scanBtn), wifi),
+        h("div", { class: "card-head" }, h("h2", { id: "w-title" }, icon("wifi"), "Wi-Fi networks"), scanBtn), wifi),
       vpnCard)));
 
   function refreshAll() { loadConns(); loadWifi(false); loadTs(); }
@@ -920,7 +953,7 @@ function renderNetwork(main) {
   let openJoin = null;
   async function loadWifi(rescan) {
     scanBtn.disabled = true;
-    if (rescan) scanBtn.textContent = "Scanning…";
+    if (rescan) { scanBtn.replaceChildren(icon("refresh-cw"), "Scanning…"); scanBtn.setAttribute("aria-busy", "true"); }
     try {
       const { networks } = await api("GET", `/api/wifi${rescan ? "?rescan=true" : ""}`);
       openJoin = null;
@@ -930,7 +963,8 @@ function renderNetwork(main) {
       wifi.replaceChildren(errorBox(e));
     } finally {
       scanBtn.disabled = false;
-      scanBtn.textContent = "Scan again";
+      scanBtn.replaceChildren(icon("refresh-cw"), "Scan again");
+      scanBtn.removeAttribute("aria-busy");
     }
   }
 
@@ -1088,6 +1122,56 @@ function renderNetwork(main) {
 
 // ------------------------------------------------------------------ settings
 
+function appearanceCard() {
+  const box = h("div", {}, skeleton(2));
+  const card = h("section", { class: "card appearance", "aria-labelledby": "ap-title" },
+    h("div", { class: "card-head" }, h("h2", { id: "ap-title" }, icon("sun"), "Appearance")), box);
+  const err = h("p", { class: "error", role: "alert" });
+
+  async function pick(p) {
+    err.textContent = "";
+    try { await theme.save(p); draw(); } catch (e) { err.textContent = e.message; draw(); }
+  }
+
+  let themes = [];
+  function draw() {
+    const cur = theme.prefs;
+    const dark = cur.mode === "dark" || (cur.mode === "system" && matchMedia("(prefers-color-scheme: dark)").matches);
+    const modes = [["system", "Match computer", "monitor-smartphone"], ["light", "Light", "sun"], ["dark", "Dark", "moon"]];
+    const densities = [["dense", "Dense"], ["standard", "Standard"], ["comfy", "Comfy"]];
+    box.replaceChildren(
+      h("div", { class: "field" }, h("div", { class: "label", id: "mode-label" }, "Mode"),
+        h("div", { class: "segmented", role: "group", "aria-labelledby": "mode-label" },
+          modes.map(([id, label, ic]) => h("button", {
+            type: "button", "aria-pressed": String(cur.mode === id),
+            onclick: () => pick({ ...cur, mode: id }),
+          }, icon(ic), label)))),
+      h("div", { class: "field" }, h("div", { class: "label", id: "density-label" }, "Density"),
+        h("div", { class: "segmented", role: "group", "aria-labelledby": "density-label" },
+          densities.map(([id, label]) => h("button", {
+            type: "button", "aria-pressed": String((cur.density || "standard") === id),
+            onclick: () => pick({ ...cur, density: id }),
+          }, label))),
+        h("div", { class: "hint" }, "How much fits on screen: smaller controls and text, or more room to tap.")),
+      h("div", { class: "field" }, h("div", { class: "label", id: "theme-label" }, "Theme"),
+        h("div", { class: "theme-grid", role: "radiogroup", "aria-labelledby": "theme-label" },
+          themes.map((t) => {
+            const sw = h("span", { class: "theme-swatch", "aria-hidden": "true" },
+              (dark ? t.swatches.dark : t.swatches.light).map((c) => { const s = h("span"); s.style.background = c; return s; }));
+            return h("button", {
+              type: "button", class: "theme-option", role: "radio", "aria-checked": String(cur.palette === t.id),
+              onclick: () => pick({ ...cur, palette: t.id }),
+            }, sw, h("span", { class: "theme-name" }, t.label), cur.palette === t.id ? icon("check") : null);
+          }))),
+      err);
+  }
+
+  Promise.all([fetch("/assets/themes.json", { credentials: "same-origin" }).then((r) => r.json()), theme.load()])
+    .then(([list]) => { themes = list; draw(); })
+    .catch((e) => box.replaceChildren(errorBox(e)));
+  return card;
+}
+
 function renderSettings(main) {
   const vaultBox = h("div", {}, skeleton(2));
   const account = h("div", {}, skeleton(2));
@@ -1097,7 +1181,8 @@ function renderSettings(main) {
       h("section", { class: "card", "aria-labelledby": "v-title" },
         h("div", { class: "card-head" }, h("h2", { id: "v-title" }, "Vault")), vaultBox),
       h("section", { class: "card", "aria-labelledby": "a-title" },
-        h("div", { class: "card-head" }, h("h2", { id: "a-title" }, "Account")), account))));
+        h("div", { class: "card-head" }, h("h2", { id: "a-title" }, "Account")), account),
+      appearanceCard())));
 
   const drawVault = () => {
     const st = vault.state;
@@ -1140,7 +1225,7 @@ function renderSettings(main) {
   api("GET", "/api/me").then((me) => {
     account.replaceChildren(
       h("dl", { class: "facts" }, h("dt", {}, "Signed in as"), h("dd", {}, me.name || me.user || "Unknown")),
-      me.logout_url ? h("div", { class: "row" }, h("a", { class: "button ghost", href: me.logout_url }, "Sign out")) : null);
+      ...(me.logout_url ? [h("div", { class: "row" }, h("a", { class: "button ghost", href: me.logout_url }, "Sign out"))] : []));
     if (account.lastChild && me.logout_url) account.lastChild.style.marginTop = "16px";
   }).catch((e) => account.replaceChildren(errorBox(e)));
 
@@ -1174,6 +1259,7 @@ function hideEverything() {
     h("p", { class: "muted" }, "Your notes and files are hidden because the Sidecar stopped answering. Plug it back in and this page signs you in again."))));
   $("#lock-btn").hidden = true;
   $("#who").textContent = "";
+  statusBar.disconnected();
   document.title = "Sidecar (disconnected)";
 }
 
@@ -1195,6 +1281,123 @@ function startHeartbeat() {
   });
 }
 
+// ------------------------------------------------------------------ status bar
+
+/**
+ * The strip along the bottom of the window: internet, live speed, Tailscale, VPN, vault and
+ * whether the Sidecar itself is answering. Cheap on the Pi: byte counters every 2 s (a read
+ * of /proc/net/dev), everything else every 15 s, nothing while the tab is hidden.
+ */
+const statusBar = (() => {
+  const bar = () => $("#statusbar");
+  const item = (id, ic, title) => h("div", { class: "sb-item", id: `sb-${id}`, title },
+    icon(ic), h("span", { class: "sb-dot", "aria-hidden": "true" }), h("span", { class: "sb-text" }, "…"));
+  let last = null; // previous traffic sample
+  let primary = null;
+  let timers = [];
+
+  function set(id, text, cls, title) {
+    const el = $(`#sb-${id}`);
+    if (!el) return;
+    el.dataset.state = cls || "";
+    el.querySelector(".sb-text").textContent = text;
+    if (title) el.title = title;
+  }
+
+  function rate(bytesPerSec) {
+    const units = ["B/s", "KB/s", "MB/s", "GB/s"];
+    let v = Math.max(0, bytesPerSec), i = 0;
+    while (v >= 1000 && i < units.length - 1) { v /= 1000; i += 1; }
+    return `${v >= 100 || i === 0 ? Math.round(v) : v.toFixed(1)} ${units[i]}`;
+  }
+
+  async function network() {
+    try {
+      const n = await api("GET", "/api/network");
+      primary = n.primary || null;
+      const ks = n.kill_switch;
+      if (ks && ks.blocking) set("net", "Blocked by kill switch", "bad");
+      else if (!n.primary) set("net", "No internet", "bad");
+      else {
+        const i = n.interfaces.find((x) => x.name === n.primary);
+        const via = i ? (i.connection || KIND[i.kind] || i.name) : n.primary;
+        const extra = n.connectivity === "portal" ? " · sign-in page" : n.connectivity === "limited" ? " · limited" : "";
+        set("net", `${via}${extra}`, n.connectivity === "full" ? "ok" : "warn",
+          `Internet via ${i ? KIND[i.kind] || i.kind : n.primary} (${n.primary})${i && i.ipv4[0] ? ` · ${i.ipv4[0]}` : ""}`);
+      }
+      const vpn = Array.isArray(n.vpn) ? n.vpn.find((v) => v.active) : null;
+      set("vpn", vpn ? (vpn.full_tunnel ? `${vpn.name} · all traffic` : vpn.name) : "Off", vpn ? "ok" : "");
+    } catch { set("net", "Unknown", "warn"); }
+  }
+
+  async function tailscale() {
+    try {
+      const s = await api("GET", "/api/tailscale");
+      const [label, cls] = TS_STATE[s.backend_state] || [s.backend_state || "Unknown", "warn"];
+      const online = (s.peers || []).filter((p) => p.online).length;
+      set("ts", s.backend_state === "Running" ? `${label} · ${online} online` : label, cls);
+    } catch { set("ts", "Not running", "warn"); }
+  }
+
+  async function traffic() {
+    try {
+      const t = await api("GET", "/api/traffic");
+      // The interface carrying internet traffic; all of them if it isn't in the counters.
+      const pick = (s) => { const m = s.interfaces.filter((i) => i.name === primary); return m.length ? m : s.interfaces; };
+      if (last && t.at_ms > last.at_ms) {
+        const secs = (t.at_ms - last.at_ms) / 1000;
+        let rx = 0, tx = 0;
+        for (const i of pick(t)) {
+          const p = last.interfaces.find((x) => x.name === i.name);
+          if (p && i.rx_bytes >= p.rx_bytes && i.tx_bytes >= p.tx_bytes) { rx += i.rx_bytes - p.rx_bytes; tx += i.tx_bytes - p.tx_bytes; }
+        }
+        $("#sb-down .sb-text").textContent = rate(rx / secs);
+        $("#sb-up .sb-text").textContent = rate(tx / secs);
+      }
+      last = t;
+    } catch { /* keep the last reading */ }
+  }
+
+  function showVault(st) {
+    set("vault", st === "unlocked" ? "Unlocked" : st === "locked" ? "Locked" : "Not set up",
+      st === "unlocked" ? "ok" : "warn");
+  }
+
+  function every(ms, fn) {
+    fn();
+    timers.push(setInterval(() => { if (!document.hidden && !gone) fn(); }, ms));
+  }
+
+  return {
+    start() {
+      const down = h("div", { class: "sb-item sb-speed", id: "sb-down", title: "Download speed" }, icon("arrow-down"), h("span", { class: "sb-text" }, "–"));
+      const up = h("div", { class: "sb-item sb-speed", id: "sb-up", title: "Upload speed" }, icon("arrow-up"), h("span", { class: "sb-text" }, "–"));
+      bar().replaceChildren(
+        item("net", "globe", "Internet"), down, up,
+        item("ts", "house", "Home network (Tailscale)"),
+        item("vpn", "shield", "VPN"),
+        item("vault", "lock", "Vault"),
+        h("div", { class: "sb-spacer" }),
+        item("link", "usb", "Connection to the Sidecar"));
+      set("link", "Sidecar connected", "ok");
+      vault.listeners.add(showVault);
+      if (vault.state) showVault(vault.state);
+      every(2000, traffic);
+      every(15000, network);
+      every(15000, tailscale);
+      document.addEventListener("visibilitychange", () => { if (!document.hidden && !gone) { network(); tailscale(); } });
+    },
+    refresh() { network(); tailscale(); },
+    disconnected() {
+      for (const t of timers) clearInterval(t);
+      timers = [];
+      for (const id of ["net", "ts", "vpn", "vault"]) set(id, "–", "");
+      for (const id of ["down", "up"]) { const el = $(`#sb-${id} .sb-text`); if (el) el.textContent = "–"; }
+      set("link", "Sidecar not responding", "bad");
+    },
+  };
+})();
+
 // ------------------------------------------------------------------ start
 
 document.addEventListener("DOMContentLoaded", () => {
@@ -1204,8 +1407,10 @@ document.addEventListener("DOMContentLoaded", () => {
     await lockVault();
     navigate();
   });
+  theme.load().catch(() => { /* keep the cached theme */ });
   api("GET", "/api/me").then((me) => { $("#who").textContent = me.name || me.user || ""; }).catch(() => {});
   vault.refresh().catch(() => {});
+  statusBar.start();
   window.addEventListener("hashchange", () => { if (!gone) navigate(); });
   startHeartbeat();
   navigate();
