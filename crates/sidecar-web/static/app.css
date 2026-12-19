@@ -98,7 +98,7 @@ button.small { padding: 4px 10px; font-size: 13px; }
 button[disabled] { opacity: .55; cursor: progress; }
 
 label { display: block; font-size: 14px; font-weight: 600; margin-bottom: 4px; }
-input[type="text"], input[type="password"], input[type="search"], textarea {
+input[type="text"], input[type="password"], input[type="search"], textarea, select {
   font: inherit; color: var(--text); background: var(--surface); width: 100%;
   border: 1px solid var(--border); border-radius: 6px; padding: 8px 10px;
 }
