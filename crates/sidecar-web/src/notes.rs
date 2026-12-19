@@ -242,7 +242,8 @@ mod tests {
             },
             Duration::from_secs(600),
         );
-        v.setup("correct horse battery").unwrap();
+        v.setup("correct horse battery", crate::vault::VaultMode::Separate)
+            .unwrap();
         (tmp, v)
     }
 
