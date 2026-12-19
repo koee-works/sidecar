@@ -1,0 +1,129 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Sidecar design tokens</title>
+<!-- Open this file straight from the repo in a browser. It reads the real stylesheets. -->
+<link rel="stylesheet" href="../crates/sidecar-web/static/tokens.css">
+<link rel="stylesheet" href="../crates/sidecar-web/static/sidecar.css">
+<style>
+  main { max-width: var(--sc-size-content-max); margin: 0 auto; padding: var(--sc-space-6); display: grid; gap: var(--sc-space-6); }
+  .top { display: flex; justify-content: space-between; align-items: center; gap: var(--sc-space-4); }
+  .grid { display: grid; gap: var(--sc-space-3); grid-template-columns: repeat(auto-fill, minmax(10rem, 1fr)); }
+  .swatch { border: var(--sc-border-width-thin) solid var(--sc-color-border); border-radius: var(--sc-radius-md); overflow: hidden; font-size: var(--sc-font-size-sm); }
+  .swatch div:first-child { height: 3rem; }
+  .swatch div:last-child { padding: var(--sc-space-2); background: var(--sc-color-surface); font-family: var(--sc-font-family-mono); font-size: var(--sc-font-size-xs); }
+  .row { display: flex; flex-wrap: wrap; gap: var(--sc-space-3); align-items: center; }
+  .space { display: flex; align-items: center; gap: var(--sc-space-3); font-family: var(--sc-font-family-mono); font-size: var(--sc-font-size-xs); }
+  .space span:first-child { width: 5rem; }
+  .space i { display: block; height: var(--sc-space-3); background: var(--sc-color-accent); border-radius: 2px; }
+  .radius { width: 4rem; height: 3rem; border: var(--sc-border-width-thick) solid var(--sc-color-accent); background: var(--sc-color-accent-subtle); display: grid; place-items: center; font-size: var(--sc-font-size-xs); }
+  .float { background: var(--sc-color-surface-raised); padding: var(--sc-space-4); border-radius: var(--sc-radius-lg); }
+</style>
+</head>
+<body>
+<main>
+  <div class="top">
+    <h1 style="font-size: var(--sc-font-size-2xl)">Sidecar design tokens</h1>
+    <div class="row" role="group" aria-label="Theme">
+      <button class="sc-btn" type="button" data-set="">System</button>
+      <button class="sc-btn" type="button" data-set="light">Light</button>
+      <button class="sc-btn" type="button" data-set="dark">Dark</button>
+    </div>
+  </div>
+
+  <section class="sc-card">
+    <div class="sc-card-header"><h2>Colour</h2><span class="sc-meta">--sc-color-*</span></div>
+    <div class="grid" id="colors"></div>
+  </section>
+
+  <section class="sc-card">
+    <div class="sc-card-header"><h2>Type</h2><span class="sc-meta">--sc-font-*</span></div>
+    <p style="font-size: var(--sc-font-size-2xl); font-weight: 600; margin:0">2xl 28 · Page title</p>
+    <p style="font-size: var(--sc-font-size-xl); font-weight: 600; margin:0">xl 22 · Section title</p>
+    <p style="font-size: var(--sc-font-size-lg); font-weight: 600; margin:0">lg 18 · App header</p>
+    <p style="font-size: var(--sc-font-size-base); margin:0">base 15 · Body text for notes, lists and settings.</p>
+    <p style="font-size: var(--sc-font-size-md); margin:0">md 14 · Buttons, labels, details</p>
+    <p style="font-size: var(--sc-font-size-sm); margin:0" class="sc-muted">sm 13 · Metadata and hints</p>
+    <p style="font-size: var(--sc-font-size-xs); margin:0" class="sc-muted">xs 12 · Badges</p>
+    <p style="margin-top: var(--sc-space-3)"><code>mono · 100.64.0.7 · sidecar.local</code></p>
+  </section>
+
+  <section class="sc-card">
+    <div class="sc-card-header"><h2>Components</h2><span class="sc-meta">sidecar.css</span></div>
+    <div class="row" style="margin-bottom: var(--sc-space-4)">
+      <button class="sc-btn sc-btn--primary sc-btn--lg" type="button">Connect to home</button>
+      <button class="sc-btn" type="button">Scan again</button>
+      <button class="sc-btn sc-btn--quiet" type="button">Cancel</button>
+      <button class="sc-btn sc-btn--danger" type="button">Forget network</button>
+      <button class="sc-btn" type="button" disabled>Disabled</button>
+    </div>
+    <div class="row" style="margin-bottom: var(--sc-space-4)">
+      <span class="sc-tag">Default</span><span class="sc-tag sc-tag--accent">Pinned</span>
+      <span class="sc-tag sc-tag--ok">Connected</span><span class="sc-tag sc-tag--warn">Needs sign-in</span>
+      <span class="sc-tag sc-tag--bad">Offline</span><span class="sc-tag sc-tag--info">On host</span>
+    </div>
+    <div class="sc-field">
+      <label for="ssid">Network name</label>
+      <input id="ssid" class="sc-input" value="Hotel-Guest">
+      <span class="sc-hint">Exactly as it appears in the hotel's instructions.</span>
+    </div>
+    <p class="sc-notice sc-notice--warn">Tailscale needs you to sign in again.</p>
+    <p class="sc-notice sc-notice--bad">The helper is not running. Restart Sidecar to fix it.</p>
+    <ul class="sc-list">
+      <li><span class="sc-truncate">Home-5G <span class="sc-tag sc-tag--ok">Connected</span></span><span class="sc-meta">WPA3 · 5 GHz · 82% signal</span></li>
+      <li><span class="sc-truncate">CoffeeShop</span><span class="sc-meta">Open · 2.4 GHz · 40% signal</span></li>
+    </ul>
+  </section>
+
+  <section class="sc-card">
+    <div class="sc-card-header"><h2>Space, radius, elevation</h2></div>
+    <div id="space" style="display:grid; gap: var(--sc-space-2); margin-bottom: var(--sc-space-5)"></div>
+    <div class="row" style="margin-bottom: var(--sc-space-5)">
+      <div class="radius" style="border-radius: var(--sc-radius-sm)">sm</div>
+      <div class="radius" style="border-radius: var(--sc-radius-md)">md</div>
+      <div class="radius" style="border-radius: var(--sc-radius-lg)">lg</div>
+      <div class="radius" style="border-radius: var(--sc-radius-xl)">xl</div>
+      <div class="radius" style="border-radius: var(--sc-radius-pill)">pill</div>
+    </div>
+    <div class="row">
+      <div class="float" style="box-shadow: var(--sc-shadow-raised)">shadow-raised · menus</div>
+      <div class="float" style="box-shadow: var(--sc-shadow-overlay)">shadow-overlay · dialogs</div>
+    </div>
+  </section>
+</main>
+<script>
+const COLORS = ["bg","surface","surface-raised","surface-sunken","surface-hover","surface-selected",
+  "border","border-subtle","border-control","text","text-muted","text-disabled",
+  "accent","accent-hover","accent-subtle","on-accent","focus-ring",
+  "ok","ok-subtle","warn","warn-subtle","bad","bad-subtle","info","info-subtle"];
+const grid = document.getElementById("colors");
+function paint() {
+  const cs = getComputedStyle(document.documentElement);
+  grid.replaceChildren(...COLORS.map(n => {
+    const s = document.createElement("div"); s.className = "swatch";
+    const c = document.createElement("div"); c.style.background = `var(--sc-color-${n})`;
+    const l = document.createElement("div");
+    l.textContent = `${n} ${cs.getPropertyValue("--sc-color-" + n).trim()}`;
+    s.append(c, l); return s;
+  }));
+}
+const space = document.getElementById("space");
+for (const k of ["1","2","3","4","5","6","8","10","12","16"]) {
+  const r = document.createElement("div"); r.className = "space";
+  const a = document.createElement("span"); a.textContent = `space-${k}`;
+  const b = document.createElement("i"); b.style.width = `var(--sc-space-${k})`;
+  r.append(a, b); space.append(r);
+}
+for (const b of document.querySelectorAll("[data-set]")) b.addEventListener("click", () => {
+  if (b.dataset.set) document.documentElement.dataset.theme = b.dataset.set;
+  else delete document.documentElement.dataset.theme;
+  paint();
+});
+const q = new URLSearchParams(location.search).get("theme");
+if (q) document.documentElement.dataset.theme = q;
+paint();
+</script>
+</body>
+</html>

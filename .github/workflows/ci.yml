@@ -18,6 +18,8 @@ jobs:
       - run: cargo clippy --all-targets --locked -- -D warnings
       - run: cargo test --locked
       - run: bash -n deploy/install.sh
+      - name: Design tokens are up to date and pass contrast checks
+        run: python3 design/build_tokens.py --check
 
   build-arm64:
     # Same CPU architecture as the Pi 4's 64-bit OS.

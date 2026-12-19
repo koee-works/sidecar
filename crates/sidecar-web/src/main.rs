@@ -21,6 +21,10 @@ use serde::{Deserialize, Serialize};
 use sidecar_proto::Request as HelperRequest;
 
 const INDEX_HTML: &str = include_str!("../static/index.html");
+/// Design tokens, generated from design/tokens.json by design/build_tokens.py.
+const TOKENS_CSS: &str = include_str!("../static/tokens.css");
+/// Base styles and shared components built on the tokens.
+const SIDECAR_CSS: &str = include_str!("../static/sidecar.css");
 
 #[derive(Clone)]
 pub struct AppState {
@@ -72,6 +76,8 @@ pub fn app(state: AppState) -> Router {
     let state = Arc::new(state);
     let protected = Router::new()
         .route("/", get(index))
+        .route("/assets/tokens.css", get(|| async { css(TOKENS_CSS) }))
+        .route("/assets/sidecar.css", get(|| async { css(SIDECAR_CSS) }))
         .route("/api/me", get(me))
         .route("/api/wifi", get(wifi))
         .route("/api/tailscale", get(tailscale))
@@ -127,6 +133,10 @@ fn remote_user(headers: &HeaderMap) -> Option<&str> {
 
 async fn index() -> Html<&'static str> {
     Html(INDEX_HTML)
+}
+
+fn css(body: &'static str) -> Response {
+    ([(header::CONTENT_TYPE, "text/css; charset=utf-8")], body).into_response()
 }
 
 #[derive(Serialize)]
@@ -220,5 +230,34 @@ mod tests {
         let (s, body) = get(app(state(true)), "/api/wifi", Some("karl")).await;
         assert_eq!(s, StatusCode::SERVICE_UNAVAILABLE);
         assert!(body.contains("helper"), "{body}");
+    }
+
+    #[tokio::test]
+    async fn serves_design_tokens() {
+        let (s, body) = get(app(state(true)), "/assets/tokens.css", Some("karl")).await;
+        assert_eq!(s, StatusCode::OK);
+        assert!(body.contains("--sc-color-accent"), "{body}");
+        let (s, _) = get(app(state(true)), "/assets/sidecar.css", Some("karl")).await;
+        assert_eq!(s, StatusCode::OK);
+        let (s, _) = get(app(state(true)), "/assets/tokens.css", None).await;
+        assert_eq!(s, StatusCode::UNAUTHORIZED);
+    }
+
+    #[test]
+    fn stylesheets_use_only_defined_tokens() {
+        let defined: std::collections::HashSet<&str> = TOKENS_CSS
+            .lines()
+            .filter_map(|l| l.trim().strip_prefix("--sc-"))
+            .filter_map(|l| l.split(':').next())
+            .collect();
+        for (name, css) in [("sidecar.css", SIDECAR_CSS), ("index.html", INDEX_HTML)] {
+            for used in css.split("var(--sc-").skip(1) {
+                let token = used.split([')', ',']).next().unwrap();
+                assert!(
+                    defined.contains(token),
+                    "{name} uses undefined token --sc-{token}"
+                );
+            }
+        }
     }
 }

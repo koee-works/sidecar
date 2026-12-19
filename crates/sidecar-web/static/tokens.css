@@ -1,0 +1,169 @@
+/* Sidecar design tokens. GENERATED from design/tokens.json by design/build_tokens.py.
+   Do not edit by hand: change tokens.json and run `python3 design/build_tokens.py`.
+   Breakpoints (use as literals in @media): sm 30rem, md 48rem, lg 64rem, xl 80rem. */
+
+:root {
+  color-scheme: light;
+  --sc-font-family-sans: system-ui, -apple-system, "Segoe UI", Roboto, "Noto Sans", sans-serif;
+  --sc-font-family-mono: ui-monospace, "Cascadia Mono", "SF Mono", Menlo, Consolas, "Liberation Mono", monospace;
+  --sc-font-size-xs: 0.75rem;
+  --sc-font-size-sm: 0.8125rem;
+  --sc-font-size-md: 0.875rem;
+  --sc-font-size-base: 0.9375rem;
+  --sc-font-size-lg: 1.125rem;
+  --sc-font-size-xl: 1.375rem;
+  --sc-font-size-2xl: 1.75rem;
+  --sc-font-weight-regular: 400;
+  --sc-font-weight-semibold: 600;
+  --sc-font-leading-tight: 1.25;
+  --sc-font-leading-snug: 1.375;
+  --sc-font-leading-normal: 1.5;
+  --sc-font-leading-prose: 1.65;
+  --sc-space-0: 0;
+  --sc-space-0-5: 0.125rem;
+  --sc-space-1: 0.25rem;
+  --sc-space-2: 0.5rem;
+  --sc-space-3: 0.75rem;
+  --sc-space-4: 1rem;
+  --sc-space-5: 1.25rem;
+  --sc-space-6: 1.5rem;
+  --sc-space-8: 2rem;
+  --sc-space-10: 2.5rem;
+  --sc-space-12: 3rem;
+  --sc-space-16: 4rem;
+  --sc-size-control-sm: 1.75rem;
+  --sc-size-control-md: 2.25rem;
+  --sc-size-control-lg: 2.75rem;
+  --sc-size-target-min: 1.5rem;
+  --sc-size-icon-sm: 1rem;
+  --sc-size-icon-md: 1.25rem;
+  --sc-size-sidebar: 15rem;
+  --sc-size-content-max: 75rem;
+  --sc-size-prose-max: 68ch;
+  --sc-radius-sm: 4px;
+  --sc-radius-md: 6px;
+  --sc-radius-lg: 8px;
+  --sc-radius-xl: 12px;
+  --sc-radius-pill: 999px;
+  --sc-border-width-thin: 1px;
+  --sc-border-width-thick: 2px;
+  --sc-focus-width: 2px;
+  --sc-focus-offset: 2px;
+  --sc-motion-duration-fast: 120ms;
+  --sc-motion-duration-base: 200ms;
+  --sc-motion-duration-slow: 320ms;
+  --sc-motion-ease-standard: cubic-bezier(0.2, 0, 0, 1);
+  --sc-motion-ease-enter: cubic-bezier(0, 0, 0, 1);
+  --sc-motion-ease-exit: cubic-bezier(0.3, 0, 1, 1);
+  --sc-z-base: 0;
+  --sc-z-sticky: 100;
+  --sc-z-dropdown: 200;
+  --sc-z-overlay: 300;
+  --sc-z-modal: 400;
+  --sc-z-toast: 500;
+  --sc-color-bg: #f7f7f5;
+  --sc-color-surface: #ffffff;
+  --sc-color-surface-raised: #ffffff;
+  --sc-color-surface-sunken: #f0f0ed;
+  --sc-color-surface-hover: #f0f0ed;
+  --sc-color-surface-selected: #ecf6f2;
+  --sc-color-border: #dcdcd6;
+  --sc-color-border-subtle: #e7e7e2;
+  --sc-color-border-control: #84847d;
+  --sc-color-text: #222220;
+  --sc-color-text-muted: #696963;
+  --sc-color-text-disabled: #a3a39c;
+  --sc-color-accent: #2f6f5e;
+  --sc-color-accent-hover: #275b4d;
+  --sc-color-accent-subtle: #ecf6f2;
+  --sc-color-on-accent: #ffffff;
+  --sc-color-focus-ring: #2f6f5e;
+  --sc-color-ok: #2a7548;
+  --sc-color-ok-subtle: #ebf6ef;
+  --sc-color-warn: #975600;
+  --sc-color-warn-subtle: #fdf4e6;
+  --sc-color-bad: #b3261e;
+  --sc-color-bad-subtle: #fcefed;
+  --sc-color-on-bad: #ffffff;
+  --sc-color-info: #2b63a8;
+  --sc-color-info-subtle: #edf3fb;
+  --sc-color-scrim: rgb(20 20 19 / 0.4);
+  --sc-shadow-raised: 0 1px 2px rgb(20 20 19 / 0.06), 0 2px 6px rgb(20 20 19 / 0.08);
+  --sc-shadow-overlay: 0 8px 32px rgb(20 20 19 / 0.18);
+}
+
+/* Dark theme: follows the host's setting unless the page pins one with data-theme. */
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    color-scheme: dark;
+    --sc-color-bg: #141413;
+    --sc-color-surface: #1b1b19;
+    --sc-color-surface-raised: #222220;
+    --sc-color-surface-sunken: #0e0e0d;
+    --sc-color-surface-hover: #2c2c29;
+    --sc-color-surface-selected: #0f2620;
+    --sc-color-border: #2c2c29;
+    --sc-color-border-subtle: #222220;
+    --sc-color-border-control: #696963;
+    --sc-color-text: #f0f0ed;
+    --sc-color-text-muted: #a3a39c;
+    --sc-color-text-disabled: #51514c;
+    --sc-color-accent: #7cc4ad;
+    --sc-color-accent-hover: #a9d8c7;
+    --sc-color-accent-subtle: #0f2620;
+    --sc-color-on-accent: #141413;
+    --sc-color-focus-ring: #7cc4ad;
+    --sc-color-ok: #6cc28f;
+    --sc-color-ok-subtle: #12301f;
+    --sc-color-warn: #e0a24a;
+    --sc-color-warn-subtle: #3a2300;
+    --sc-color-bad: #f08a80;
+    --sc-color-bad-subtle: #43110d;
+    --sc-color-on-bad: #141413;
+    --sc-color-info: #8ab4e8;
+    --sc-color-info-subtle: #122a48;
+    --sc-color-scrim: rgb(0 0 0 / 0.6);
+    --sc-shadow-raised: 0 1px 2px rgb(0 0 0 / 0.4), 0 2px 6px rgb(0 0 0 / 0.3);
+    --sc-shadow-overlay: 0 8px 32px rgb(0 0 0 / 0.55);
+  }
+}
+:root[data-theme="dark"] {
+  color-scheme: dark;
+  --sc-color-bg: #141413;
+  --sc-color-surface: #1b1b19;
+  --sc-color-surface-raised: #222220;
+  --sc-color-surface-sunken: #0e0e0d;
+  --sc-color-surface-hover: #2c2c29;
+  --sc-color-surface-selected: #0f2620;
+  --sc-color-border: #2c2c29;
+  --sc-color-border-subtle: #222220;
+  --sc-color-border-control: #696963;
+  --sc-color-text: #f0f0ed;
+  --sc-color-text-muted: #a3a39c;
+  --sc-color-text-disabled: #51514c;
+  --sc-color-accent: #7cc4ad;
+  --sc-color-accent-hover: #a9d8c7;
+  --sc-color-accent-subtle: #0f2620;
+  --sc-color-on-accent: #141413;
+  --sc-color-focus-ring: #7cc4ad;
+  --sc-color-ok: #6cc28f;
+  --sc-color-ok-subtle: #12301f;
+  --sc-color-warn: #e0a24a;
+  --sc-color-warn-subtle: #3a2300;
+  --sc-color-bad: #f08a80;
+  --sc-color-bad-subtle: #43110d;
+  --sc-color-on-bad: #141413;
+  --sc-color-info: #8ab4e8;
+  --sc-color-info-subtle: #122a48;
+  --sc-color-scrim: rgb(0 0 0 / 0.6);
+  --sc-shadow-raised: 0 1px 2px rgb(0 0 0 / 0.4), 0 2px 6px rgb(0 0 0 / 0.3);
+  --sc-shadow-overlay: 0 8px 32px rgb(0 0 0 / 0.55);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  :root {
+    --sc-motion-duration-fast: 0ms;
+    --sc-motion-duration-base: 0ms;
+    --sc-motion-duration-slow: 0ms;
+  }
+}
