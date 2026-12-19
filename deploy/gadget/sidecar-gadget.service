@@ -1,0 +1,16 @@
+[Unit]
+Description=Sidecar USB gadget (driver-free network adapter for the host)
+# Must exist before NetworkManager brings up the "USB Gadget" profiles on usb0.
+Before=NetworkManager.service
+After=systemd-modules-load.service
+ConditionPathExists=/sys/class/udc
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+EnvironmentFile=-/etc/sidecar/gadget.env
+ExecStart=/usr/local/sbin/sidecar-gadget start
+ExecStop=/usr/local/sbin/sidecar-gadget stop
+
+[Install]
+WantedBy=multi-user.target

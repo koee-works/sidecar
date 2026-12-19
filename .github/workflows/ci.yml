@@ -18,6 +18,7 @@ jobs:
       - run: cargo clippy --all-targets --locked -- -D warnings
       - run: cargo test --locked
       - run: bash -n deploy/install.sh
+      - run: deploy/gadget/test-gadget.sh
 
   build-arm64:
     # Same CPU architecture as the Pi 4's 64-bit OS.

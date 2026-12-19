@@ -25,6 +25,8 @@ pub struct AppState {
     pub logout_url: Option<String>,
     pub require_remote_user: bool,
     pub vault: Vault,
+    /// Connection to the host computer: transfer area, clipboard shelf, links to open.
+    pub hostlink: sidecar_hostlink::HostLink,
 }
 
 #[tokio::main]
@@ -44,6 +46,12 @@ async fn main() -> Result<()> {
         .context("SIDECAR_VAULT_IDLE_MINUTES must be a number")?;
     let data_dir = PathBuf::from(env_or("SIDECAR_DATA_DIR", "/var/lib/sidecar"));
 
+    let hostlink = sidecar_hostlink::HostLink::from_env(&data_dir)?;
+    hostlink
+        .prepare()
+        .await
+        .with_context(|| format!("preparing {}", hostlink.store.dir().display()))?;
+
     let state = Arc::new(AppState {
         helper_socket: env_or("SIDECAR_HELPER_SOCKET", sidecar_proto::DEFAULT_SOCKET_PATH).into(),
         logout_url: std::env::var("SIDECAR_LOGOUT_URL")
@@ -55,6 +63,7 @@ async fn main() -> Result<()> {
             KdfParams::default(),
             Duration::from_secs(idle_minutes.max(1) * 60),
         ),
+        hostlink,
     });
     if !state.require_remote_user {
         tracing::warn!("SIDECAR_REQUIRE_REMOTE_USER=0: requests without a signed-in user are allowed (development only)");

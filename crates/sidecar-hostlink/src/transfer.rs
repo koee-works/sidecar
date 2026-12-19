@@ -34,7 +34,9 @@ pub struct FileEntry {
 #[derive(Debug)]
 pub enum TransferError {
     BadName(&'static str),
-    TooLarge { limit: u64 },
+    TooLarge {
+        limit: u64,
+    },
     NotFound,
     Io(io::Error),
     /// The upload stream broke (client cancelled or connection dropped).
@@ -74,7 +76,10 @@ pub fn check_name(name: &str) -> Result<&str, TransferError> {
     if name.starts_with('.') {
         return Err(TransferError::BadName("it starts with a dot"));
     }
-    if name.chars().any(|c| c == '/' || c == '\\' || c.is_control()) {
+    if name
+        .chars()
+        .any(|c| c == '/' || c == '\\' || c.is_control())
+    {
         return Err(TransferError::BadName(
             "it contains a slash or a control character",
         ));
@@ -314,7 +319,11 @@ mod tests {
         ] {
             assert!(check_name(bad).is_err(), "{bad:?}");
         }
-        for good in ["report.pdf", "Screenshot 2026-12-19 at 09.00.png", "ünïcødé.txt"] {
+        for good in [
+            "report.pdf",
+            "Screenshot 2026-12-19 at 09.00.png",
+            "ünïcødé.txt",
+        ] {
             assert!(check_name(good).is_ok(), "{good:?}");
         }
         assert!(check_name(&"a".repeat(201)).is_err());

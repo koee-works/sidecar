@@ -24,10 +24,11 @@ section.wide, #links-card { grid-column: 1 / -1; }
 section > header { display: flex; justify-content: space-between; align-items: center; gap: 12px; margin-bottom: 8px; }
 h2 { font-size: 16px; margin: 0; }
 h3 { font-size: 14px; margin: 16px 0 4px; color: var(--muted); font-weight: 600; }
-button { font: inherit; font-size: 14px; padding: 6px 12px; border-radius: 6px; cursor: pointer;
+button, .btn { font: inherit; font-size: 14px; padding: 6px 12px; border-radius: 6px; cursor: pointer;
          border: 1px solid var(--border); background: transparent; color: var(--text); min-height: 32px; }
-button:hover { border-color: var(--accent); }
-button.primary { background: var(--accent); border-color: var(--accent); color: var(--surface); }
+.btn { display: inline-flex; align-items: center; text-decoration: none; }
+button:hover, .btn:hover { border-color: var(--accent); }
+button.primary, .btn.primary { background: var(--accent); border-color: var(--accent); color: var(--surface); }
 button.quiet { border-color: transparent; color: var(--muted); }
 button.quiet:hover { color: var(--text); }
 button:focus-visible, a:focus-visible, textarea:focus-visible, input:focus-visible, summary:focus-visible {
@@ -42,7 +43,7 @@ ul { list-style: none; margin: 0; padding: 0; }
 li { display: flex; justify-content: space-between; align-items: center; gap: 12px; padding: 8px 0;
      border-top: 1px solid var(--border); }
 li:first-child { border-top: 0; }
-li .actions { display: flex; gap: 4px; flex-shrink: 0; }
+li .actions { display: flex; align-items: center; gap: 4px; flex-shrink: 0; }
 .name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
 .clip-text { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0;
              font-family: ui-monospace, SFMono-Regular, Consolas, monospace; font-size: 13px; }

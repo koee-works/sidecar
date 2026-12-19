@@ -73,15 +73,15 @@ impl HostLink {
     }
 
     /// Settings:
-    /// - `SIDECAR_TRANSFER_DIR` (default `/var/lib/sidecar/transfer`)
+    /// - `SIDECAR_TRANSFER_DIR` (default `<data_dir>/transfer`)
     /// - `SIDECAR_TRANSFER_MAX_FILE_MB` (default 4096) and `SIDECAR_TRANSFER_MAX_TOTAL_MB`
     ///   (default 16384)
     /// - `SIDECAR_USB_INTERFACE` (default `usb0`)
     /// - `SIDECAR_HOSTLINK_MOCK=1` reports a fake connected host, for development off the Pi
-    pub fn from_env() -> std::io::Result<Self> {
-        let dir: PathBuf = std::env::var("SIDECAR_TRANSFER_DIR")
-            .unwrap_or_else(|_| "/var/lib/sidecar/transfer".into())
-            .into();
+    pub fn from_env(data_dir: &std::path::Path) -> std::io::Result<Self> {
+        let dir: PathBuf = std::env::var_os("SIDECAR_TRANSFER_DIR")
+            .map(PathBuf::from)
+            .unwrap_or_else(|| data_dir.join("transfer"));
         let mb = 1_000_000;
         let store = TransferStore::new(
             dir,
@@ -90,7 +90,8 @@ impl HostLink {
         );
         let iface = std::env::var("SIDECAR_USB_INTERFACE").unwrap_or_else(|_| "usb0".into());
         let link = if std::env::var("SIDECAR_HOSTLINK_MOCK").as_deref() == Ok("1") {
-            let root = std::env::temp_dir().join(format!("sidecar-hostlink-mock-{}", std::process::id()));
+            let root =
+                std::env::temp_dir().join(format!("sidecar-hostlink-mock-{}", std::process::id()));
             link::write_fixture(&root, "configured", true)?
         } else {
             LinkSources::for_interface(&iface)
@@ -106,19 +107,40 @@ impl HostLink {
     /// Routes: the page at `/host/` and the API under `/api/host/`.
     pub fn router<S: Clone + Send + Sync + 'static>(self) -> Router<S> {
         Router::new()
-            .route("/host", get(|| async { axum::response::Redirect::permanent("/host/") }))
-            .route("/host/", get(|| async { asset("text/html; charset=utf-8", HOST_HTML) }))
-            .route("/host/host.js", get(|| async { asset("text/javascript; charset=utf-8", HOST_JS) }))
-            .route("/host/host.css", get(|| async { asset("text/css; charset=utf-8", HOST_CSS) }))
-            .route("/host/print", get(|| async { asset("text/html; charset=utf-8", PRINT_HTML) }))
-            .route("/host/print.js", get(|| async { asset("text/javascript; charset=utf-8", PRINT_JS) }))
+            .route(
+                "/host",
+                get(|| async { axum::response::Redirect::permanent("/host/") }),
+            )
+            .route(
+                "/host/",
+                get(|| async { asset("text/html; charset=utf-8", HOST_HTML) }),
+            )
+            .route(
+                "/host/host.js",
+                get(|| async { asset("text/javascript; charset=utf-8", HOST_JS) }),
+            )
+            .route(
+                "/host/host.css",
+                get(|| async { asset("text/css; charset=utf-8", HOST_CSS) }),
+            )
+            .route(
+                "/host/print",
+                get(|| async { asset("text/html; charset=utf-8", PRINT_HTML) }),
+            )
+            .route(
+                "/host/print.js",
+                get(|| async { asset("text/javascript; charset=utf-8", PRINT_JS) }),
+            )
             .route("/api/host/status", get(status))
             .route("/api/host/files", get(list_files))
             .route(
                 "/api/host/files/{name}",
                 get(download).put(upload).delete(delete_file),
             )
-            .route("/api/host/clips", get(list_clips).post(add_clip).delete(clear_clips))
+            .route(
+                "/api/host/clips",
+                get(list_clips).post(add_clip).delete(clear_clips),
+            )
             .route("/api/host/clips/{id}", delete(remove_clip))
             .route("/api/host/links", get(list_links).post(add_link))
             .route("/api/host/links/{id}", delete(finish_link))
@@ -242,7 +264,11 @@ async fn download(
     let inline = q.inline.then(|| transfer::inline_type(&name)).flatten();
     let disposition = format!(
         "{}; filename*={}",
-        if inline.is_some() { "inline" } else { "attachment" },
+        if inline.is_some() {
+            "inline"
+        } else {
+            "attachment"
+        },
         encode_filename(&name)
     );
     let mut res = Body::from_stream(tokio_util::io::ReaderStream::new(file)).into_response();
@@ -346,7 +372,12 @@ mod tests {
         HostLink::new(TransferStore::new(dir.join("t"), 1_000, 10_000), src).router()
     }
 
-    async fn call(app: Router, method: &str, uri: &str, body: &str) -> (StatusCode, HeaderMap, String) {
+    async fn call(
+        app: Router,
+        method: &str,
+        uri: &str,
+        body: &str,
+    ) -> (StatusCode, HeaderMap, String) {
         let req = axum::http::Request::builder()
             .method(method)
             .uri(uri)
@@ -356,14 +387,24 @@ mod tests {
         let res = app.oneshot(req).await.unwrap();
         let (parts, body) = res.into_parts();
         let bytes = body.collect().await.unwrap().to_bytes();
-        (parts.status, parts.headers, String::from_utf8_lossy(&bytes).into_owned())
+        (
+            parts.status,
+            parts.headers,
+            String::from_utf8_lossy(&bytes).into_owned(),
+        )
     }
 
     #[tokio::test]
     async fn file_round_trip_over_http() {
         let tmp = tempfile::tempdir().unwrap();
         let a = app(tmp.path());
-        let (s, _, body) = call(a.clone(), "PUT", "/api/host/files/hello%20world.txt", "hi there").await;
+        let (s, _, body) = call(
+            a.clone(),
+            "PUT",
+            "/api/host/files/hello%20world.txt",
+            "hi there",
+        )
+        .await;
         assert_eq!(s, StatusCode::CREATED, "{body}");
         let (s, _, body) = call(a.clone(), "GET", "/api/host/files", "").await;
         assert_eq!(s, StatusCode::OK);
@@ -372,11 +413,23 @@ mod tests {
         let (s, h, body) = call(a.clone(), "GET", "/api/host/files/hello%20world.txt", "").await;
         assert_eq!((s, body.as_str()), (StatusCode::OK, "hi there"));
         assert_eq!(h["content-type"], "application/octet-stream");
-        assert_eq!(h["content-disposition"], "attachment; filename*=UTF-8''hello%20world.txt");
+        assert_eq!(
+            h["content-disposition"],
+            "attachment; filename*=UTF-8''hello%20world.txt"
+        );
 
-        let (_, h, _) = call(a.clone(), "GET", "/api/host/files/hello%20world.txt?inline=true", "").await;
+        let (_, h, _) = call(
+            a.clone(),
+            "GET",
+            "/api/host/files/hello%20world.txt?inline=true",
+            "",
+        )
+        .await;
         assert_eq!(h["content-type"], "text/plain; charset=utf-8");
-        assert!(h["content-disposition"].to_str().unwrap().starts_with("inline;"));
+        assert!(h["content-disposition"]
+            .to_str()
+            .unwrap()
+            .starts_with("inline;"));
 
         let (s, _, _) = call(a.clone(), "DELETE", "/api/host/files/hello%20world.txt", "").await;
         assert_eq!(s, StatusCode::NO_CONTENT);
@@ -388,10 +441,19 @@ mod tests {
     async fn html_never_renders_inline_and_traversal_fails() {
         let tmp = tempfile::tempdir().unwrap();
         let a = app(tmp.path());
-        call(a.clone(), "PUT", "/api/host/files/x.html", "<script>alert(1)</script>").await;
+        call(
+            a.clone(),
+            "PUT",
+            "/api/host/files/x.html",
+            "<script>alert(1)</script>",
+        )
+        .await;
         let (_, h, _) = call(a.clone(), "GET", "/api/host/files/x.html?inline=true", "").await;
         assert_eq!(h["content-type"], "application/octet-stream");
-        assert!(h["content-disposition"].to_str().unwrap().starts_with("attachment;"));
+        assert!(h["content-disposition"]
+            .to_str()
+            .unwrap()
+            .starts_with("attachment;"));
         let (s, _, _) = call(a.clone(), "PUT", "/api/host/files/..%2Fescape", "x").await;
         assert_eq!(s, StatusCode::BAD_REQUEST);
         let (s, _, _) = call(a, "PUT", "/api/host/files/big.bin", &"x".repeat(1_001)).await;
@@ -408,9 +470,21 @@ mod tests {
         let (_, _, body) = call(a.clone(), "GET", "/api/host/clips", "").await;
         assert!(body.contains("copied"));
 
-        let (s, _, _) = call(a.clone(), "POST", "/api/host/links", r#"{"url":"javascript:alert(1)"}"#).await;
+        let (s, _, _) = call(
+            a.clone(),
+            "POST",
+            "/api/host/links",
+            r#"{"url":"javascript:alert(1)"}"#,
+        )
+        .await;
         assert_eq!(s, StatusCode::BAD_REQUEST);
-        let (s, _, body) = call(a.clone(), "POST", "/api/host/links", r#"{"url":"https://example.com/","from":"Notes"}"#).await;
+        let (s, _, body) = call(
+            a.clone(),
+            "POST",
+            "/api/host/links",
+            r#"{"url":"https://example.com/","from":"Notes"}"#,
+        )
+        .await;
         assert_eq!(s, StatusCode::CREATED, "{body}");
         let (_, _, body) = call(a.clone(), "GET", "/api/host/links", "").await;
         assert!(body.contains("example.com"));

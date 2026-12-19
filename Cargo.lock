@@ -1078,6 +1078,7 @@ dependencies = [
  "pulldown-cmark",
  "serde",
  "serde_json",
+ "sidecar-hostlink",
  "sidecar-proto",
  "tempfile",
  "tokio",

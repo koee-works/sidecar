@@ -77,7 +77,8 @@ pub fn check_url(raw: &str) -> Result<url::Url, ShelfError> {
     if raw.len() > MAX_URL_BYTES {
         return Err(ShelfError::BadUrl("it is too long"));
     }
-    let u = url::Url::parse(raw.trim()).map_err(|_| ShelfError::BadUrl("it isn't a web address"))?;
+    let u =
+        url::Url::parse(raw.trim()).map_err(|_| ShelfError::BadUrl("it isn't a web address"))?;
     if !matches!(u.scheme(), "http" | "https") {
         return Err(ShelfError::BadUrl("only http and https links are allowed"));
     }
@@ -271,9 +272,7 @@ mod tests {
     fn links_queue_and_finish() {
         let s = Shelf::new();
         let mut rx = s.subscribe();
-        let l = s
-            .open_link("https://example.com/x", "Notes\u{7}")
-            .unwrap();
+        let l = s.open_link("https://example.com/x", "Notes\u{7}").unwrap();
         assert_eq!((l.host.as_str(), l.from.as_str()), ("example.com", "Notes"));
         assert!(matches!(rx.try_recv(), Ok(HostEvent::OpenLink(_))));
         assert_eq!(s.pending_links().len(), 1);

@@ -202,12 +202,15 @@ pub fn write_fixture(root: &Path, udc_state: &str, carrier: bool) -> std::io::Re
     std::fs::write(udc.join("current_speed"), "high-speed\n")?;
     let net = root.join("sys/class/net/usb0");
     std::fs::create_dir_all(&net)?;
-    std::fs::write(net.join("operstate"), if carrier { "up\n" } else { "down\n" })?;
+    std::fs::write(
+        net.join("operstate"),
+        if carrier { "up\n" } else { "down\n" },
+    )?;
     std::fs::write(net.join("carrier"), if carrier { "1\n" } else { "0\n" })?;
     let leases = root.join("dnsmasq-usb0.leases");
     std::fs::write(
         &leases,
-        "1766130000 0a:1b:2c:3d:4e:5f 10.12.194.7 KARL-LAPTOP 01:0a:1b:2c:3d:4e:5f\n",
+        "1766130000 0a:1b:2c:3d:4e:5f 10.12.194.7 HOST-LAPTOP 01:0a:1b:2c:3d:4e:5f\n",
     )?;
     Ok(LinkSources {
         sysfs: root.join("sys"),
@@ -227,7 +230,7 @@ mod tests {
         let src = write_fixture(tmp.path(), "configured", true).unwrap();
         let s = read_status(&src);
         assert_eq!(s.state, HostState::Connected);
-        assert_eq!(s.summary, "Connected to KARL-LAPTOP over USB.");
+        assert_eq!(s.summary, "Connected to HOST-LAPTOP over USB.");
         assert_eq!(s.udc.unwrap().speed.as_deref(), Some("high-speed"));
         assert_eq!(s.host_leases[0].ip, "10.12.194.7");
     }

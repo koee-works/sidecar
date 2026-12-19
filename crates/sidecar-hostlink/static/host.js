@@ -110,8 +110,7 @@ async function loadFiles() {
       el("span", { class: "name", title: f.name }, f.name),
       el("span", { class: "actions" },
         el("span", { class: "meta" }, `${size(f.size)} · ${when(f.modified_unix)}`),
-        el("a", { href: fileUrl(f.name), download: f.name, class: "button-link" },
-          el("button", { type: "button", tabindex: "-1" }, "Download")),
+        el("a", { href: fileUrl(f.name), download: f.name, class: "btn" }, "Download"),
         PRINTABLE.test(f.name)
           ? el("button", { type: "button", onclick: () => printFile(f.name) }, "Print") : null,
         el("button", { type: "button", class: "quiet", "aria-label": `Delete ${f.name}`,
@@ -330,8 +329,8 @@ async function loadLinks() {
   $("links").replaceChildren(...links.map((l) => {
     const done = () => api("DELETE", `/api/host/links/${l.id}`).then(loadLinks);
     // A real link the user clicks: no popup blocker, and the host user sees where it goes.
-    const open = el("a", { href: l.url, target: "_blank", rel: "noopener noreferrer", onclick: done },
-      el("button", { type: "button", class: "primary", tabindex: "-1" }, "Open"));
+    const open = el("a", { href: l.url, target: "_blank", rel: "noopener noreferrer", class: "btn primary",
+                           onclick: done }, "Open");
     return el("li", {},
       el("span", { class: "name" },
         el("span", { class: "link-host" }, l.host), el("span", { class: "meta" }, ` · from ${l.from}`),
