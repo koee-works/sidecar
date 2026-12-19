@@ -1,0 +1,104 @@
+#!/bin/bash
+# Runs early on every boot, before Sidecar's services start:
+#
+#  1. Sets the green LED to "starting up".
+#  2. Physical reset. Sidecar has no screen or button, so the owner puts a file on the
+#     card's boot partition (readable from any computer):
+#       sidecar-reset   removes the account. Notes and files stay, locked; after setting up
+#                       again in the browser, the recovery key opens them.
+#       sidecar-wipe    erases everything the owner added: account, notes and files,
+#                       transfers, VPN logins and joined networks, kill switch and network
+#                       settings, saved Wi-Fi and VPN connections.
+#     A ".txt" ending is accepted too (Windows adds one without showing it). The file is
+#     deleted afterwards and sidecar-reset-done.txt explains what happened.
+#  3. On a flashed Sidecar image, keeps Sidecar's own account the only way in: a Linux
+#     password set by Raspberry Pi Imager's customisation is locked again and SSH turned
+#     off. Create /etc/sidecar/keep-linux-users to opt out.
+set -uo pipefail
+
+log() { echo "sidecar-boot: $*"; }
+LED=/usr/local/lib/sidecar/sidecar-led
+[[ -x "$LED" ]] && "$LED" booting
+
+BOOT=""
+for d in /boot/firmware /boot; do
+  if [[ -f "$d/config.txt" ]]; then BOOT="$d"; break; fi
+done
+
+find_trigger() {
+  local n
+  for n in "$1" "$1.txt"; do
+    [[ -n "$BOOT" && -e "$BOOT/$n" ]] && { echo "$BOOT/$n"; return 0; }
+  done
+  return 1
+}
+
+reset_account() {
+  rm -f /etc/authelia/users.yml
+  # Authelia's database holds sessions and sign-in history for the old account.
+  rm -f /var/lib/authelia/db.sqlite3 /var/lib/authelia/db.sqlite3-*
+}
+
+wipe_everything() {
+  reset_account
+  if [[ -d /var/lib/sidecar ]]; then
+    find /var/lib/sidecar -mindepth 1 -delete
+  fi
+  # Networking state: kill switch, settings, firewall, OpenVPN keys (the helper writes fresh
+  # defaults at startup), VPN logins and joined networks. The Tailscale state also holds a
+  # Headscale server choice. ZeroTier keeps its identity (the device's address).
+  if [[ -d /var/lib/sidecar-helper ]]; then
+    find /var/lib/sidecar-helper -mindepth 1 -delete
+  fi
+  rm -f /var/lib/tailscale/tailscaled.state /etc/netbird/config.json
+  rm -rf /var/lib/netbird /var/lib/zerotier-one/networks.d
+  local f
+  for f in /etc/NetworkManager/system-connections/*.nmconnection; do
+    [[ -f "$f" ]] || continue
+    if grep -qE '^type=(wifi|802-11-wireless|wireguard|vpn)$' "$f"; then
+      rm -f "$f"
+    fi
+  done
+}
+
+done_note() {
+  [[ -n "$BOOT" ]] || return 0
+  {
+    echo "Sidecar $1 on $(date -u '+%Y-%m-%d %H:%M UTC')."
+    echo
+    echo "$2"
+    echo
+    echo "Plug Sidecar into your computer and open http://10.12.194.1/ to set it up again."
+  } | sed 's/$/\r/' > "$BOOT/sidecar-reset-done.txt"
+}
+
+if wipe="$(find_trigger sidecar-wipe)"; then
+  log "found $wipe: erasing the account and all Sidecar data"
+  wipe_everything
+  rm -f "$BOOT/sidecar-wipe" "$BOOT/sidecar-wipe.txt" "$BOOT/sidecar-reset" "$BOOT/sidecar-reset.txt"
+  done_note "was wiped" "The account, notes, files, VPN logins, network settings and saved Wi-Fi and VPN connections were erased."
+  sync
+elif reset="$(find_trigger sidecar-reset)"; then
+  log "found $reset: removing the account; data stays, locked"
+  reset_account
+  rm -f "$BOOT/sidecar-reset" "$BOOT/sidecar-reset.txt"
+  done_note "was reset" "The account was removed. Your notes and files are still there, locked: after you set up a new account, open them with your recovery key."
+  sync
+fi
+
+if [[ -e /etc/sidecar/image && ! -e /etc/sidecar/keep-linux-users ]]; then
+  locked=0
+  while IFS=: read -r name _ uid _; do
+    (( uid >= 1000 && uid < 60000 )) || continue
+    hash="$(getent shadow "$name" | cut -d: -f2)"
+    if [[ -n "$hash" && "$hash" != \!* && "$hash" != \** ]]; then
+      usermod -p '*' "$name" && locked=1
+      log "locked the Linux password of $name (set outside Sidecar, likely by Raspberry Pi Imager)"
+    fi
+  done < <(getent passwd)
+  if (( locked )); then
+    systemctl disable --now --no-block ssh.service 2>/dev/null || true
+    [[ -n "$BOOT" ]] && rm -f "$BOOT/ssh" "$BOOT/ssh.txt"
+  fi
+fi
+exit 0

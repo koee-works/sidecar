@@ -8,5 +8,6 @@
     const root = document.documentElement;
     if (p.palette && p.palette !== "sidecar") root.dataset.palette = p.palette;
     if (p.mode === "light" || p.mode === "dark") root.dataset.theme = p.mode;
+    if (p.density === "dense" || p.density === "comfy") root.dataset.density = p.density;
   } catch { /* storage blocked: use the default theme */ }
 })();

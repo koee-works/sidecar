@@ -1,6 +1,5 @@
-# Sidecar front door. Rendered by deploy/install.sh; edit the template, not /etc/caddy/Caddyfile.
-#
-# Placeholders: __DOMAIN__ (e.g. 10.12.194.1.sslip.io), __PI_IP__ (USB address, 10.12.194.1).
+# Sidecar front door. Written by sidecar-configure from deploy/caddy/Caddyfile.tmpl;
+# edit the template, not /etc/caddy/Caddyfile.
 
 {
 	# Prototype: certificates from Caddy's own local CA. Browsers warn until the host trusts
@@ -18,11 +17,25 @@ auth.__DOMAIN__ {
 
 # The dashboard. Every request is checked by Authelia first.
 sidecar.__DOMAIN__ {
-	forward_auth 127.0.0.1:9091 {
-		uri /api/authz/forward-auth
-		copy_headers Remote-User Remote-Groups Remote-Email Remote-Name
+	# Without sign-in: static files a browser fetches when installing Sidecar as an app, and
+	# first-boot setup (the app refuses setup once an account exists).
+	@public path /manifest.webmanifest /sw.js /assets/icon* /assets/apple-touch-icon.png /setup /assets/setup.* /api/setup
+	handle @public {
+		reverse_proxy 127.0.0.1:8080
 	}
-	reverse_proxy 127.0.0.1:8080
+
+	handle {
+		forward_auth 127.0.0.1:9091 {
+			uri /api/authz/forward-auth
+			copy_headers Remote-User Remote-Groups Remote-Email Remote-Name
+		}
+		reverse_proxy 127.0.0.1:8080
+	}
+
+	# Authelia isn't running yet on a freshly flashed Sidecar: send people to setup.
+	handle_errors 502 {
+		redir * /setup 302
+	}
 }
 
 # Plain-HTTP landing page on the USB address: a link to the dashboard and the CA certificate.

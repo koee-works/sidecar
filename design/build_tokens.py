@@ -105,6 +105,7 @@ def build():
     palette = data.pop("palette")
     breakpoints = data.pop("breakpoint")
     themes = {k: v for k, v in data.pop("themes").items() if not k.startswith("$")}
+    densities = {k: v for k, v in data.pop("density").items() if not k.startswith("$")}
     default_label = data.pop("label")
     static, light, dark = [], [], []
     colors = {"light": {}, "dark": {}}
@@ -146,6 +147,18 @@ def build():
             + block(f'{sel}[data-theme="dark"]', ["  color-scheme: dark;"] + lines["dark"])
         )
         manifest.append({"id": tid, "label": theme["label"], "swatches": swatches(tcolors)})
+    static_names = {line.split(":")[0].strip() for line in static}
+    density_css = []
+    for did, overrides in densities.items():
+        if not re.fullmatch(r"[a-z0-9-]{1,32}", did):
+            sys.exit(f"tokens.json: bad density id {did!r}")
+        lines = []
+        for key, val in overrides.items():
+            name = f"--{PREFIX}-{key}"
+            if name not in static_names:
+                sys.exit(f"tokens.json: density {did} overrides {name}, which is not a token")
+            lines.append(f"  {name}: {val};")
+        density_css.append(f"/* Density: {did} (standard is the base values). */\n" + block(f':root[data-density="{did}"]', lines))
     if failures:
         sys.exit("Contrast check failed:\n" + "\n".join(failures))
 
@@ -175,6 +188,7 @@ def build():
 }}
 
 {nl.join(t + nl for t in theme_css)}
+{nl.join(t + nl for t in density_css)}
 @media (prefers-reduced-motion: reduce) {{
   :root {{
 {nl.join(f"    {d}: 0ms;" for d in durations)}

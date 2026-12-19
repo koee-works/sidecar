@@ -32,6 +32,9 @@
     <h1 style="font-size: var(--sc-font-size-2xl)">Sidecar design tokens</h1>
     <div class="row">
     <select id="palette" class="sc-input" aria-label="Theme" style="width:auto"></select>
+    <select id="density" class="sc-input" aria-label="Density" style="width:auto">
+      <option value="dense">Dense</option><option value="standard" selected>Standard</option><option value="comfy">Comfy</option>
+    </select>
     <div class="row" role="group" aria-label="Mode">
       <button class="sc-btn" type="button" data-set="">System</button>
       <button class="sc-btn" type="button" data-set="light">Light</button>
@@ -46,15 +49,17 @@
   </section>
 
   <section class="sc-card">
-    <div class="sc-card-header"><h2>Type</h2><span class="sc-meta">--sc-font-*</span></div>
-    <p style="font-size: var(--sc-font-size-3xl); font-weight: 600; margin:0">3xl 32 · Big numbers</p>
-    <p style="font-size: var(--sc-font-size-2xl); font-weight: 600; margin:0">2xl 24 · Stat values</p>
-    <p style="font-size: var(--sc-font-size-xl); font-weight: 600; margin:0">xl 20 · Page title</p>
-    <p style="font-size: var(--sc-font-size-lg); font-weight: 600; margin:0">lg 16 · Brand, status values</p>
-    <p style="font-size: var(--sc-font-size-base); margin:0">base 14 · Body text for notes and settings.</p>
-    <p style="font-size: var(--sc-font-size-md); margin:0">md 13 · Rows, buttons, labels, nav</p>
-    <p style="font-size: var(--sc-font-size-sm); margin:0" class="sc-muted">sm 12 · Metadata and hints</p>
-    <p style="font-size: var(--sc-font-size-xs); margin:0" class="sc-muted">xs 11 · Badges</p>
+    <div class="sc-card-header"><h2>Type roles</h2><span class="sc-meta">--sc-type-* · .sc-text-*</span></div>
+    <p class="sc-text-display" style="margin:0">Display · 32 · big numbers</p>
+    <p class="sc-text-title" style="margin:0">Title · 22 · page titles</p>
+    <p class="sc-text-heading" style="margin:0">Heading · 17 · section and status values</p>
+    <p class="sc-text-subheading" style="margin:0">Subheading · 14 · card titles</p>
+    <p class="sc-text-stat" style="margin:0">Stat · 24 · metrics 1,284</p>
+    <p class="sc-text-body" style="margin:0">Body · 14 · notes, settings, paragraphs</p>
+    <p class="sc-text-body-sm" style="margin:0">Body small · 13 · rows, details</p>
+    <p class="sc-text-label" style="margin:0">Label · 13 · buttons, field labels, nav</p>
+    <p class="sc-text-caption" style="margin:0">Caption · 12 · metadata, hints</p>
+    <p class="sc-text-overline" style="margin:0">Overline · 11 · section labels</p>
     <p style="margin-top: var(--sc-space-3)"><code>mono · 100.64.0.7 · sidecar.local</code></p>
   </section>
 
@@ -148,6 +153,10 @@ fetch("../crates/sidecar-web/static/themes.json").then((r) => r.json()).then((li
   for (const t of list) { const o = document.createElement("option"); o.value = t.id; o.textContent = t.label; sel.append(o); }
   sel.value = params.get("palette") || "sidecar";
   sel.dispatchEvent(new Event("change"));
+});
+document.getElementById("density").addEventListener("change", (e) => {
+  if (e.target.value === "standard") delete document.documentElement.dataset.density;
+  else document.documentElement.dataset.density = e.target.value;
 });
 sel.addEventListener("change", () => {
   if (sel.value === "sidecar") delete document.documentElement.dataset.palette;

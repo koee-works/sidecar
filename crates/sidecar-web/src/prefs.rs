@@ -18,11 +18,24 @@ pub enum Mode {
     Dark,
 }
 
+/// How tightly the UI is packed: control heights, padding and small text sizes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Density {
+    Dense,
+    #[default]
+    Standard,
+    Comfy,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Prefs {
     /// A theme id from themes.json, e.g. `sidecar` or `gruvbox`.
     pub palette: String,
     pub mode: Mode,
+    /// Missing in files saved before density existed.
+    #[serde(default)]
+    pub density: Density,
 }
 
 impl Default for Prefs {
@@ -30,6 +43,7 @@ impl Default for Prefs {
         Prefs {
             palette: "sidecar".into(),
             mode: Mode::System,
+            density: Density::Standard,
         }
     }
 }
@@ -97,6 +111,7 @@ mod tests {
         let p = Prefs {
             palette: "nord".into(),
             mode: Mode::Dark,
+            density: Density::Comfy,
         };
         store.set(&p).unwrap();
         assert_eq!(store.get(), p);

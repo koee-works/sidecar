@@ -103,7 +103,8 @@ pub fn list(vault: &Vault) -> Result<Vec<NoteSummary>> {
             Err(e) => tracing::warn!("skipping note {id}: {e:?}"),
         }
     }
-    out.sort_by_key(|n| std::cmp::Reverse(n.updated));
+    // Newest first; ties broken by id so the order never flickers between requests.
+    out.sort_by(|a, b| b.updated.cmp(&a.updated).then_with(|| a.id.cmp(&b.id)));
     Ok(out)
 }
 
@@ -241,7 +242,8 @@ mod tests {
             },
             Duration::from_secs(600),
         );
-        v.setup("correct horse battery").unwrap();
+        v.setup("correct horse battery", crate::vault::VaultMode::Separate)
+            .unwrap();
         (tmp, v)
     }
 
@@ -266,6 +268,8 @@ mod tests {
             "Milk"
         );
 
+        // Notes created and edited in the same millisecond tie; make the edit clearly later.
+        std::thread::sleep(std::time::Duration::from_millis(3));
         let a2 = update(&v, &a.id, input("Shopping", "bread", Some(a.updated))).unwrap();
         assert!(a2.updated > a.updated);
         assert_eq!(list(&v).unwrap()[0].id, a.id, "most recently updated first");

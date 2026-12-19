@@ -1,0 +1,5 @@
+caddy
+network-manager
+rpi-usb-gadget
+curl
+ca-certificates

@@ -71,6 +71,15 @@ Rules of thumb:
 - **font**: `family-sans` (Inter when the host has it, else the system UI font; nothing is
   downloaded), `family-mono`, sizes `xs` 11 · `sm` 12 · `md` 13 · `base` 14 · `lg` 16 ·
   `xl` 20 · `2xl` 24 · `3xl` 32 (in rem), weights `regular` and `semibold`, `leading-*`.
+- **type**: roles that set size, line height, weight and letter spacing together. Use the
+  role, not a raw size: `display` 32, `title` 22, `heading` 17, `subheading` 14, `stat` 24,
+  `body` 14, `body-sm` 13, `label` 13 medium, `caption` 12, `overline` 11 uppercase, `code`.
+  Large text is tightened (down to -0.022em), small caps text opened up (+0.06em). In CSS:
+  `font-size: var(--sc-type-body-sm-size); line-height: var(--sc-type-body-sm-leading); …`,
+  or the classes `.sc-text-<role>`. Headings map to roles: `h1` title, `h2` subheading,
+  `h3` overline, `h4` label. Weights: regular 400, medium 500 (labels, buttons, nav),
+  semibold 600 (headings, active nav), bold 700 (rare).
+- **layout**: `page-pad`, `gap`, `card-pad`, `stack`, `row-pad`. These follow density.
 - **space**: 4px grid, `space-0-5` (2px) to `space-16` (64px).
 - **size**: control heights, minimum target, icon sizes, sidebar, content and prose widths.
 - **radius**: `sm` 4 (controls, badges), `md` 8 (cards, dialogs), `lg`, `xl`, `pill`.
@@ -98,6 +107,22 @@ is generated alongside `tokens.css`; the server only accepts palettes listed the
 
 Palette credits: Gruvbox by Pavel Pertsev, Nord by Arctic Ice Studio, Catppuccin by the
 Catppuccin org, all MIT. A few colours are nudged darker or lighter to pass WCAG AA.
+
+## Density
+
+`<html data-density="dense">` or `"comfy"` (standard is the base values). Density changes
+control heights, list row height, the status bar, the `layout` spacing, and the small text
+roles (`body`, `body-sm`, `label`, `caption`, `code`). Headings stay the same size. Users
+pick it in Settings → Appearance next to the theme; it's saved in the same prefs. To make a
+new value follow density, add it under `density.dense` and `density.comfy` in `tokens.json`.
+
+## Status bar
+
+The strip along the bottom (`#statusbar`, `.sb-item` in `app.css`) shows internet (and
+which connection), live download and upload speed, Tailscale, VPN, vault, and whether the
+Sidecar is answering. Speeds come from `/api/traffic` (byte counters read from
+`/proc/net/dev`, no helper needed) sampled every 2 s; the rest refresh every 15 s and pause
+while the tab is hidden.
 
 ## Changing a token
 

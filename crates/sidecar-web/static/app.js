@@ -93,6 +93,8 @@ function errorBox(e) { return h("p", { class: "error" }, e.message || String(e))
 
 const vault = {
   state: null, // "uninitialized" | "locked" | "unlocked"
+  mode: null, // "account" (the sign-in password) | "separate" | null before setup
+  hasRecoveryKey: false,
   idleMinutes: 30,
   listeners: new Set(),
   set(state) {
@@ -104,60 +106,168 @@ const vault = {
   async refresh() {
     const v = await api("GET", "/api/vault");
     this.idleMinutes = v.idle_lock_minutes;
+    this.mode = v.mode || null;
+    this.hasRecoveryKey = !!v.has_recovery_key;
     this.set(v.state);
   },
+  /** What the unlock screen calls the secret. */
+  secretName() { return this.mode === "account" ? "account password" : "vault passphrase"; },
 };
 
-/** Renders the setup or unlock form. Calls onOpen() once the vault is unlocked. */
+/**
+ * Shows a new recovery key once, with ways to keep it. Calls onDone() after the owner
+ * confirms they saved it.
+ */
+function recoveryKeyPanel(key, onDone, doneLabel = "Continue") {
+  const copyBtn = h("button", { type: "button", class: "ghost", onclick: async () => {
+    try { await navigator.clipboard.writeText(key); copyBtn.textContent = "Copied"; }
+    catch { copyBtn.textContent = "Select the key and copy it"; }
+  } }, "Copy");
+  const download = () => {
+    const text = `Sidecar recovery key\n\n${key}\n\nMade ${new Date().toLocaleString()}.\n` +
+      "It opens your Sidecar's notes and files if you forget your password or reset the device.\n" +
+      "Keep it somewhere safe and away from the Sidecar.\n";
+    const url = URL.createObjectURL(new Blob([text], { type: "text/plain" }));
+    const a = h("a", { href: url, download: "sidecar-recovery-key.txt" });
+    document.body.append(a); a.click(); a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+  };
+  const saved = h("input", { type: "checkbox", id: "rk-saved" });
+  const cont = h("button", { type: "button", disabled: true, onclick: onDone }, doneLabel);
+  saved.addEventListener("change", () => { cont.disabled = !saved.checked; });
+  return h("div", { class: "recovery" },
+    h("h2", {}, "Save your recovery key"),
+    h("p", { class: "muted" }, "If you forget your password or reset the Sidecar, this key is the only way to open your notes and files. Nobody else has a copy."),
+    h("p", { class: "recovery-key", "aria-label": "Recovery key" }, key),
+    h("div", { class: "row no-print" },
+      copyBtn,
+      h("button", { type: "button", class: "ghost", onclick: download }, "Download"),
+      h("button", { type: "button", class: "ghost", onclick: () => window.print() }, "Print")),
+    h("p", { class: "warn-text" }, "Lose both the password and this key, and the data can't be recovered."),
+    h("label", { class: "inline no-print", for: "rk-saved" }, saved, "I saved my recovery key somewhere safe"),
+    h("div", { class: "row no-print" }, cont));
+}
+
+function minLength(input, err, what) {
+  if (input.value.length >= 12) return true;
+  err.textContent = `Use at least 12 characters for the ${what}.`;
+  input.focus();
+  return false;
+}
+
+/** Renders the setup, unlock or recovery form. Calls onOpen() once the vault is unlocked. */
 function vaultGate(onOpen) {
-  const creating = vault.state === "uninitialized";
-  const err = h("div", { class: "error-text", role: "alert" });
-  const pass = h("input", { type: "password", id: "vault-pass", autocomplete: creating ? "new-password" : "current-password", required: true });
-  const fields = [
-    h("div", { class: "field" },
-      h("label", { for: "vault-pass" }, creating ? "Choose a vault passphrase" : "Vault passphrase"),
-      pass,
-      creating ? h("div", { class: "hint" }, "At least 12 characters. It encrypts your notes on the Sidecar, and it can't be recovered if you forget it.") : null),
-  ];
-  let again = null;
-  if (creating) {
-    again = h("input", { type: "password", id: "vault-pass2", autocomplete: "new-password", required: true });
-    fields.push(h("div", { class: "field" }, h("label", { for: "vault-pass2" }, "Type it again"), again));
-  }
-  const submit = h("button", { type: "submit" }, creating ? "Create vault" : "Unlock");
-  const form = h("form", {
-    onsubmit: async (ev) => {
+  const card = h("div", { class: "card" });
+  const view = h("div", { class: "gate" }, card);
+  if (vault.state === "uninitialized") createForm();
+  else unlockForm();
+  return view;
+
+  function createForm() {
+    const err = h("div", { class: "error-text", role: "alert" });
+    const pass = h("input", { type: "password", id: "vault-pass", autocomplete: "new-password", required: true });
+    const again = h("input", { type: "password", id: "vault-pass2", autocomplete: "new-password", required: true });
+    const submit = h("button", { type: "submit" }, "Create vault");
+    const form = h("form", { onsubmit: async (ev) => {
       ev.preventDefault();
       err.textContent = "";
-      if (creating) {
-        if (pass.value.length < 12) { err.textContent = "Use at least 12 characters."; pass.focus(); return; }
-        if (pass.value !== again.value) { err.textContent = "The two passphrases don't match."; again.focus(); return; }
-      }
-      submit.disabled = true;
-      submit.textContent = creating ? "Creating…" : "Unlocking…";
+      if (!minLength(pass, err, "passphrase")) return;
+      if (pass.value !== again.value) { err.textContent = "The two passphrases don't match."; again.focus(); return; }
+      submit.disabled = true; submit.textContent = "Creating…";
       try {
-        await api("POST", creating ? "/api/vault/setup" : "/api/vault/unlock", { passphrase: pass.value });
-        pass.value = ""; if (again) again.value = "";
+        const r = await api("POST", "/api/vault/setup", { passphrase: pass.value, mode: "separate" });
+        pass.value = again.value = "";
+        vault.mode = "separate"; vault.hasRecoveryKey = true;
+        card.replaceChildren(recoveryKeyPanel(r.recovery_key, () => { vault.set("unlocked"); onOpen(); }, "Open my notes"));
+      } catch (e) {
+        err.textContent = e.message;
+        submit.disabled = false; submit.textContent = "Create vault";
+      }
+    } },
+      h("div", { class: "field" }, h("label", { for: "vault-pass" }, "Choose a vault passphrase"), pass,
+        h("div", { class: "hint" }, "At least 12 characters. It encrypts your notes and files on the Sidecar.")),
+      h("div", { class: "field" }, h("label", { for: "vault-pass2" }, "Type it again"), again),
+      err, h("div", { class: "row" }, submit));
+    card.replaceChildren(
+      h("h1", {}, "Set up your vault"),
+      h("p", { class: "muted" }, "Notes and other app data are stored encrypted. Pick a passphrase to create the vault. You'll get a recovery key next."),
+      form);
+    setTimeout(() => pass.focus(), 0);
+  }
+
+  function unlockForm() {
+    const name = vault.secretName();
+    const err = h("div", { class: "error-text", role: "alert" });
+    const pass = h("input", { type: "password", id: "vault-pass", autocomplete: "current-password", required: true });
+    const submit = h("button", { type: "submit" }, "Unlock");
+    const form = h("form", { onsubmit: async (ev) => {
+      ev.preventDefault();
+      err.textContent = "";
+      submit.disabled = true; submit.textContent = "Unlocking…";
+      try {
+        await api("POST", "/api/vault/unlock", { passphrase: pass.value });
+        pass.value = "";
         vault.set("unlocked");
         onOpen();
       } catch (e) {
-        err.textContent = e.message;
-        submit.disabled = false;
-        submit.textContent = creating ? "Create vault" : "Unlock";
+        err.textContent = e.status === 403 ? `That ${name} didn't unlock the vault.` : e.message;
+        submit.disabled = false; submit.textContent = "Unlock";
         pass.select();
       }
-    },
-  }, fields, err, h("div", { class: "row" }, submit));
+    } },
+      h("div", { class: "field" }, h("label", { for: "vault-pass" }, name.charAt(0).toUpperCase() + name.slice(1)), pass,
+        vault.mode === "account" ? h("div", { class: "hint" }, "The password you sign in to Sidecar with.") : null),
+      err,
+      h("div", { class: "row" }, submit,
+        vault.hasRecoveryKey ? h("button", { type: "button", class: "link", onclick: recoverForm }, "Forgot it? Use your recovery key") : null));
+    card.replaceChildren(
+      h("h1", {}, "Vault locked"),
+      h("p", { class: "muted" }, `Notes are encrypted. Unlock the vault to open them. It locks again after ${vault.idleMinutes} minutes without use.`),
+      form);
+    setTimeout(() => pass.focus(), 0);
+  }
 
-  const view = h("div", { class: "gate" },
-    h("div", { class: "card" },
-      h("h1", {}, creating ? "Set up your vault" : "Vault locked"),
-      h("p", { class: "muted" }, creating
-        ? "Notes and other app data are stored encrypted. Pick a passphrase to create the vault."
-        : `Notes are encrypted. Unlock the vault to open them. It locks again after ${vault.idleMinutes} minutes without use.`),
-      form));
-  setTimeout(() => pass.focus(), 0);
-  return view;
+  function recoverForm() {
+    const account = vault.mode === "account";
+    const what = account ? "password" : "passphrase";
+    const err = h("div", { class: "error-text", role: "alert" });
+    const key = h("input", { type: "text", id: "rk", autocomplete: "off", autocapitalize: "characters", spellcheck: "false", class: "mono", placeholder: "XXXX-XXXX-XXXX-XXXX-XXXX-XXXX-XXXX-XXXX", required: true });
+    const pass = h("input", { type: "password", id: "rk-pass", autocomplete: "new-password", required: true });
+    const again = h("input", { type: "password", id: "rk-pass2", autocomplete: "new-password", required: true });
+    const submit = h("button", { type: "submit" }, "Open vault");
+    const form = h("form", { onsubmit: async (ev) => {
+      ev.preventDefault();
+      err.textContent = "";
+      if (key.value.replace(/[\s-]/g, "").length !== 32) { err.textContent = "A recovery key has 32 letters and digits, in 8 groups of 4."; key.focus(); return; }
+      if (!minLength(pass, err, what)) return;
+      if (pass.value !== again.value) { err.textContent = `The two ${what}s don't match.`; again.focus(); return; }
+      submit.disabled = true; submit.textContent = "Opening…";
+      try {
+        await api("POST", "/api/vault/recover", { recovery_key: key.value, new_passphrase: pass.value });
+        key.value = pass.value = again.value = "";
+        vault.set("unlocked");
+        toast(account ? "Vault opened. It now uses your current password." : "Vault opened with its new passphrase.");
+        onOpen();
+      } catch (e) {
+        err.textContent = e.message;
+        submit.disabled = false; submit.textContent = "Open vault";
+      }
+    } },
+      h("div", { class: "field" }, h("label", { for: "rk" }, "Recovery key"), key,
+        h("div", { class: "hint" }, "Capitals and dashes are optional.")),
+      h("div", { class: "field" }, h("label", { for: "rk-pass" }, account ? "Your current account password" : "New vault passphrase"), pass,
+        h("div", { class: "hint" }, account
+          ? "The password you sign in with now. From here on it unlocks the vault too."
+          : "At least 12 characters. It replaces the old passphrase.")),
+      h("div", { class: "field" }, h("label", { for: "rk-pass2" }, "Type it again"), again),
+      err,
+      h("div", { class: "row" }, submit, h("button", { type: "button", class: "link", onclick: unlockForm }, "Back")));
+    card.replaceChildren(
+      h("h1", {}, "Use your recovery key"),
+      h("p", { class: "muted" }, "Use this if you forgot your " + vault.secretName() + " or the Sidecar was reset. Your recovery key stays the same."),
+      form);
+    setTimeout(() => key.focus(), 0);
+  }
 }
 
 // ------------------------------------------------------------------ router
@@ -185,14 +295,15 @@ async function navigate() {
 
 // ------------------------------------------------------------------ theme
 
-/** Display theme: palette (from /assets/themes.json) and light/dark/system mode. */
+/** Display theme: palette (from /assets/themes.json), light/dark/system mode and density. */
 const theme = {
-  prefs: { palette: "sidecar", mode: "system" },
+  prefs: { palette: "sidecar", mode: "system", density: "standard" },
   apply(p) {
     this.prefs = p;
     const root = document.documentElement;
     if (p.palette && p.palette !== "sidecar") root.dataset.palette = p.palette; else delete root.dataset.palette;
     if (p.mode === "light" || p.mode === "dark") root.dataset.theme = p.mode; else delete root.dataset.theme;
+    if (p.density === "dense" || p.density === "comfy") root.dataset.density = p.density; else delete root.dataset.density;
     try { localStorage.setItem("sidecar.theme", JSON.stringify(p)); } catch { /* ignore */ }
   },
   async load() { this.apply(await api("GET", "/api/prefs")); },
@@ -600,6 +711,19 @@ function renderNetwork(main) {
             refreshAll();
           } }, "Undo now"))));
       }
+      const ks = n.kill_switch;
+      if (ks && ks.blocking) {
+        parts.push(h("div", { class: "banner bad-banner", role: "alert" },
+          h("strong", {}, "No internet: the kill switch is on."),
+          ` ${(ks.armed_for || []).join(", ") || "A full-tunnel VPN"} dropped, so the Sidecar blocks all internet traffic instead of sending it unprotected. It comes back when the VPN reconnects. This computer's own internet isn't affected.`,
+          h("span", { class: "row" }, (ks.armed_for || []).map((name) =>
+            h("button", { type: "button", class: "ghost small", onclick: async (ev) => {
+              ev.target.disabled = true;
+              try { await runChange(() => api("POST", `/api/net/vpn/${encodeURIComponent(name)}/down`)); }
+              catch (e) { if (e.message !== "Undone.") toast(e.message); }
+              refreshAll();
+            } }, `Turn off ${name}`)))));
+      }
       if (n.setup_needed) {
         parts.push(h("p", { class: "warn" }, "No internet yet. Join a Wi-Fi network below, plug in Ethernet, or turn on internet sharing on this computer."));
       }
@@ -629,10 +753,41 @@ function renderNetwork(main) {
         const detail = up ? [i.connection, i.ipv4[0]].filter(Boolean).join(" · ") : i.state;
         return h("li", {}, name, h("span", { class: `meta ${up ? "" : "muted"}` }, detail));
       })) : h("p", { class: "empty" }, "No network interfaces found."));
+      if (n.settings) parts.push(...settingsToggles(n.settings, ks));
       conns.replaceChildren(...parts);
 
       if (Array.isArray(n.vpn)) renderVpn(n.vpn);
     } catch (e) { conns.replaceChildren(errorBox(e)); }
+  }
+
+  // ---- access and safety settings (each change is confirmed or rolled back)
+  function settingsToggles(st, ks) {
+    const toggle = (key, id, label, hint, checked) => {
+      const box = h("input", { type: "checkbox", id, checked: checked ? true : null });
+      box.addEventListener("change", async () => {
+        const want = box.checked;
+        box.disabled = true;
+        try { await runChange(() => api("POST", "/api/net/settings", { [key]: want })); }
+        catch (e) { box.checked = !want; if (e.message !== "Undone.") toast(e.message); }
+        box.disabled = false;
+        refreshAll();
+      });
+      return h("div", { class: "toggle" },
+        h("label", { class: "inline", for: id }, box, h("span", {}, label, h("span", { class: "hint" }, hint))));
+    };
+    const armed = ks && Array.isArray(ks.armed_for) && ks.armed_for.length && !ks.blocking
+      ? ` Watching ${ks.armed_for.join(", ")} now.` : "";
+    return [
+      h("h3", {}, "Access and safety"),
+      toggle("dashboard_on_networks", "set-dash", "Also open the dashboard on Wi-Fi and other networks",
+        st.dashboard_on_networks
+          ? "On: anyone on the same network can reach your sign-in page. Turn off on public Wi-Fi."
+          : "Off: only this computer (over USB) and your Tailscale devices can reach it.",
+        st.dashboard_on_networks),
+      toggle("kill_switch", "set-ks", "Block internet if a full-tunnel VPN drops",
+        "The Sidecar goes offline rather than send traffic outside the VPN. This computer isn't affected." + armed,
+        st.kill_switch),
+    ];
   }
 
   function usbLine(usb) {
@@ -651,18 +806,27 @@ function renderNetwork(main) {
   function renderVpn(list) {
     vpnCard.hidden = false;
     const rows = list.map((v) => {
-      const name = h("span", { class: "name" }, v.name, h("span", { class: "meta" }, `  ${v.kind === "wireguard" ? "WireGuard" : "Tailscale"}`));
+      const kindLabel = { wireguard: "WireGuard", openvpn: "OpenVPN", netbird: "NetBird", tailscale: "Tailscale", zerotier: "ZeroTier" }[v.kind] || v.kind;
+      const name = h("span", { class: "name" }, v.name, h("span", { class: "meta" }, `  ${kindLabel}`));
+      if (v.detail) name.append(h("div", { class: "meta detail" }, v.detail));
       if (v.active) name.append(h("span", { class: "tag ok" }, v.full_tunnel ? "On · all traffic" : "On"));
-      const toggle = h("button", { type: "button", class: "ghost small" }, v.active ? "Turn off" : "Turn on");
+      const toggle = h("button", { type: "button", class: "ghost small" },
+        v.kind === "zerotier" ? "Leave" : v.active ? "Turn off" : "Turn on");
       toggle.addEventListener("click", async () => {
         toggle.disabled = true;
         try {
-          await runChange(() => api("POST", `/api/net/vpn/${encodeURIComponent(v.name)}/${v.active ? "down" : "up"}`));
+          const dir = v.kind === "zerotier" || v.active ? "down" : "up";
+          await runChange(() => api("POST", `/api/net/vpn/${encodeURIComponent(v.name)}/${dir}`));
         } catch (e) { if (e.message !== "Undone.") toast(e.message); }
         refreshAll();
       });
       const actions = h("span", { class: "row" }, toggle);
-      if (v.kind === "wireguard") {
+      if (v.kind === "netbird" && !v.active) {
+        const setup = h("button", { type: "button", class: "ghost small" }, "Sign in");
+        setup.addEventListener("click", () => netbirdSignIn(setup));
+        actions.prepend(setup);
+      }
+      if (v.kind === "wireguard" || v.kind === "openvpn") {
         const del = h("button", { type: "button", class: "danger small" }, "Remove");
         del.addEventListener("click", async () => {
           if (del.dataset.armed !== "1") {
@@ -680,32 +844,107 @@ function renderNetwork(main) {
     });
     vpnBox.replaceChildren(
       rows.length ? h("ul", { class: "list" }, rows) : h("p", { class: "empty" }, "No VPN profiles yet."),
-      wireguardForm());
+      importForm(), zerotierForm());
   }
 
-  function wireguardForm() {
-    const details = h("details", { class: "wg" }, h("summary", {}, "Add a WireGuard profile"));
-    const nameIn = h("input", { type: "text", id: "wg-name", maxlength: "15", autocomplete: "off", spellcheck: "false" });
-    const conf = h("textarea", { id: "wg-conf", rows: "8", spellcheck: "false", class: "mono" });
+  function zerotierForm() {
+    const details = h("details", { class: "wg" }, h("summary", {}, "Join a ZeroTier network"));
+    const id = h("input", { type: "text", id: "zt-id", maxlength: "16", autocomplete: "off", spellcheck: "false", class: "mono" });
+    const allowDefault = h("input", { type: "checkbox", id: "zt-default" });
+    const err = h("div", { class: "error-text", role: "alert" });
+    const go = h("button", { type: "submit", class: "small" }, "Join");
+    details.append(h("form", { onsubmit: async (ev) => {
+      ev.preventDefault();
+      err.textContent = "";
+      const nid = id.value.trim().toLowerCase();
+      if (!/^[0-9a-f]{16}$/.test(nid)) { err.textContent = "A ZeroTier network ID is 16 characters, 0-9 and a-f."; id.focus(); return; }
+      go.disabled = true;
+      try {
+        await runChange(() => api("POST", "/api/net/zerotier/join", { network_id: nid, allow_default: allowDefault.checked }));
+        toast("Joined. If the network needs approval, authorize this device in ZeroTier Central.");
+        loadConns();
+      } catch (e) { if (e.message !== "Undone.") err.textContent = e.message; go.disabled = false; }
+    } },
+      h("div", { class: "field" }, h("label", { for: "zt-id" }, "Network ID"), id,
+        h("div", { class: "hint" }, "From ZeroTier Central or your network's admin.")),
+      h("div", { class: "field row" }, allowDefault,
+        h("label", { for: "zt-default", class: "inline" }, "Send all internet traffic through this network")),
+      err, h("div", { class: "row" }, go)));
+    return details;
+  }
+
+  // NetBird: sign in with a browser link and code, or a setup key from the NetBird admin.
+  function netbirdSignIn(btn) {
+    const box = h("div", { class: "join" });
+    const key = h("input", { type: "password", id: "nb-key", autocomplete: "off" });
+    const err = h("div", { class: "error-text", role: "alert" });
+    const go = h("button", { type: "submit", class: "small" }, "Connect NetBird");
+    box.append(h("form", { onsubmit: async (ev) => {
+      ev.preventDefault();
+      err.textContent = ""; go.disabled = true;
+      try {
+        const r = await api("POST", "/api/net/netbird/up", key.value ? { setup_key: key.value } : {});
+        if (r.auth_url && /^https:\/\//.test(r.auth_url)) {
+          box.replaceChildren(
+            h("p", {}, "Open this link, sign in, and enter the code if asked. The Sidecar finishes by itself."),
+            h("p", {}, h("a", { href: r.auth_url, target: "_blank", rel: "noopener noreferrer" }, "Sign in to NetBird")),
+            r.user_code ? h("p", {}, "Code: ", h("strong", {}, r.user_code)) : null);
+        } else {
+          toast(`NetBird: ${r.status || "connected"}`);
+          loadConns();
+        }
+      } catch (e) { err.textContent = e.message; go.disabled = false; }
+    } },
+      h("div", { class: "field" }, h("label", { for: "nb-key" }, "Setup key (optional)"), key,
+        h("div", { class: "hint" }, "Leave empty to sign in with your NetBird account in the browser.")),
+      err, h("div", { class: "row" }, go)));
+    btn.closest("li").after(h("li", { class: "has-join" }, box));
+    btn.disabled = true;
+    key.focus();
+  }
+
+  function importForm() {
+    const details = h("details", { class: "wg" }, h("summary", {}, "Add a VPN profile"));
+    const kind = h("select", { id: "vpn-kind" },
+      h("option", { value: "wireguard" }, "WireGuard (.conf)"),
+      h("option", { value: "openvpn" }, "OpenVPN (.ovpn)"));
+    const nameIn = h("input", { type: "text", id: "vpn-name", maxlength: "15", autocomplete: "off", spellcheck: "false" });
+    const conf = h("textarea", { id: "vpn-conf", rows: "8", spellcheck: "false", class: "mono" });
+    const user = h("input", { type: "text", id: "vpn-user", autocomplete: "off", spellcheck: "false" });
+    const pass = h("input", { type: "password", id: "vpn-pass", autocomplete: "off" });
+    const creds = h("div", { hidden: true },
+      h("div", { class: "field" }, h("label", { for: "vpn-user" }, "VPN user name"), user),
+      h("div", { class: "field" }, h("label", { for: "vpn-pass" }, "VPN password"), pass,
+        h("div", { class: "hint" }, "From your VPN provider, often different from your account password.")));
+    kind.addEventListener("change", () => { creds.hidden = kind.value !== "openvpn"; });
     const err = h("div", { class: "error-text", role: "alert" });
     const save = h("button", { type: "submit", class: "small" }, "Add profile");
     details.append(h("form", { onsubmit: async (ev) => {
       ev.preventDefault();
       err.textContent = "";
-      if (!/^[a-z0-9_-]{1,15}$/.test(nameIn.value)) { err.textContent = "Use 1 to 15 lowercase letters, digits, - or _."; nameIn.focus(); return; }
-      if (!conf.value.includes("[Interface]")) { err.textContent = "Paste the whole .conf file, starting with [Interface]."; conf.focus(); return; }
+      const name = nameIn.value.trim();
+      if (!/^[a-z0-9_-]{1,15}$/.test(name)) { err.textContent = "Use 1 to 15 lowercase letters, digits, - or _."; nameIn.focus(); return; }
+      if (name === "tailscale" || name === "netbird") { err.textContent = "That name is taken by a built-in VPN."; nameIn.focus(); return; }
+      if (kind.value === "wireguard" && !conf.value.includes("[Interface]")) { err.textContent = "Paste the whole .conf file, starting with [Interface]."; conf.focus(); return; }
+      if (kind.value === "openvpn" && !/^\s*remote\s/m.test(conf.value)) { err.textContent = "Paste the whole .ovpn file. It should have a \"remote\" line."; conf.focus(); return; }
       save.disabled = true;
       try {
-        await api("POST", "/api/net/wireguard", { name: nameIn.value, config: conf.value });
-        conf.value = "";
-        toast(`Added ${nameIn.value}. Turn it on when you need it.`);
+        if (kind.value === "wireguard") {
+          await api("POST", "/api/net/wireguard", { name, config: conf.value });
+        } else {
+          await api("POST", "/api/net/openvpn", { name, config: conf.value, username: user.value || null, password: pass.value || null });
+        }
+        conf.value = ""; pass.value = "";
+        toast(`Added ${name}. Turn it on when you need it.`);
         loadConns();
       } catch (e) { err.textContent = e.message; save.disabled = false; }
     } },
-      h("div", { class: "field" }, h("label", { for: "wg-name" }, "Name"), nameIn,
+      h("div", { class: "field" }, h("label", { for: "vpn-kind" }, "Type"), kind),
+      h("div", { class: "field" }, h("label", { for: "vpn-name" }, "Name"), nameIn,
         h("div", { class: "hint" }, "Short, like home or office.")),
-      h("div", { class: "field" }, h("label", { for: "wg-conf" }, "Configuration file"), conf,
-        h("div", { class: "hint" }, "From your WireGuard server or VPN provider. It's stored on the Sidecar only.")),
+      h("div", { class: "field" }, h("label", { for: "vpn-conf" }, "Configuration file"), conf,
+        h("div", { class: "hint" }, "From your VPN server or provider. It's stored on the Sidecar only.")),
+      creds,
       err, h("div", { class: "row" }, save)));
     return details;
   }
@@ -779,14 +1018,17 @@ function renderNetwork(main) {
   }
 
   // ---- Tailscale
+  let lastAuthUrl = null;
   async function loadTs() {
     tsBtn.disabled = true;
     try {
       const s = await api("GET", "/api/tailscale");
       const [label, cls] = TS_STATE[s.backend_state] || [s.backend_state || "Unknown", "warn"];
       const parts = [h("p", { class: cls }, label)];
-      if (s.auth_url && s.auth_url.startsWith("https://login.tailscale.com/")) {
-        parts.push(h("p", {}, h("a", { href: s.auth_url, target: "_blank", rel: "noopener noreferrer" }, "Sign in to Tailscale")));
+      // A sign-in link from the status, or from the last "connect" or server switch.
+      const authUrl = s.auth_url || (s.backend_state === "NeedsLogin" ? lastAuthUrl : null);
+      if (authUrl && /^https:\/\//.test(authUrl)) {
+        parts.push(h("p", {}, h("a", { href: authUrl, target: "_blank", rel: "noopener noreferrer" }, "Sign in to finish connecting")));
       }
       const dl = h("dl", { class: "facts" });
       if (s.tailnet) dl.append(h("dt", {}, "Tailnet"), h("dd", {}, s.tailnet));
@@ -818,9 +1060,7 @@ function renderNetwork(main) {
           await runChange(() => api("POST", "/api/net/tailscale/down"));
         } else {
           const r = await api("POST", "/api/net/tailscale/up");
-          if (r && r.auth_url && r.auth_url.startsWith("https://login.tailscale.com/")) {
-            toast("Open the sign-in link to finish connecting.");
-          }
+          if (r && r.auth_url) { lastAuthUrl = r.auth_url; toast("Open the sign-in link to finish connecting."); }
         }
       } catch (e) {
         if (e.status === 404 || e.status === 405) toast("This Sidecar can't change Tailscale from here yet.");
@@ -830,7 +1070,49 @@ function renderNetwork(main) {
     });
     const row = h("div", { class: "row" }, btn);
     row.style.margin = "12px 0 4px";
-    return row;
+    return h("div", {}, row, headscaleForm());
+  }
+
+  // Tailscale's client can sign in to a self-hosted Headscale server instead.
+  function headscaleForm() {
+    const details = h("details", { class: "wg" }, h("summary", {}, "Use your own server (Headscale)"));
+    const server = h("input", { type: "text", id: "hs-url", placeholder: "https://headscale.example.com", autocomplete: "off", spellcheck: "false" });
+    const key = h("input", { type: "password", id: "hs-key", autocomplete: "off" });
+    const err = h("div", { class: "error-text", role: "alert" });
+    const go = h("button", { type: "submit", class: "small" }, "Switch server");
+    const back = h("button", { type: "button", class: "ghost small" }, "Back to Tailscale's servers");
+    async function switchTo(loginServer, authKey, button) {
+      // Switching signs out of the current server; ask once by arming the button.
+      if (button.dataset.armed !== "1") {
+        button.dataset.armed = "1";
+        const label = button.textContent;
+        button.textContent = "This signs out of the current server. Click again";
+        setTimeout(() => { button.dataset.armed = ""; button.textContent = label; }, 5000);
+        return;
+      }
+      button.dataset.armed = "";
+      button.disabled = true;
+      err.textContent = "";
+      try {
+        const r = await api("POST", "/api/net/tailscale/up", authKey ? { login_server: loginServer, auth_key: authKey } : { login_server: loginServer });
+        key.value = "";
+        lastAuthUrl = r.auth_url || null;
+        toast(r.auth_url ? "Open the sign-in link to finish connecting." : `Tailscale: ${r.backend_state}`);
+        loadTs(); loadConns();
+      } catch (e) { err.textContent = e.message; button.disabled = false; }
+    }
+    back.addEventListener("click", () => switchTo("https://controlplane.tailscale.com", null, back));
+    details.append(h("form", { onsubmit: (ev) => {
+      ev.preventDefault();
+      const url = server.value.trim();
+      if (!/^https:\/\/[^\s/]+/.test(url)) { err.textContent = "Enter the server's https:// address."; server.focus(); return; }
+      switchTo(url, key.value, go);
+    } },
+      h("div", { class: "field" }, h("label", { for: "hs-url" }, "Server address"), server),
+      h("div", { class: "field" }, h("label", { for: "hs-key" }, "Pre-auth key (optional)"), key,
+        h("div", { class: "hint" }, "Without a key, you get a sign-in link.")),
+      err, h("div", { class: "row" }, go, back)));
+    return details;
   }
 
   scanBtn.addEventListener("click", () => loadWifi(true));
@@ -856,6 +1138,7 @@ function appearanceCard() {
     const cur = theme.prefs;
     const dark = cur.mode === "dark" || (cur.mode === "system" && matchMedia("(prefers-color-scheme: dark)").matches);
     const modes = [["system", "Match computer", "monitor-smartphone"], ["light", "Light", "sun"], ["dark", "Dark", "moon"]];
+    const densities = [["dense", "Dense"], ["standard", "Standard"], ["comfy", "Comfy"]];
     box.replaceChildren(
       h("div", { class: "field" }, h("div", { class: "label", id: "mode-label" }, "Mode"),
         h("div", { class: "segmented", role: "group", "aria-labelledby": "mode-label" },
@@ -863,6 +1146,13 @@ function appearanceCard() {
             type: "button", "aria-pressed": String(cur.mode === id),
             onclick: () => pick({ ...cur, mode: id }),
           }, icon(ic), label)))),
+      h("div", { class: "field" }, h("div", { class: "label", id: "density-label" }, "Density"),
+        h("div", { class: "segmented", role: "group", "aria-labelledby": "density-label" },
+          densities.map(([id, label]) => h("button", {
+            type: "button", "aria-pressed": String((cur.density || "standard") === id),
+            onclick: () => pick({ ...cur, density: id }),
+          }, label))),
+        h("div", { class: "hint" }, "How much fits on screen: smaller controls and text, or more room to tap.")),
       h("div", { class: "field" }, h("div", { class: "label", id: "theme-label" }, "Theme"),
         h("div", { class: "theme-grid", role: "radiogroup", "aria-labelledby": "theme-label" },
           themes.map((t) => {
@@ -901,11 +1191,33 @@ function renderSettings(main) {
       h("dl", { class: "facts" },
         h("dt", {}, "State"), h("dd", { class: label[1] }, label[0]),
         h("dt", {}, "Locks after"), h("dd", {}, `${vault.idleMinutes} minutes without use`),
-        h("dt", {}, "Encryption"), h("dd", {}, "XChaCha20-Poly1305, key from your passphrase (Argon2id)")),
-      h("div", { class: "row", style: undefined },
+        st === "uninitialized" ? null : [
+          h("dt", {}, "Unlocks with"), h("dd", {}, vault.mode === "account" ? "Your account password" : "A separate vault passphrase"),
+          h("dt", {}, "Recovery key"), h("dd", { class: vault.hasRecoveryKey ? "ok" : "warn" }, vault.hasRecoveryKey ? "Made" : "None yet")],
+        h("dt", {}, "Encryption"), h("dd", {}, "XChaCha20-Poly1305, key from your password (Argon2id)")),
+      h("div", { class: "row" },
         st === "unlocked" ? h("button", { type: "button", class: "ghost", onclick: lockVault }, "Lock now") :
-          h("a", { class: "button ghost", href: "#/notes" }, st === "locked" ? "Unlock" : "Set up")));
+          h("a", { class: "button ghost", href: "#/notes" }, st === "locked" ? "Unlock" : "Set up"),
+        st === "unlocked" ? newKeyButton() : null));
     vaultBox.lastChild.style.marginTop = "16px";
+  };
+  // Two clicks, because the old key stops working.
+  const newKeyButton = () => {
+    let armed = false;
+    const b = h("button", { type: "button", class: "ghost", onclick: async () => {
+      if (!armed) {
+        armed = true;
+        b.textContent = vault.hasRecoveryKey ? "Old key stops working. Click again" : "Click again to make it";
+        return;
+      }
+      b.disabled = true;
+      try {
+        const r = await api("POST", "/api/vault/recovery-key");
+        vault.hasRecoveryKey = true;
+        vaultBox.replaceChildren(recoveryKeyPanel(r.recovery_key, drawVault, "Done"));
+      } catch (e) { toast(e.message); b.disabled = false; }
+    } }, vault.hasRecoveryKey ? "Make a new recovery key" : "Make a recovery key");
+    return b;
   };
   vault.refresh().then(drawVault).catch((e) => vaultBox.replaceChildren(errorBox(e)));
   vault.listeners.add(drawVault);
@@ -928,6 +1240,164 @@ async function lockVault() {
   } catch (e) { toast(e.message); }
 }
 
+// ------------------------------------------------------------------ unplugged
+
+// When the Sidecar stops answering for 5 s (unplugged, or out of range), hide everything on
+// the page: on a borrowed computer the tab may stay open after the owner walks away. When it
+// answers again, reload, which lands on sign-in if the session ended meanwhile.
+const GONE_AFTER_MS = 5000;
+let lastAlive = Date.now();
+let gone = false;
+
+function hideEverything() {
+  gone = true;
+  if (cleanup) { try { cleanup(); } catch { /* the server is gone anyway */ } cleanup = null; }
+  vault.listeners.clear();
+  for (const el of document.querySelectorAll("textarea, input")) el.value = "";
+  $("#main").replaceChildren(h("div", { class: "gate" }, h("div", { class: "card", role: "alert" },
+    h("h1", {}, "Sidecar disconnected"),
+    h("p", { class: "muted" }, "Your notes and files are hidden because the Sidecar stopped answering. Plug it back in and this page signs you in again."))));
+  $("#lock-btn").hidden = true;
+  $("#who").textContent = "";
+  statusBar.disconnected();
+  document.title = "Sidecar (disconnected)";
+}
+
+async function heartbeat() {
+  try {
+    const res = await fetch("/api/alive", { credentials: "same-origin", cache: "no-store" });
+    if (res.status === 401 || (gone && res.ok)) { location.reload(); return; }
+    lastAlive = Date.now();
+  } catch {
+    if (!gone && Date.now() - lastAlive >= GONE_AFTER_MS) hideEverything();
+  }
+}
+
+function startHeartbeat() {
+  setInterval(heartbeat, 1500);
+  // Background tabs get slow timers; check as soon as the tab is shown again.
+  document.addEventListener("visibilitychange", () => {
+    if (!document.hidden) heartbeat();
+  });
+}
+
+// ------------------------------------------------------------------ status bar
+
+/**
+ * The strip along the bottom of the window: internet, live speed, Tailscale, VPN, vault and
+ * whether the Sidecar itself is answering. Cheap on the Pi: byte counters every 2 s (a read
+ * of /proc/net/dev), everything else every 15 s, nothing while the tab is hidden.
+ */
+const statusBar = (() => {
+  const bar = () => $("#statusbar");
+  const item = (id, ic, title) => h("div", { class: "sb-item", id: `sb-${id}`, title },
+    icon(ic), h("span", { class: "sb-dot", "aria-hidden": "true" }), h("span", { class: "sb-text" }, "…"));
+  let last = null; // previous traffic sample
+  let primary = null;
+  let timers = [];
+
+  function set(id, text, cls, title) {
+    const el = $(`#sb-${id}`);
+    if (!el) return;
+    el.dataset.state = cls || "";
+    el.querySelector(".sb-text").textContent = text;
+    if (title) el.title = title;
+  }
+
+  function rate(bytesPerSec) {
+    const units = ["B/s", "KB/s", "MB/s", "GB/s"];
+    let v = Math.max(0, bytesPerSec), i = 0;
+    while (v >= 1000 && i < units.length - 1) { v /= 1000; i += 1; }
+    return `${v >= 100 || i === 0 ? Math.round(v) : v.toFixed(1)} ${units[i]}`;
+  }
+
+  async function network() {
+    try {
+      const n = await api("GET", "/api/network");
+      primary = n.primary || null;
+      const ks = n.kill_switch;
+      if (ks && ks.blocking) set("net", "Blocked by kill switch", "bad");
+      else if (!n.primary) set("net", "No internet", "bad");
+      else {
+        const i = n.interfaces.find((x) => x.name === n.primary);
+        const via = i ? (i.connection || KIND[i.kind] || i.name) : n.primary;
+        const extra = n.connectivity === "portal" ? " · sign-in page" : n.connectivity === "limited" ? " · limited" : "";
+        set("net", `${via}${extra}`, n.connectivity === "full" ? "ok" : "warn",
+          `Internet via ${i ? KIND[i.kind] || i.kind : n.primary} (${n.primary})${i && i.ipv4[0] ? ` · ${i.ipv4[0]}` : ""}`);
+      }
+      const vpn = Array.isArray(n.vpn) ? n.vpn.find((v) => v.active) : null;
+      set("vpn", vpn ? (vpn.full_tunnel ? `${vpn.name} · all traffic` : vpn.name) : "Off", vpn ? "ok" : "");
+    } catch { set("net", "Unknown", "warn"); }
+  }
+
+  async function tailscale() {
+    try {
+      const s = await api("GET", "/api/tailscale");
+      const [label, cls] = TS_STATE[s.backend_state] || [s.backend_state || "Unknown", "warn"];
+      const online = (s.peers || []).filter((p) => p.online).length;
+      set("ts", s.backend_state === "Running" ? `${label} · ${online} online` : label, cls);
+    } catch { set("ts", "Not running", "warn"); }
+  }
+
+  async function traffic() {
+    try {
+      const t = await api("GET", "/api/traffic");
+      // The interface carrying internet traffic; all of them if it isn't in the counters.
+      const pick = (s) => { const m = s.interfaces.filter((i) => i.name === primary); return m.length ? m : s.interfaces; };
+      if (last && t.at_ms > last.at_ms) {
+        const secs = (t.at_ms - last.at_ms) / 1000;
+        let rx = 0, tx = 0;
+        for (const i of pick(t)) {
+          const p = last.interfaces.find((x) => x.name === i.name);
+          if (p && i.rx_bytes >= p.rx_bytes && i.tx_bytes >= p.tx_bytes) { rx += i.rx_bytes - p.rx_bytes; tx += i.tx_bytes - p.tx_bytes; }
+        }
+        $("#sb-down .sb-text").textContent = rate(rx / secs);
+        $("#sb-up .sb-text").textContent = rate(tx / secs);
+      }
+      last = t;
+    } catch { /* keep the last reading */ }
+  }
+
+  function showVault(st) {
+    set("vault", st === "unlocked" ? "Unlocked" : st === "locked" ? "Locked" : "Not set up",
+      st === "unlocked" ? "ok" : "warn");
+  }
+
+  function every(ms, fn) {
+    fn();
+    timers.push(setInterval(() => { if (!document.hidden && !gone) fn(); }, ms));
+  }
+
+  return {
+    start() {
+      const down = h("div", { class: "sb-item sb-speed", id: "sb-down", title: "Download speed" }, icon("arrow-down"), h("span", { class: "sb-text" }, "–"));
+      const up = h("div", { class: "sb-item sb-speed", id: "sb-up", title: "Upload speed" }, icon("arrow-up"), h("span", { class: "sb-text" }, "–"));
+      bar().replaceChildren(
+        item("net", "globe", "Internet"), down, up,
+        item("ts", "house", "Home network (Tailscale)"),
+        item("vpn", "shield", "VPN"),
+        item("vault", "lock", "Vault"),
+        h("div", { class: "sb-spacer" }),
+        item("link", "usb", "Connection to the Sidecar"));
+      set("link", "Sidecar connected", "ok");
+      vault.listeners.add(showVault);
+      if (vault.state) showVault(vault.state);
+      every(2000, traffic);
+      every(15000, network);
+      every(15000, tailscale);
+      document.addEventListener("visibilitychange", () => { if (!document.hidden && !gone) { network(); tailscale(); } });
+    },
+    refresh() { network(); tailscale(); },
+    disconnected() {
+      for (const t of timers) clearInterval(t);
+      timers = [];
+      for (const id of ["net", "ts", "vpn", "vault"]) set(id, "–", "");
+      for (const id of ["down", "up"]) { const el = $(`#sb-${id} .sb-text`); if (el) el.textContent = "–"; }
+      set("link", "Sidecar not responding", "bad");
+    },
+  };
+})();
+
 // ------------------------------------------------------------------ start
 
 document.addEventListener("DOMContentLoaded", () => {
@@ -940,6 +1410,11 @@ document.addEventListener("DOMContentLoaded", () => {
   theme.load().catch(() => { /* keep the cached theme */ });
   api("GET", "/api/me").then((me) => { $("#who").textContent = me.name || me.user || ""; }).catch(() => {});
   vault.refresh().catch(() => {});
-  window.addEventListener("hashchange", navigate);
+  statusBar.start();
+  window.addEventListener("hashchange", () => { if (!gone) navigate(); });
+  startHeartbeat();
   navigate();
+  // Lets the browser offer "Install app" (taskbar icon, own window). Needs a trusted HTTPS
+  // certificate; with the prototype's local certificate the browser just skips it.
+  if ("serviceWorker" in navigator) navigator.serviceWorker.register("/sw.js").catch(() => {});
 });
