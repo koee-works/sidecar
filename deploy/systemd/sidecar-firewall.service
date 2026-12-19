@@ -2,6 +2,8 @@
 Description=Load Sidecar's firewall rules (dashboard reachability, VPN kill switch)
 # The rules come from sidecar-helper, which only writes the file; it never runs programs.
 ConditionPathExists=/var/lib/sidecar-helper/firewall.nft
+# After a wipe on the boot partition, so stale rules (an armed kill switch) never load.
+After=sidecar-boot.service
 Before=network-pre.target
 Wants=network-pre.target
 
