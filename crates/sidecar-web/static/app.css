@@ -296,3 +296,9 @@ input.mono { font-family: var(--sc-font-family-mono); letter-spacing: .02em; }
 .toggle label.inline input { margin-top: 3px; flex: none; }
 .toggle .hint { display: block; color: var(--sc-color-text-muted); font-size: var(--sc-type-caption-size); line-height: var(--sc-type-caption-leading); letter-spacing: var(--sc-type-caption-tracking); margin-top: var(--sc-space-0-5); }
 .banner.bad-banner { border-left-color: var(--sc-color-bad); background: var(--sc-color-bad-subtle); margin: 0 0 var(--sc-space-3); }
+
+/* ---- power controls ---- */
+.power-row { margin-top: var(--sc-space-4); flex-wrap: wrap; }
+.confirm { margin-top: var(--sc-space-3); padding: var(--sc-space-3); border-radius: var(--sc-radius-sm);
+           background: var(--sc-color-surface-sunken); border: var(--sc-border-width-thin) solid var(--sc-color-border); }
+.confirm p { margin: var(--sc-space-1) 0 var(--sc-space-3); }

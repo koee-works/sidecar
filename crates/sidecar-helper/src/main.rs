@@ -11,6 +11,7 @@ mod netctl;
 mod netmock;
 mod network;
 mod nm;
+mod power;
 mod setup;
 mod tailscale;
 mod tsctl;
@@ -40,6 +41,8 @@ struct Config {
     zerotier_home: PathBuf,
     /// Mock mode only: whether setup has created a user.
     mock_user: std::sync::atomic::AtomicBool,
+    /// Mock mode only: whether the Sidecar is asleep.
+    mock_sleeping: std::sync::atomic::AtomicBool,
 }
 
 fn parse_args() -> Result<Config> {
@@ -53,6 +56,7 @@ fn parse_args() -> Result<Config> {
         state_dir: "/var/lib/sidecar-helper".into(),
         zerotier_home: zerotier::DEFAULT_HOME.into(),
         mock_user: Default::default(),
+        mock_sleeping: Default::default(),
     };
     let mut args = std::env::args().skip(1);
     while let Some(a) = args.next() {
@@ -217,6 +221,20 @@ async fn perform(req: Request, (cfg, net): &(Config, Arc<netctl::NetCtl>)) -> Re
                 }
             }
             Request::EndSignInSessions => Response::SignInSessionsEnded,
+            Request::PowerStatus => Response::PowerStatus {
+                sleeping: cfg.mock_sleeping.load(Ordering::SeqCst),
+            },
+            Request::Sleep | Request::Wake => {
+                cfg.mock_sleeping
+                    .store(req == Request::Sleep, Ordering::SeqCst);
+                Response::Done
+            }
+            // Pretend: a development machine shouldn't switch off.
+            Request::PowerOff | Request::Reboot => {
+                tracing::info!(action = %req, "mock: would power down now");
+                cfg.mock_sleeping.store(false, Ordering::SeqCst);
+                Response::Done
+            }
             other => mock::perform(other),
         };
     }
@@ -244,6 +262,17 @@ async fn perform(req: Request, (cfg, net): &(Config, Arc<netctl::NetCtl>)) -> Re
         Request::EndSignInSessions => setup::end_sign_in_sessions("authelia.service")
             .await
             .map(|()| Response::SignInSessionsEnded),
+        Request::PowerStatus => power::sleeping()
+            .await
+            .map(|sleeping| Response::PowerStatus { sleeping }),
+        Request::Sleep => power::set_sleeping(true).await.map(|()| Response::Done),
+        Request::Wake => power::set_sleeping(false).await.map(|()| Response::Done),
+        Request::PowerOff => power::schedule(power::Off::PowerOff)
+            .await
+            .map(|()| Response::Done),
+        Request::Reboot => power::schedule(power::Off::Reboot)
+            .await
+            .map(|()| Response::Done),
         other => Err(anyhow::anyhow!("unhandled action {other}")),
     };
     result.unwrap_or_else(|e| {

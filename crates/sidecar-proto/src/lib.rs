@@ -124,6 +124,17 @@ pub enum Request {
     /// Sign everyone out by restarting Authelia, whose sessions live in memory. Used when the
     /// USB cable is unplugged, so a borrowed computer keeps no live session.
     EndSignInSessions,
+    /// Is the Sidecar asleep?
+    PowerStatus,
+    /// Shut the Sidecar down. Answers first, then powers off a moment later.
+    PowerOff,
+    /// Restart the Sidecar. Answers first, then reboots a moment later.
+    Reboot,
+    /// Low-power mode: radios that aren't carrying the connection off, slowest CPU speed,
+    /// optional services stopped. The USB link stays up so the dashboard can wake it.
+    Sleep,
+    /// Leave low-power mode and put everything back as it was.
+    Wake,
 }
 
 /// What to do with Tailscale's exit node.
@@ -388,6 +399,11 @@ impl std::fmt::Display for Request {
             Request::VpnActivate { name } => write!(f, "vpn_activate({name:?})"),
             Request::VpnDeactivate { name } => write!(f, "vpn_deactivate({name:?})"),
             Request::VpnDelete { name } => write!(f, "vpn_delete({name:?})"),
+            Request::PowerStatus => write!(f, "power_status"),
+            Request::PowerOff => write!(f, "power_off"),
+            Request::Reboot => write!(f, "reboot"),
+            Request::Sleep => write!(f, "sleep"),
+            Request::Wake => write!(f, "wake"),
             Request::NetSettingsSet {
                 dashboard_on_networks,
                 kill_switch,
@@ -435,6 +451,9 @@ pub enum Response {
         username: String,
     },
     SignInSessionsEnded,
+    PowerStatus {
+        sleeping: bool,
+    },
     Error {
         message: String,
     },

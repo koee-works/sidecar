@@ -1,0 +1,67 @@
+#!/bin/sh
+# Sidecar's low-power mode, run by sidecar-sleep.service (start = sleep, stop = wake).
+#
+#   sidecar-power sleep   slowest CPU speed, Wi-Fi radio off unless it carries the internet
+#                         connection, optional services stopped, LED shows a short blink
+#   sidecar-power wake    puts back exactly what "sleep" changed
+#
+# The Pi 4 can't suspend to RAM, so this is the closest to sleep it gets. The USB link and
+# Bluetooth stay on, so the dashboard or the Bluetooth rescue remote can wake it.
+# Optional services to stop while asleep: one unit name per line in /etc/sidecar/sleep-stop.
+set -u
+STATE=/run/sidecar-power
+LED=/usr/local/lib/sidecar/sidecar-led
+STOP_LIST=/etc/sidecar/sleep-stop
+
+valid_unit() { case "$1" in *[!A-Za-z0-9@._-]*|"") return 1 ;; *.service|*.timer) return 0 ;; *) return 1 ;; esac; }
+
+do_sleep() {
+  mkdir -p "$STATE"
+  : > "$STATE/governors"
+  for p in /sys/devices/system/cpu/cpufreq/policy*; do
+    [ -w "$p/scaling_governor" ] || continue
+    printf '%s %s\n' "$p" "$(cat "$p/scaling_governor")" >> "$STATE/governors"
+    echo powersave > "$p/scaling_governor" 2>/dev/null || true
+  done
+
+  # Wi-Fi off, unless the internet goes through it (then sleeping would cut off Tailscale).
+  rm -f "$STATE/wifi-was-on"
+  if command -v nmcli >/dev/null && [ "$(nmcli -t radio wifi 2>/dev/null)" = enabled ]; then
+    dev="$(ip -4 route show default 2>/dev/null | sed -n 's/.* dev \([^ ]*\).*/\1/p' | head -n1)"
+    case "$dev" in
+      wl*) iw dev "$dev" set power_save on 2>/dev/null || true ;;
+      *) touch "$STATE/wifi-was-on"; nmcli radio wifi off || true ;;
+    esac
+  fi
+
+  : > "$STATE/stopped"
+  if [ -r "$STOP_LIST" ]; then
+    while read -r u; do
+      valid_unit "$u" || continue
+      if systemctl is-active --quiet "$u"; then
+        systemctl stop "$u" && echo "$u" >> "$STATE/stopped"
+      fi
+    done < "$STOP_LIST"
+  fi
+  "$LED" sleeping
+}
+
+do_wake() {
+  [ -d "$STATE" ] || { "$LED" auto; exit 0; }
+  if [ -r "$STATE/governors" ]; then
+    while read -r p g; do echo "$g" > "$p/scaling_governor" 2>/dev/null || true; done < "$STATE/governors"
+  fi
+  [ -e "$STATE/wifi-was-on" ] && nmcli radio wifi on
+  if [ -r "$STATE/stopped" ]; then
+    while read -r u; do valid_unit "$u" && systemctl start --no-block "$u"; done < "$STATE/stopped"
+  fi
+  rm -rf "$STATE"
+  "$LED" auto
+}
+
+case "${1:-}" in
+  sleep) do_sleep ;;
+  wake) do_wake ;;
+  *) echo "usage: sidecar-power sleep|wake" >&2; exit 2 ;;
+esac
+exit 0

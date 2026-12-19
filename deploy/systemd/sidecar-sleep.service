@@ -1,0 +1,12 @@
+[Unit]
+Description=Sidecar low-power mode (started by the dashboard or the rescue remote)
+# Never part of boot: a restart always comes back awake.
+DefaultDependencies=no
+Conflicts=shutdown.target
+Before=shutdown.target
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/local/lib/sidecar/sidecar-power sleep
+ExecStop=/usr/local/lib/sidecar/sidecar-power wake
