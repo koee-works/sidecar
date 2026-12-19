@@ -1,0 +1,33 @@
+name: Image
+
+# Builds the flashable Sidecar image (Raspberry Pi OS Lite 64-bit + Sidecar). It takes a
+# while, so it runs by hand, on version tags, and when the image recipe changes.
+on:
+  workflow_dispatch:
+  push:
+    tags: ["v*"]
+  pull_request:
+    paths:
+      - "deploy/image/**"
+      - "deploy/sidecar-configure"
+      - ".github/workflows/image.yml"
+
+jobs:
+  image:
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo build --release --locked
+      - name: Build image
+        run: deploy/image/build.sh target/release "$RUNNER_TEMP/image-build"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: sidecar-image
+          path: ${{ runner.temp }}/image-build/pi-gen/deploy/*.img.xz
+          compression-level: 0
+          retention-days: 14

@@ -4,6 +4,9 @@ This gets the first prototype running: a Pi 4 that shows up on a Windows compute
 network adapter and serves a signed-in dashboard listing nearby Wi-Fi networks and
 Tailscale status.
 
+> **Easier route:** flash the ready-made Sidecar image and set it up in the browser, with no
+> SSH. See [image.md](image.md). The steps below install Sidecar onto a plain Raspberry Pi OS.
+
 You need: a Pi 4, an SSD or microSD card, the official Pi power supply for setup, a USB-C
 data cable, a Windows 10/11 computer, and about 30 minutes (most of it is the first build).
 

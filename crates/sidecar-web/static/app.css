@@ -211,3 +211,6 @@ details.wg { margin-top: 16px; }
 details.wg summary { cursor: pointer; color: var(--accent); font-size: 14px; margin-bottom: 8px; }
 textarea.mono { font: 13px/1.5 var(--mono); resize: vertical; }
 .banner .row { margin-top: 8px; }
+
+/* ---- first-boot setup page ---- */
+.setup-brand { justify-content: center; margin: 0 0 16px; }
