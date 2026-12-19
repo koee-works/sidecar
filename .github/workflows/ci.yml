@@ -18,6 +18,7 @@ jobs:
       - run: cargo clippy --all-targets --locked -- -D warnings
       - run: cargo test --locked
       - run: bash -n deploy/install.sh
+      - run: sudo apt-get install -y -q dosfstools mtools
       - run: deploy/gadget/test-gadget.sh
 
   build-arm64:

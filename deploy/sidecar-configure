@@ -81,6 +81,10 @@ mv /etc/caddy/Caddyfile.new /etc/caddy/Caddyfile
 install -d /etc/NetworkManager/dnsmasq-shared.d
 echo "address=/$DOMAIN/$PI_IP" > /etc/NetworkManager/dnsmasq-shared.d/sidecar.conf
 
+# Addresses for the SIDECAR USB drive's start and help pages (deploy/gadget/build-drive.sh).
+# Derived from the flags above, so always rewritten.
+printf 'SIDECAR_DOMAIN=%s\nSIDECAR_PI_IP=%s\n' "$DOMAIN" "$PI_IP" > /etc/sidecar/host.env
+
 install -m 0644 "$SHARE/systemd/sidecar-helper.service" /etc/systemd/system/
 install -m 0644 "$SHARE/systemd/sidecar-web.service" /etc/systemd/system/
 systemctl daemon-reload

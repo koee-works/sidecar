@@ -76,3 +76,8 @@ summary { cursor: pointer; color: var(--muted); }
   .print-page #doc { padding: 0; }
 }
 .offer-files { color: var(--muted); font-size: 13px; overflow-wrap: anywhere; }
+
+.gone { max-width: 560px; margin: 64px auto; padding: 24px; text-align: center; background: var(--surface);
+        border: 1px solid var(--border); border-radius: 8px; }
+.gone h2 { margin-bottom: 8px; }
+body.is-gone main { display: none; }

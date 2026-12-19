@@ -164,6 +164,7 @@ async fn perform(req: Request, cfg: &Config) -> Response {
                     Response::InitialUserCreated { username }
                 }
             }
+            Request::EndSignInSessions => Response::SignInSessionsEnded,
             other => mock::perform(other),
         };
     }
@@ -189,6 +190,9 @@ async fn perform(req: Request, cfg: &Config) -> Response {
         )
         .await
         .map(|()| Response::InitialUserCreated { username }),
+        Request::EndSignInSessions => setup::end_sign_in_sessions("authelia.service")
+            .await
+            .map(|()| Response::SignInSessionsEnded),
         Request::WifiConnect { ssid, passphrase } => {
             network::wifi_connect(&ssid, passphrase.as_deref())
                 .await

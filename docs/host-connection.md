@@ -65,6 +65,62 @@ sudo ./deploy/install.sh --gadget stock     # back to rpi-usb-gadget's g_ether, 
 sudo sidecar-gadget status
 ```
 
+### The SIDECAR drive
+
+With the Sidecar gadget, the host also sees a small read-only USB drive called **SIDECAR**.
+Every OS mounts it with its own driver, and it works even when networking doesn't.
+
+| File | Purpose |
+| :-- | :-- |
+| `Start Sidecar.html` | Waits until Sidecar answers on the cable, then opens its landing page |
+| `Help.html` | The connection troubleshooting table, readable offline |
+| `sidecar-ca.crt` | Sidecar's local CA certificate, while the prototype uses one |
+| `README.txt` | What the drive is |
+
+- `deploy/gadget/build-drive.sh` builds the 2 MiB FAT image from `deploy/gadget/drive/`. It
+  takes addresses from `/etc/sidecar/host.env`, which `sidecar-configure` writes.
+- `sidecar-gadget-drive.path` rebuilds the image when Caddy's CA certificate appears or the
+  addresses change, then swaps it in with `sidecar-gadget refresh-drive`. The host sees the
+  disk ejected and put back; the network stays up.
+- The start page is a `file://` page, so it can't read normal answers from Sidecar. Caddy
+  answers `http://10.12.194.1/sidecar-ping` with `Access-Control-Allow-Origin: *` so the page
+  can tell when Sidecar is up. `SIDECAR_DRIVE_ADDRESSES` adds more addresses to try, such as
+  the fixed address the networking layer uses in client mode.
+- `SIDECAR_GADGET_DRIVE=0` in `/etc/sidecar/gadget.env` turns the drive off.
+- A failed drive build never stops the network part of the gadget.
+
+Limits: managed computers often block USB storage (then the drive just doesn't appear). macOS
+may warn "Disk Not Ejected Properly" when Sidecar is unplugged. The stock `g_ether` gadget can't
+show a drive, so this needs `--gadget sidecar`.
+
+### Lock on unplug
+
+When a host that was connected goes away for 2 seconds, Sidecar:
+
+1. clears the clipboard shelf and any links waiting to open,
+2. switches the LocalSend receiver off,
+3. locks the vault,
+4. signs every browser out (the helper's `end_sign_in_sessions` action restarts Authelia,
+   whose sessions live in memory).
+
+In the host's browser, the `/host/` page hides its content after 5 seconds without contact,
+and reloads to the sign-in page when Sidecar comes back.
+
+"Goes away" is any link state other than `connected` once one was seen. That includes the
+host suspending the bus when it sleeps, which should lock too. Short blips under 2 seconds are
+ignored. It's on by default; `SIDECAR_LOCK_ON_UNPLUG=0` turns it off.
+
+Worth knowing:
+
+- If the host powers the Pi, unplugging also turns the Pi off. That already wipes the vault key
+  and every session, because both live only in memory. This feature is for a Pi that keeps its
+  own power (battery, powered hub, Y-cable).
+- Signing out restarts Authelia, so it also signs out sessions on other devices, such as a
+  phone on the tailnet.
+- The Pi 4's USB-C port may not report a cable pull directly, because that port's power line
+  isn't wired for sensing. The host stopping the bus should still show up as `suspended` or
+  `not attached`. This needs checking on hardware.
+
 ### Link status
 
 The `/host/` page and `GET /api/host/status` report what the Pi can see, without privileges:
@@ -239,7 +295,13 @@ and real hosts:
 8. **Uploads of 1 GB+** through Caddy: speed and Pi memory while uploading.
 9. **Clipboard and screen capture** in Chrome, Edge, Firefox and Safari once HTTPS is trusted.
 10. **Printing** a PDF and an image to a real printer from Windows and macOS.
-11. **LocalSend** on Windows 11 and macOS: does Sidecar show up on its own? (Windows Firewall
+11. **SIDECAR drive** on Windows, macOS and Linux: does it appear next to the adapter, does
+    `Start Sidecar.html` open the landing page, and does `refresh-drive` swap the contents
+    (after Caddy's first start) without dropping the network?
+12. **Lock on unplug** with the Pi on its own power: pull the cable and check the vault locks
+    and the browser is signed out when plugged back in. Also check what the UDC state does on
+    a cable pull and on host sleep (`cat /sys/class/udc/*/state`).
+13. **LocalSend** on Windows 11 and macOS: does Sidecar show up on its own? (Windows Firewall
     may drop Sidecar's UDP reply; if so, add `10.12.194.1` by address in LocalSend.) Do
     approval, a 1 GB file and a text message work?
 

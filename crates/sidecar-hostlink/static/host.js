@@ -392,6 +392,15 @@ function setupLocalSend() {
 }
 
 // ---------------------------------------------------------------------------- live updates
+let goneTimer = null;
+function hideEverything() {
+  document.body.classList.add("is-gone");
+  $("gone").hidden = false;
+  for (const id of ["files", "clips", "links", "offers", "uploads", "conn"]) $(id).replaceChildren();
+  $("clip-text").value = "";
+  const preview = $("cap-preview");
+  if (preview.src) { URL.revokeObjectURL(preview.src); preview.removeAttribute("src"); preview.hidden = true; }
+}
 function listen() {
   const es = new EventSource("/api/host/events");
   es.onmessage = (m) => {
@@ -407,7 +416,17 @@ function listen() {
     else if (ev.type === "local_send_changed") loadLocalSend();
   };
   // EventSource reconnects by itself; refresh everything when it does.
-  es.onopen = () => { loadLinks(); loadClips(); loadFiles(); loadLocalSend(); };
+  es.onopen = () => {
+    clearTimeout(goneTimer);
+    goneTimer = null;
+    // Back after an unplug: the session was ended, so reload to sign in again.
+    if (document.body.classList.contains("is-gone")) { location.reload(); return; }
+    loadLinks(); loadClips(); loadFiles(); loadLocalSend();
+  };
+  // Lost contact for 5 seconds (cable pulled): hide everything on this borrowed screen.
+  es.onerror = () => {
+    if (!goneTimer) goneTimer = setTimeout(hideEverything, 5000);
+  };
 }
 
 document.addEventListener("DOMContentLoaded", () => {

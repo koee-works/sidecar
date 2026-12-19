@@ -73,6 +73,31 @@ async fn main() -> Result<()> {
         tracing::warn!("SIDECAR_REQUIRE_REMOTE_USER=0: requests without a signed-in user are allowed (development only)");
     }
 
+    // Unplugging the host locks the vault and signs everyone out (lock on unplug).
+    let mut host_events = state.hostlink.shelf.subscribe();
+    let unplug_state = state.clone();
+    tokio::spawn(async move {
+        use tokio::sync::broadcast::error::RecvError;
+        loop {
+            match host_events.recv().await {
+                Ok(sidecar_hostlink::HostEvent::Unplugged) => {
+                    unplug_state.vault.lock();
+                    tracing::info!("host unplugged: vault locked");
+                    let req = sidecar_proto::Request::EndSignInSessions;
+                    if let helper::CallResult::Ok(_) =
+                        helper::call(&unplug_state.helper_socket, &req).await
+                    {
+                        tracing::info!("host unplugged: sign-in sessions ended");
+                    } else {
+                        tracing::warn!("host unplugged: could not end sign-in sessions");
+                    }
+                }
+                Ok(_) | Err(RecvError::Lagged(_)) => {}
+                Err(RecvError::Closed) => break,
+            }
+        }
+    });
+
     // Lock the vault when it has been idle, even if nobody makes a request.
     let timer_state = state.clone();
     tokio::spawn(async move {

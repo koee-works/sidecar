@@ -1,0 +1,9 @@
+[Unit]
+Description=Rebuild the SIDECAR drive when Caddy's certificate appears or changes
+
+[Path]
+PathChanged=/var/lib/caddy/.local/share/caddy/pki/authorities/local/root.crt
+PathChanged=/etc/sidecar/host.env
+
+[Install]
+WantedBy=multi-user.target

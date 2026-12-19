@@ -69,17 +69,22 @@ fi
 # NetworkManager profiles and ICS watcher; only its g_ether module is replaced.
 if [[ $SKIP_GADGET -eq 0 && "$GADGET_KIND" == sidecar ]]; then
   step "Installing the driver-free Sidecar USB gadget"
+  apt-get install -y -q dosfstools mtools
   install -m 0755 "$DEPLOY/gadget/sidecar-gadget.sh" /usr/local/sbin/sidecar-gadget
-  install -m 0644 "$DEPLOY/gadget/sidecar-gadget.service" /etc/systemd/system/
+  install -d -m 0755 /usr/local/share/sidecar/gadget/drive
+  install -m 0755 "$DEPLOY/gadget/build-drive.sh" /usr/local/share/sidecar/gadget/
+  install -m 0644 "$DEPLOY/gadget/drive/"* /usr/local/share/sidecar/gadget/drive/
+  install -m 0644 "$DEPLOY/gadget/sidecar-gadget.service" "$DEPLOY/gadget/sidecar-gadget-drive.service" \
+    "$DEPLOY/gadget/sidecar-gadget-drive.path" /etc/systemd/system/
   install -d -m 0755 /etc/sidecar
   [[ -f /etc/sidecar/gadget.env ]] || echo "SIDECAR_GADGET_FUNCTION=ncm" > /etc/sidecar/gadget.env
   echo "install g_ether /bin/true" > /etc/modprobe.d/sidecar-gadget.conf
   systemctl daemon-reload
-  systemctl enable sidecar-gadget
+  systemctl enable sidecar-gadget sidecar-gadget-drive.path
   NEED_REBOOT=1
 elif [[ "$GADGET_KIND" == stock && -f /etc/systemd/system/sidecar-gadget.service ]]; then
   step "Switching back to the stock rpi-usb-gadget"
-  systemctl disable sidecar-gadget || true
+  systemctl disable sidecar-gadget sidecar-gadget-drive.path || true
   rm -f /etc/modprobe.d/sidecar-gadget.conf
   NEED_REBOOT=1
 elif [[ "$GADGET_KIND" != stock && "$GADGET_KIND" != sidecar ]]; then

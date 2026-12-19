@@ -57,6 +57,9 @@ pub enum HostEvent {
     FilesChanged,
     /// LocalSend was switched, or an offer arrived or was answered.
     LocalSendChanged,
+    /// The host was unplugged (link down for a few seconds after being up). Listeners lock
+    /// the vault and end sign-in sessions.
+    Unplugged,
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -209,6 +212,17 @@ impl Shelf {
 
     pub fn pending_links(&self) -> Vec<LinkRequest> {
         self.inner.lock().unwrap().links.iter().cloned().collect()
+    }
+
+    /// Forget every pending link (used on unplug).
+    pub fn clear_links(&self) {
+        let ids: Vec<u64> = {
+            let mut g = self.inner.lock().unwrap();
+            g.links.drain(..).map(|l| l.id).collect()
+        };
+        for id in ids {
+            self.notify(HostEvent::LinkDone { id });
+        }
     }
 
     /// The host opened or dismissed a link.

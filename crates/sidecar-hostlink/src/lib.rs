@@ -59,6 +59,8 @@ pub struct HostLink {
     pub shelf: Arc<Shelf>,
     pub link: Arc<LinkSources>,
     pub localsend: localsend::LocalSend,
+    /// Lock and sign out when the host is unplugged (default on).
+    pub lock_on_unplug: bool,
 }
 
 fn env_u64(key: &str, default: u64) -> u64 {
@@ -89,6 +91,7 @@ impl HostLink {
             store,
             shelf,
             link: Arc::new(link),
+            lock_on_unplug: true,
         }
     }
 
@@ -100,6 +103,7 @@ impl HostLink {
     /// - `SIDECAR_HOSTLINK_MOCK=1` reports a fake connected host, for development off the Pi
     /// - `SIDECAR_LOCALSEND_ALIAS` (default `Sidecar`), `SIDECAR_LOCALSEND_PORT` (53317),
     ///   `SIDECAR_LOCALSEND=1` to start with the LocalSend receiver switched on
+    /// - `SIDECAR_LOCK_ON_UNPLUG=0` to keep sessions alive when the cable is pulled
     pub fn from_env(data_dir: &std::path::Path) -> std::io::Result<Self> {
         let dir: PathBuf = std::env::var_os("SIDECAR_TRANSFER_DIR")
             .map(PathBuf::from)
@@ -123,7 +127,8 @@ impl HostLink {
             port: env_u64("SIDECAR_LOCALSEND_PORT", localsend::DEFAULT_PORT as u64) as u16,
             interface: iface,
         };
-        let hl = Self::with_localsend(store, link, ls);
+        let mut hl = Self::with_localsend(store, link, ls);
+        hl.lock_on_unplug = std::env::var("SIDECAR_LOCK_ON_UNPLUG").as_deref() != Ok("0");
         if std::env::var("SIDECAR_LOCALSEND").as_deref() == Ok("1") {
             let _ = hl.localsend.configure(true, None);
         }
@@ -135,7 +140,55 @@ impl HostLink {
     pub async fn prepare(&self) -> std::io::Result<()> {
         self.store.prepare().await?;
         tokio::spawn(self.localsend.clone().supervise());
+        if self.lock_on_unplug {
+            tokio::spawn(
+                self.clone()
+                    .watch_unplug(Duration::from_secs(1), Duration::from_secs(2)),
+            );
+        }
         Ok(())
+    }
+
+    /// Watch the USB link. Once a host has been connected, losing it for `debounce` counts as
+    /// an unplug: clear the clipboard shelf and pending links, switch LocalSend off, and send
+    /// [`HostEvent::Unplugged`] so the web app locks the vault and ends sign-in sessions.
+    ///
+    /// "Lost" means anything but `connected`, including a host that suspends the bus (sleep,
+    /// lid closed), which should lock too.
+    pub async fn watch_unplug(self, poll: Duration, debounce: Duration) {
+        let mut seen_up = false;
+        let mut down_since: Option<tokio::time::Instant> = None;
+        let mut tick = tokio::time::interval(poll);
+        loop {
+            tick.tick().await;
+            let src = self.link.clone();
+            let Ok(status) = tokio::task::spawn_blocking(move || link::read_status(&src)).await
+            else {
+                continue;
+            };
+            if status.state == HostState::Connected {
+                seen_up = true;
+                down_since = None;
+                continue;
+            }
+            if !seen_up {
+                continue;
+            }
+            let since = *down_since.get_or_insert_with(tokio::time::Instant::now);
+            if since.elapsed() >= debounce {
+                tracing::info!(state = ?status.state, "host unplugged: clearing and locking");
+                self.on_unplug();
+                seen_up = false;
+                down_since = None;
+            }
+        }
+    }
+
+    fn on_unplug(&self) {
+        self.shelf.clear_clips();
+        self.shelf.clear_links();
+        let _ = self.localsend.configure(false, None);
+        self.shelf.notify(HostEvent::Unplugged);
     }
 
     /// Routes: the page at `/host/` and the API under `/api/host/`.
@@ -577,5 +630,59 @@ mod tests {
         let (s, h, _) = call(a, "GET", "/host/", "").await;
         assert_eq!(s, StatusCode::OK);
         assert_eq!(h["content-type"], "text/html; charset=utf-8");
+    }
+
+    #[tokio::test]
+    async fn unplug_clears_and_announces() {
+        let tmp = tempfile::tempdir().unwrap();
+        let fx = tmp.path().join("fx");
+        let src = link::write_fixture(&fx, "configured", true).unwrap();
+        let hl = HostLink::new(TransferStore::new(tmp.path().join("t"), 1_000, 10_000), src);
+        hl.shelf.add_clip("secret".into()).unwrap();
+        hl.shelf.open_link("https://example.com/", "Test").unwrap();
+        hl.localsend.configure(true, None).unwrap();
+        let mut rx = hl.shelf.subscribe();
+        tokio::spawn(
+            hl.clone()
+                .watch_unplug(Duration::from_millis(10), Duration::from_millis(50)),
+        );
+        tokio::time::sleep(Duration::from_millis(40)).await;
+        assert!(
+            !hl.shelf.clips().is_empty(),
+            "nothing happens while connected"
+        );
+
+        link::write_fixture(&fx, "not attached", false).unwrap();
+        let got = tokio::time::timeout(Duration::from_secs(2), async {
+            loop {
+                if let Ok(HostEvent::Unplugged) = rx.recv().await {
+                    break;
+                }
+            }
+        })
+        .await;
+        assert!(got.is_ok(), "no unplug event");
+        assert!(hl.shelf.clips().is_empty());
+        assert!(hl.shelf.pending_links().is_empty());
+        assert!(!hl.localsend.status().enabled);
+    }
+
+    #[tokio::test]
+    async fn short_blips_are_ignored() {
+        let tmp = tempfile::tempdir().unwrap();
+        let fx = tmp.path().join("fx");
+        let src = link::write_fixture(&fx, "configured", true).unwrap();
+        let hl = HostLink::new(TransferStore::new(tmp.path().join("t"), 1_000, 10_000), src);
+        hl.shelf.add_clip("keep".into()).unwrap();
+        tokio::spawn(
+            hl.clone()
+                .watch_unplug(Duration::from_millis(10), Duration::from_millis(300)),
+        );
+        tokio::time::sleep(Duration::from_millis(30)).await;
+        link::write_fixture(&fx, "suspended", false).unwrap();
+        tokio::time::sleep(Duration::from_millis(60)).await;
+        link::write_fixture(&fx, "configured", true).unwrap();
+        tokio::time::sleep(Duration::from_millis(400)).await;
+        assert_eq!(hl.shelf.clips().len(), 1);
     }
 }

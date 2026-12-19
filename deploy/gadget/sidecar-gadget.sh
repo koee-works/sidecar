@@ -10,12 +10,18 @@
 # The network interface is still called usb0, so rpi-usb-gadget's NetworkManager profiles
 # (shared and client modes) and its ICS watcher keep working unchanged.
 #
-# Usage: sidecar-gadget.sh start|stop|status
+# It can also show a small read-only "SIDECAR" drive with a start page and offline help
+# (build-drive.sh), so the user knows where to go and has help even when networking fails.
+#
+# Usage: sidecar-gadget.sh start|stop|status|refresh-drive
 # Settings (environment, or /etc/sidecar/gadget.env):
 #   SIDECAR_GADGET_FUNCTION  ncm (default), rndis or ecm
 #                              ncm:   Windows 10 2004+ and 11 (UsbNcm), Linux, macOS (to verify)
 #                              rndis: older Windows 10 and Windows 11 (inbox RNDIS), Linux
 #                              ecm:   macOS and Linux only; Windows needs a driver
+#   SIDECAR_GADGET_DRIVE     1 (default) to show the SIDECAR drive, 0 for network only
+#   SIDECAR_DRIVE_IMAGE      drive image (default /var/lib/sidecar-gadget/drive.img)
+#   SIDECAR_DRIVE_BUILDER    build script (default /usr/local/share/sidecar/gadget/build-drive.sh)
 #   GADGET_ROOT, UDC_DIR     for tests: write the tree into a plain folder instead of configfs
 set -euo pipefail
 
@@ -23,6 +29,9 @@ FUNCTION="${SIDECAR_GADGET_FUNCTION:-ncm}"
 GADGET_ROOT="${GADGET_ROOT:-/sys/kernel/config/usb_gadget}"
 UDC_DIR="${UDC_DIR:-/sys/class/udc}"
 G="$GADGET_ROOT/sidecar"
+DRIVE="${SIDECAR_GADGET_DRIVE:-1}"
+DRIVE_IMAGE="${SIDECAR_DRIVE_IMAGE:-/var/lib/sidecar-gadget/drive.img}"
+DRIVE_BUILDER="${SIDECAR_DRIVE_BUILDER:-/usr/local/share/sidecar/gadget/build-drive.sh}"
 DRY=0
 [[ "$GADGET_ROOT" == /sys/kernel/config/* ]] || DRY=1
 
@@ -108,6 +117,7 @@ start() {
   w "$c/bmAttributes" 0x80
   ln -s "$f" "$c/"
   ln -s "$c" "$G/os_desc/"
+  [[ "$DRIVE" == 1 ]] && add_drive "$c"
 
   local udc
   udc="$(ls "$UDC_DIR" 2>/dev/null | head -n1 || true)"
@@ -116,13 +126,45 @@ start() {
   echo "sidecar-gadget: $FUNCTION gadget bound to $udc"
 }
 
+# Read-only, removable USB disk next to the network adapter. Every OS mounts it with its own
+# driver. Failures here never stop the network part.
+add_drive() {
+  local c="$1" m="$G/functions/mass_storage.usb0"
+  if [[ ! -f "$DRIVE_IMAGE" ]]; then
+    mkdir -p "$(dirname "$DRIVE_IMAGE")"
+    "$DRIVE_BUILDER" "$DRIVE_IMAGE" || { echo "sidecar-gadget: drive image not built, skipping the drive" >&2; return 0; }
+  fi
+  mkdir -p "$m"
+  w "$m/stall" 1
+  mkdir -p "$m/lun.0"
+  w "$m/lun.0/removable" 1
+  w "$m/lun.0/ro" 1
+  w "$m/lun.0/cdrom" 0
+  w "$m/lun.0/nofua" 1
+  [[ $DRY -eq 1 || -e "$m/lun.0/inquiry_string" ]] && w "$m/lun.0/inquiry_string" "Sidecar Start Drive"
+  w "$m/lun.0/file" "$DRIVE_IMAGE"
+  ln -s "$m" "$c/"
+}
+
+# Rebuild the drive (new address, new CA certificate) and swap it in without unbinding the
+# network: the host sees the disk ejected and reinserted.
+refresh_drive() {
+  mkdir -p "$(dirname "$DRIVE_IMAGE")"
+  "$DRIVE_BUILDER" "$DRIVE_IMAGE"
+  local lun="$G/functions/mass_storage.usb0/lun.0"
+  [[ -d "$lun" ]] || return 0
+  [[ -e "$lun/forced_eject" ]] && { w "$lun/forced_eject" 1 2>/dev/null || true; }
+  w "$lun/file" "$DRIVE_IMAGE"
+}
+
 stop() {
   [[ -e "$G" ]] || return 0
   [[ -f "$G/UDC" ]] && { w "$G/UDC" "" 2>/dev/null || true; }
   # configfs needs removal in reverse order of creation; rmdir, never rm -r.
   rm -f "$G"/os_desc/c.1 "$G"/configs/c.1/*.usb0
   for d in "$G"/configs/c.1/strings/0x409 "$G"/configs/c.1 \
-           "$G"/functions/*/os_desc/interface.* "$G"/functions/* "$G"/strings/0x409; do
+           "$G"/functions/*/os_desc/interface.* "$G"/functions/mass_storage.usb0/lun.[1-9] \
+           "$G"/functions/* "$G"/strings/0x409; do
     [[ -d "$d" ]] || continue
     if [[ $DRY -eq 1 ]]; then rm -rf "$d"; else rmdir "$d"; fi
   done
@@ -132,7 +174,7 @@ stop() {
 status() {
   [[ -e "$G" ]] || { echo "not configured"; return 1; }
   local udc; udc="$(cat "$G/UDC" 2>/dev/null || true)"
-  echo "function: $(basename "$(ls -d "$G"/functions/* 2>/dev/null | head -n1)")"
+  echo "functions: $(ls "$G/functions" 2>/dev/null | tr '\n' ' ')"
   echo "udc:      ${udc:-unbound}"
   [[ -n "$udc" && -r "$UDC_DIR/$udc/state" ]] && echo "state:    $(cat "$UDC_DIR/$udc/state")"
   return 0
@@ -142,5 +184,6 @@ case "${1:-}" in
   start) start ;;
   stop) stop ;;
   status) status ;;
-  *) echo "usage: $0 start|stop|status" >&2; exit 2 ;;
+  refresh-drive) refresh_drive ;;
+  *) echo "usage: $0 start|stop|status|refresh-drive" >&2; exit 2 ;;
 esac
