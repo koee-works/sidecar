@@ -85,6 +85,8 @@ main:focus { outline: none; }
 .card { background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius); padding: 16px 20px; }
 .card-head { display: flex; justify-content: space-between; align-items: center; gap: 12px; margin-bottom: 12px; }
 
+[hidden] { display: none !important; }
+
 button, .button {
   font: inherit; font-size: 14px; line-height: 1.2; padding: 8px 14px; border-radius: 6px; cursor: pointer;
   border: 1px solid var(--accent); background: var(--accent); color: var(--accent-text); font-weight: 600;
@@ -218,3 +220,30 @@ textarea.mono { font: 13px/1.5 var(--mono); resize: vertical; }
 .name:has(.detail) { white-space: normal; }
 label.inline { display: inline; font-weight: 500; margin: 0; }
 input[type="checkbox"] { width: 16px; height: 16px; accent-color: var(--accent); }
+
+/* ---- vault recovery key ---- */
+button.link { background: none; border: 0; padding: 0; color: var(--accent); font-weight: 500; text-decoration: underline; text-underline-offset: 2px; }
+button.link:hover { text-decoration-thickness: 2px; }
+input.mono { font-family: var(--mono); letter-spacing: .02em; }
+.recovery h2 { margin-top: 0; }
+.recovery-key { font: 600 18px/1.5 var(--mono); letter-spacing: .04em; word-spacing: .2em; text-align: center;
+                padding: 16px; margin: 16px 0; border: 1px dashed var(--border); border-radius: var(--radius);
+                background: var(--surface-2); user-select: all; overflow-wrap: anywhere; }
+.recovery .row + .row, .recovery label.inline + .row { margin-top: 12px; }
+.recovery label.inline { display: flex; gap: 8px; align-items: center; margin-top: 12px; }
+.recovery button[disabled] { cursor: not-allowed; }
+.warn-text { color: var(--warn); font-size: 14px; font-weight: 500; }
+.choice { border: 0; padding: 0; margin: 16px 0 0; }
+.choice legend { font-weight: 600; margin-bottom: 8px; }
+.choice label.inline { display: flex; gap: 8px; align-items: flex-start; margin: 0 0 8px; }
+.choice label.inline input { margin-top: 3px; flex: none; }
+.choice .hint { display: block; font-weight: 400; color: var(--muted); font-size: 13px; }
+.notice { padding: 10px 12px; border-radius: 6px; border: 1px solid var(--warn); font-size: 14px;
+          background: color-mix(in srgb, var(--warn) 10%, var(--surface)); margin: 12px 0; }
+
+@media print {
+  body * { visibility: hidden; }
+  .recovery, .recovery * { visibility: visible; }
+  .recovery { position: absolute; inset: 0 auto auto 0; width: 100%; }
+  .no-print { display: none !important; }
+}

@@ -81,6 +81,8 @@ function errorBox(e) { return h("p", { class: "error" }, e.message || String(e))
 
 const vault = {
   state: null, // "uninitialized" | "locked" | "unlocked"
+  mode: null, // "account" (the sign-in password) | "separate" | null before setup
+  hasRecoveryKey: false,
   idleMinutes: 30,
   listeners: new Set(),
   set(state) {
@@ -92,60 +94,168 @@ const vault = {
   async refresh() {
     const v = await api("GET", "/api/vault");
     this.idleMinutes = v.idle_lock_minutes;
+    this.mode = v.mode || null;
+    this.hasRecoveryKey = !!v.has_recovery_key;
     this.set(v.state);
   },
+  /** What the unlock screen calls the secret. */
+  secretName() { return this.mode === "account" ? "account password" : "vault passphrase"; },
 };
 
-/** Renders the setup or unlock form. Calls onOpen() once the vault is unlocked. */
+/**
+ * Shows a new recovery key once, with ways to keep it. Calls onDone() after the owner
+ * confirms they saved it.
+ */
+function recoveryKeyPanel(key, onDone, doneLabel = "Continue") {
+  const copyBtn = h("button", { type: "button", class: "ghost", onclick: async () => {
+    try { await navigator.clipboard.writeText(key); copyBtn.textContent = "Copied"; }
+    catch { copyBtn.textContent = "Select the key and copy it"; }
+  } }, "Copy");
+  const download = () => {
+    const text = `Sidecar recovery key\n\n${key}\n\nMade ${new Date().toLocaleString()}.\n` +
+      "It opens your Sidecar's notes and files if you forget your password or reset the device.\n" +
+      "Keep it somewhere safe and away from the Sidecar.\n";
+    const url = URL.createObjectURL(new Blob([text], { type: "text/plain" }));
+    const a = h("a", { href: url, download: "sidecar-recovery-key.txt" });
+    document.body.append(a); a.click(); a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+  };
+  const saved = h("input", { type: "checkbox", id: "rk-saved" });
+  const cont = h("button", { type: "button", disabled: true, onclick: onDone }, doneLabel);
+  saved.addEventListener("change", () => { cont.disabled = !saved.checked; });
+  return h("div", { class: "recovery" },
+    h("h2", {}, "Save your recovery key"),
+    h("p", { class: "muted" }, "If you forget your password or reset the Sidecar, this key is the only way to open your notes and files. Nobody else has a copy."),
+    h("p", { class: "recovery-key", "aria-label": "Recovery key" }, key),
+    h("div", { class: "row no-print" },
+      copyBtn,
+      h("button", { type: "button", class: "ghost", onclick: download }, "Download"),
+      h("button", { type: "button", class: "ghost", onclick: () => window.print() }, "Print")),
+    h("p", { class: "warn-text" }, "Lose both the password and this key, and the data can't be recovered."),
+    h("label", { class: "inline no-print", for: "rk-saved" }, saved, "I saved my recovery key somewhere safe"),
+    h("div", { class: "row no-print" }, cont));
+}
+
+function minLength(input, err, what) {
+  if (input.value.length >= 12) return true;
+  err.textContent = `Use at least 12 characters for the ${what}.`;
+  input.focus();
+  return false;
+}
+
+/** Renders the setup, unlock or recovery form. Calls onOpen() once the vault is unlocked. */
 function vaultGate(onOpen) {
-  const creating = vault.state === "uninitialized";
-  const err = h("div", { class: "error-text", role: "alert" });
-  const pass = h("input", { type: "password", id: "vault-pass", autocomplete: creating ? "new-password" : "current-password", required: true });
-  const fields = [
-    h("div", { class: "field" },
-      h("label", { for: "vault-pass" }, creating ? "Choose a vault passphrase" : "Vault passphrase"),
-      pass,
-      creating ? h("div", { class: "hint" }, "At least 12 characters. It encrypts your notes on the Sidecar, and it can't be recovered if you forget it.") : null),
-  ];
-  let again = null;
-  if (creating) {
-    again = h("input", { type: "password", id: "vault-pass2", autocomplete: "new-password", required: true });
-    fields.push(h("div", { class: "field" }, h("label", { for: "vault-pass2" }, "Type it again"), again));
-  }
-  const submit = h("button", { type: "submit" }, creating ? "Create vault" : "Unlock");
-  const form = h("form", {
-    onsubmit: async (ev) => {
+  const card = h("div", { class: "card" });
+  const view = h("div", { class: "gate" }, card);
+  if (vault.state === "uninitialized") createForm();
+  else unlockForm();
+  return view;
+
+  function createForm() {
+    const err = h("div", { class: "error-text", role: "alert" });
+    const pass = h("input", { type: "password", id: "vault-pass", autocomplete: "new-password", required: true });
+    const again = h("input", { type: "password", id: "vault-pass2", autocomplete: "new-password", required: true });
+    const submit = h("button", { type: "submit" }, "Create vault");
+    const form = h("form", { onsubmit: async (ev) => {
       ev.preventDefault();
       err.textContent = "";
-      if (creating) {
-        if (pass.value.length < 12) { err.textContent = "Use at least 12 characters."; pass.focus(); return; }
-        if (pass.value !== again.value) { err.textContent = "The two passphrases don't match."; again.focus(); return; }
-      }
-      submit.disabled = true;
-      submit.textContent = creating ? "Creating…" : "Unlocking…";
+      if (!minLength(pass, err, "passphrase")) return;
+      if (pass.value !== again.value) { err.textContent = "The two passphrases don't match."; again.focus(); return; }
+      submit.disabled = true; submit.textContent = "Creating…";
       try {
-        await api("POST", creating ? "/api/vault/setup" : "/api/vault/unlock", { passphrase: pass.value });
-        pass.value = ""; if (again) again.value = "";
+        const r = await api("POST", "/api/vault/setup", { passphrase: pass.value, mode: "separate" });
+        pass.value = again.value = "";
+        vault.mode = "separate"; vault.hasRecoveryKey = true;
+        card.replaceChildren(recoveryKeyPanel(r.recovery_key, () => { vault.set("unlocked"); onOpen(); }, "Open my notes"));
+      } catch (e) {
+        err.textContent = e.message;
+        submit.disabled = false; submit.textContent = "Create vault";
+      }
+    } },
+      h("div", { class: "field" }, h("label", { for: "vault-pass" }, "Choose a vault passphrase"), pass,
+        h("div", { class: "hint" }, "At least 12 characters. It encrypts your notes and files on the Sidecar.")),
+      h("div", { class: "field" }, h("label", { for: "vault-pass2" }, "Type it again"), again),
+      err, h("div", { class: "row" }, submit));
+    card.replaceChildren(
+      h("h1", {}, "Set up your vault"),
+      h("p", { class: "muted" }, "Notes and other app data are stored encrypted. Pick a passphrase to create the vault. You'll get a recovery key next."),
+      form);
+    setTimeout(() => pass.focus(), 0);
+  }
+
+  function unlockForm() {
+    const name = vault.secretName();
+    const err = h("div", { class: "error-text", role: "alert" });
+    const pass = h("input", { type: "password", id: "vault-pass", autocomplete: "current-password", required: true });
+    const submit = h("button", { type: "submit" }, "Unlock");
+    const form = h("form", { onsubmit: async (ev) => {
+      ev.preventDefault();
+      err.textContent = "";
+      submit.disabled = true; submit.textContent = "Unlocking…";
+      try {
+        await api("POST", "/api/vault/unlock", { passphrase: pass.value });
+        pass.value = "";
         vault.set("unlocked");
         onOpen();
       } catch (e) {
-        err.textContent = e.message;
-        submit.disabled = false;
-        submit.textContent = creating ? "Create vault" : "Unlock";
+        err.textContent = e.status === 403 ? `That ${name} didn't unlock the vault.` : e.message;
+        submit.disabled = false; submit.textContent = "Unlock";
         pass.select();
       }
-    },
-  }, fields, err, h("div", { class: "row" }, submit));
+    } },
+      h("div", { class: "field" }, h("label", { for: "vault-pass" }, name.charAt(0).toUpperCase() + name.slice(1)), pass,
+        vault.mode === "account" ? h("div", { class: "hint" }, "The password you sign in to Sidecar with.") : null),
+      err,
+      h("div", { class: "row" }, submit,
+        vault.hasRecoveryKey ? h("button", { type: "button", class: "link", onclick: recoverForm }, "Forgot it? Use your recovery key") : null));
+    card.replaceChildren(
+      h("h1", {}, "Vault locked"),
+      h("p", { class: "muted" }, `Notes are encrypted. Unlock the vault to open them. It locks again after ${vault.idleMinutes} minutes without use.`),
+      form);
+    setTimeout(() => pass.focus(), 0);
+  }
 
-  const view = h("div", { class: "gate" },
-    h("div", { class: "card" },
-      h("h1", {}, creating ? "Set up your vault" : "Vault locked"),
-      h("p", { class: "muted" }, creating
-        ? "Notes and other app data are stored encrypted. Pick a passphrase to create the vault."
-        : `Notes are encrypted. Unlock the vault to open them. It locks again after ${vault.idleMinutes} minutes without use.`),
-      form));
-  setTimeout(() => pass.focus(), 0);
-  return view;
+  function recoverForm() {
+    const account = vault.mode === "account";
+    const what = account ? "password" : "passphrase";
+    const err = h("div", { class: "error-text", role: "alert" });
+    const key = h("input", { type: "text", id: "rk", autocomplete: "off", autocapitalize: "characters", spellcheck: "false", class: "mono", placeholder: "XXXX-XXXX-XXXX-XXXX-XXXX-XXXX-XXXX-XXXX", required: true });
+    const pass = h("input", { type: "password", id: "rk-pass", autocomplete: "new-password", required: true });
+    const again = h("input", { type: "password", id: "rk-pass2", autocomplete: "new-password", required: true });
+    const submit = h("button", { type: "submit" }, "Open vault");
+    const form = h("form", { onsubmit: async (ev) => {
+      ev.preventDefault();
+      err.textContent = "";
+      if (key.value.replace(/[\s-]/g, "").length !== 32) { err.textContent = "A recovery key has 32 letters and digits, in 8 groups of 4."; key.focus(); return; }
+      if (!minLength(pass, err, what)) return;
+      if (pass.value !== again.value) { err.textContent = `The two ${what}s don't match.`; again.focus(); return; }
+      submit.disabled = true; submit.textContent = "Opening…";
+      try {
+        await api("POST", "/api/vault/recover", { recovery_key: key.value, new_passphrase: pass.value });
+        key.value = pass.value = again.value = "";
+        vault.set("unlocked");
+        toast(account ? "Vault opened. It now uses your current password." : "Vault opened with its new passphrase.");
+        onOpen();
+      } catch (e) {
+        err.textContent = e.message;
+        submit.disabled = false; submit.textContent = "Open vault";
+      }
+    } },
+      h("div", { class: "field" }, h("label", { for: "rk" }, "Recovery key"), key,
+        h("div", { class: "hint" }, "Capitals and dashes are optional.")),
+      h("div", { class: "field" }, h("label", { for: "rk-pass" }, account ? "Your current account password" : "New vault passphrase"), pass,
+        h("div", { class: "hint" }, account
+          ? "The password you sign in with now. From here on it unlocks the vault too."
+          : "At least 12 characters. It replaces the old passphrase.")),
+      h("div", { class: "field" }, h("label", { for: "rk-pass2" }, "Type it again"), again),
+      err,
+      h("div", { class: "row" }, submit, h("button", { type: "button", class: "link", onclick: unlockForm }, "Back")));
+    card.replaceChildren(
+      h("h1", {}, "Use your recovery key"),
+      h("p", { class: "muted" }, "Use this if you forgot your " + vault.secretName() + " or the Sidecar was reset. Your recovery key stays the same."),
+      form);
+    setTimeout(() => key.focus(), 0);
+  }
 }
 
 // ------------------------------------------------------------------ router
@@ -952,11 +1062,33 @@ function renderSettings(main) {
       h("dl", { class: "facts" },
         h("dt", {}, "State"), h("dd", { class: label[1] }, label[0]),
         h("dt", {}, "Locks after"), h("dd", {}, `${vault.idleMinutes} minutes without use`),
-        h("dt", {}, "Encryption"), h("dd", {}, "XChaCha20-Poly1305, key from your passphrase (Argon2id)")),
-      h("div", { class: "row", style: undefined },
+        st === "uninitialized" ? null : [
+          h("dt", {}, "Unlocks with"), h("dd", {}, vault.mode === "account" ? "Your account password" : "A separate vault passphrase"),
+          h("dt", {}, "Recovery key"), h("dd", { class: vault.hasRecoveryKey ? "ok" : "warn" }, vault.hasRecoveryKey ? "Made" : "None yet")],
+        h("dt", {}, "Encryption"), h("dd", {}, "XChaCha20-Poly1305, key from your password (Argon2id)")),
+      h("div", { class: "row" },
         st === "unlocked" ? h("button", { type: "button", class: "ghost", onclick: lockVault }, "Lock now") :
-          h("a", { class: "button ghost", href: "#/notes" }, st === "locked" ? "Unlock" : "Set up")));
+          h("a", { class: "button ghost", href: "#/notes" }, st === "locked" ? "Unlock" : "Set up"),
+        st === "unlocked" ? newKeyButton() : null));
     vaultBox.lastChild.style.marginTop = "16px";
+  };
+  // Two clicks, because the old key stops working.
+  const newKeyButton = () => {
+    let armed = false;
+    const b = h("button", { type: "button", class: "ghost", onclick: async () => {
+      if (!armed) {
+        armed = true;
+        b.textContent = vault.hasRecoveryKey ? "Old key stops working. Click again" : "Click again to make it";
+        return;
+      }
+      b.disabled = true;
+      try {
+        const r = await api("POST", "/api/vault/recovery-key");
+        vault.hasRecoveryKey = true;
+        vaultBox.replaceChildren(recoveryKeyPanel(r.recovery_key, drawVault, "Done"));
+      } catch (e) { toast(e.message); b.disabled = false; }
+    } }, vault.hasRecoveryKey ? "Make a new recovery key" : "Make a recovery key");
+    return b;
   };
   vault.refresh().then(drawVault).catch((e) => vaultBox.replaceChildren(errorBox(e)));
   vault.listeners.add(drawVault);
