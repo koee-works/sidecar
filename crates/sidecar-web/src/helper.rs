@@ -50,9 +50,19 @@ impl IntoResponse for CallResult {
             }
             CallResult::Ok(HelperResponse::TailscaleStatus(s)) => Json(s).into_response(),
             CallResult::Ok(HelperResponse::NetworkStatus(s)) => Json(s).into_response(),
-            CallResult::Ok(HelperResponse::WifiConnected { ssid }) => {
-                Json(json!({ "connected": ssid })).into_response()
+            CallResult::Ok(HelperResponse::ChangePending(p)) => Json(p).into_response(),
+            CallResult::Ok(HelperResponse::ChangeConfirmed { id }) => {
+                Json(json!({ "confirmed": id })).into_response()
             }
+            CallResult::Ok(HelperResponse::ChangeRolledBack { id }) => {
+                Json(json!({ "rolled_back": id })).into_response()
+            }
+            CallResult::Ok(HelperResponse::TailscaleLogin {
+                backend_state,
+                auth_url,
+            }) => Json(json!({ "backend_state": backend_state, "auth_url": auth_url }))
+                .into_response(),
+            CallResult::Ok(HelperResponse::Done) => Json(json!({ "ok": true })).into_response(),
             CallResult::Ok(HelperResponse::Error { message })
             | CallResult::ActionFailed(message) => {
                 (StatusCode::BAD_GATEWAY, Json(json!({ "error": message }))).into_response()

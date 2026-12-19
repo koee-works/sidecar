@@ -6,8 +6,12 @@
 //! systemd with `Group=sidecar` so the socket gets that group.
 
 mod mock;
+mod netctl;
+mod netmock;
 mod network;
+mod nm;
 mod tailscale;
+mod tsctl;
 mod wifi;
 
 use std::os::unix::fs::PermissionsExt;
@@ -25,6 +29,8 @@ struct Config {
     socket: PathBuf,
     tailscale_socket: PathBuf,
     mock: bool,
+    /// Seconds a risky network change waits for the browser to confirm it.
+    confirm_secs: u64,
 }
 
 fn parse_args() -> Result<Config> {
@@ -32,6 +38,7 @@ fn parse_args() -> Result<Config> {
         socket: DEFAULT_SOCKET_PATH.into(),
         tailscale_socket: tailscale::DEFAULT_SOCKET.into(),
         mock: false,
+        confirm_secs: sidecar_net::change::DEFAULT_CONFIRM_WINDOW.as_secs(),
     };
     let mut args = std::env::args().skip(1);
     while let Some(a) = args.next() {
@@ -44,10 +51,18 @@ fn parse_args() -> Result<Config> {
                     .into()
             }
             "--mock" => cfg.mock = true,
+            "--confirm-seconds" => {
+                cfg.confirm_secs = args
+                    .next()
+                    .and_then(|s| s.parse().ok())
+                    .filter(|s| (15..=600).contains(s))
+                    .context("--confirm-seconds needs a number from 15 to 600")?
+            }
             "-h" | "--help" => {
                 println!(
-                    "usage: sidecar-helper [--socket PATH] [--tailscale-socket PATH] [--mock]\n\n\
-                     --mock  answer with sample data instead of touching the system (for development)"
+                    "usage: sidecar-helper [--socket PATH] [--tailscale-socket PATH] [--confirm-seconds N] [--mock]\n\n\
+                     --mock             simulate the system instead of touching it (for development)\n\
+                     --confirm-seconds  how long a network change waits for confirmation (default 60)"
                 );
                 std::process::exit(0);
             }
@@ -65,10 +80,21 @@ async fn main() -> Result<()> {
                 .unwrap_or_else(|_| "sidecar_helper=info".into()),
         )
         .init();
-    let cfg = Arc::new(parse_args()?);
+    let cfg = parse_args()?;
+    let backend = if cfg.mock {
+        netctl::Backend::Mock(netmock::MockNet::default())
+    } else {
+        netctl::Backend::Nm {
+            tailscale_socket: cfg.tailscale_socket.clone(),
+        }
+    };
+    let net = netctl::NetCtl::new(backend, Duration::from_secs(cfg.confirm_secs));
+    net.startup().await;
+    tokio::spawn(net.clone().run());
+    let cfg = Arc::new((cfg, net));
 
-    let listener = bind(&cfg.socket)?;
-    tracing::info!(socket = %cfg.socket.display(), mock = cfg.mock, "sidecar-helper listening");
+    let listener = bind(&cfg.0.socket)?;
+    tracing::info!(socket = %cfg.0.socket.display(), mock = cfg.0.mock, "sidecar-helper listening");
 
     let slots = Arc::new(Semaphore::new(4));
     let shutdown = shutdown_signal();
@@ -95,7 +121,7 @@ async fn main() -> Result<()> {
             }
         }
     }
-    let _ = std::fs::remove_file(&cfg.socket);
+    let _ = std::fs::remove_file(&cfg.0.socket);
     Ok(())
 }
 
@@ -114,7 +140,7 @@ fn bind(path: &Path) -> Result<UnixListener> {
     Ok(listener)
 }
 
-async fn handle(stream: UnixStream, cfg: &Config) -> Result<()> {
+async fn handle(stream: UnixStream, cfg: &(Config, Arc<netctl::NetCtl>)) -> Result<()> {
     let peer = stream.peer_cred().ok();
     let (read, mut write) = stream.into_split();
     let mut reader = BufReader::new(read.take(MAX_REQUEST_BYTES as u64));
@@ -141,7 +167,12 @@ async fn handle(stream: UnixStream, cfg: &Config) -> Result<()> {
     Ok(())
 }
 
-async fn perform(req: Request, cfg: &Config) -> Response {
+async fn perform(req: Request, (cfg, net): &(Config, Arc<netctl::NetCtl>)) -> Response {
+    // Networking actions (status, joining Wi-Fi, VPNs, confirm/rollback) go to the
+    // controller, which handles --mock itself.
+    if let Some(r) = net.perform(&req).await {
+        return r;
+    }
     if cfg.mock {
         return mock::perform(req);
     }
@@ -152,12 +183,7 @@ async fn perform(req: Request, cfg: &Config) -> Response {
         Request::TailscaleStatus => tailscale::status(&cfg.tailscale_socket)
             .await
             .map(Response::TailscaleStatus),
-        Request::NetworkStatus => network::status().await.map(Response::NetworkStatus),
-        Request::WifiConnect { ssid, passphrase } => {
-            network::wifi_connect(&ssid, passphrase.as_deref())
-                .await
-                .map(|()| Response::WifiConnected { ssid })
-        }
+        other => Err(anyhow::anyhow!("unhandled action {other}")),
     };
     result.unwrap_or_else(|e| {
         tracing::warn!("action failed: {e:#}");

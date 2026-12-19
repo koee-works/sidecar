@@ -1,0 +1,11 @@
+[package]
+name = "sidecar-net"
+description = "Sidecar's networking policy: uplink fallback, pending changes with rollback, VPN profiles, stable USB address"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+sidecar-proto.workspace = true
+serde.workspace = true
+serde_json.workspace = true

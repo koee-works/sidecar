@@ -875,11 +875,21 @@ dependencies = [
  "anyhow",
  "serde",
  "serde_json",
+ "sidecar-net",
  "sidecar-proto",
  "tokio",
  "tracing",
  "tracing-subscriber",
  "zbus",
+]
+
+[[package]]
+name = "sidecar-net"
+version = "0.1.0"
+dependencies = [
+ "serde",
+ "serde_json",
+ "sidecar-proto",
 ]
 
 [[package]]

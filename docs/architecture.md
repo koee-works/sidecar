@@ -35,11 +35,14 @@ commands, paths or URLs from the caller.
 | :-- | :-- | :-- |
 | List Wi-Fi | `{"action":"wifi_list","rescan":false}` | NetworkManager over D-Bus (`GetAllAccessPoints`, optional `RequestScan`) |
 | Tailscale status | `{"action":"tailscale_status"}` | `GET /localapi/v0/status` on `/var/run/tailscale/tailscaled.sock` |
-| Network status | `{"action":"network_status"}` | NetworkManager devices, active connections, IPv4 config, connectivity |
-| Join Wi-Fi | `{"action":"wifi_connect","ssid":"…","passphrase":"…"}` | `AddAndActivateConnection`, waits up to 30 s, removes the profile if it fails |
+| Network status | `{"action":"network_status"}` | NetworkManager devices plus the networking controller: uplinks, USB mode and dashboard address, VPN profiles, pending change |
+| Join Wi-Fi | `{"action":"wifi_connect","ssid":"…","passphrase":"…"}` | Checkpoint, `AddAndActivateConnection`, answers a pending change |
+| Confirm / undo | `confirm_change {id, token}`, `rollback_change {id}` | `CheckpointDestroy` / `CheckpointRollback`, or restoring Tailscale prefs |
+| Tailscale | `tailscale_up`, `tailscale_down`, `tailscale_set_prefs {accept_routes, exit_node}` | LocalAPI `PATCH /localapi/v0/prefs`, `login-interactive` |
+| WireGuard | `wireguard_import {name, config}`, `vpn_activate`, `vpn_deactivate`, `vpn_delete {name}` | NetworkManager `wireguard` connections named `sidecar-wg-<name>` |
 
-New actions (join Wi-Fi, `tailscale up`, apply-and-confirm config with rollback) get added
-here, one enum variant at a time.
+Everything that can cut the browser off answers with a pending change and rolls back unless
+confirmed. See [networking.md](networking.md).
 
 ## Web API
 
@@ -50,7 +53,10 @@ All under the Authelia-protected hostname. Writes need a same-origin request.
 | `GET /api/vault`, `POST /api/vault/{setup,unlock,lock}` | Vault state and passphrase |
 | `GET/POST /api/notes`, `GET/PUT/DELETE /api/notes/{id}` | Notes (423 when the vault is locked, 409 on an edit conflict) |
 | `POST /api/markdown` | Sanitised markdown preview |
-| `GET /api/network`, `GET /api/wifi`, `POST /api/wifi/connect` | Network status, Wi-Fi list, join |
+| `GET /api/network`, `GET /api/wifi`, `POST /api/wifi/connect` | Network status, Wi-Fi list, join (answers a pending change) |
+| `POST /api/net/{confirm,rollback}` | Keep or undo a pending network change |
+| `POST /api/net/tailscale/{up,down,prefs}` | Tailscale on/off, subnet routes, exit node |
+| `POST /api/net/wireguard`, `POST /api/net/vpn/{name}/{up,down}`, `DELETE /api/net/vpn/{name}` | WireGuard profiles |
 | `GET /api/tailscale` | Tailscale summary |
 
 See [security.md](security.md) for the threat model.

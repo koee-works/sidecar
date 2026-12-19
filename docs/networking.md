@@ -1,0 +1,133 @@
+# Networking
+
+Sidecar's networking layer has four jobs. The policy for each lives in
+`crates/sidecar-net` (pure logic, unit-tested); `sidecar-helper`'s `netctl.rs` wires it to
+NetworkManager and tailscaled, or to a simulated network under `--mock`.
+
+**Status: built and tested against mocks only. Nothing here has run on a Pi yet.** The
+"Check on the Pi" list at the end is what to verify first.
+
+## 1. Uplink fallback chain
+
+Best first: **Ethernet → known Wi-Fi → host sharing over USB → phone hotspot**. When none
+works for 30 s, `network_status` reports `setup_needed` and the dashboard (always reachable
+over the USB cable) offers Wi-Fi setup.
+
+- NetworkManager keeps every available link up. Sidecar steers traffic with **route
+  metrics**: the chosen uplink gets 100, the rest 200, 300, ... It changes them with
+  `GetAppliedConnection` + `Reapply` (what `nmcli device modify` does), which doesn't drop
+  connections and isn't written to the saved profile.
+- **Hysteresis** stops flapping: a better link must stay healthy for 10 s before it takes
+  over, and the current one must be unhealthy for 15 s before it's dropped (at once if it
+  loses carrier). With no current uplink, the best healthy one is used straight away.
+- **Healthy** means activated, a default route, and NetworkManager connectivity `full` (or
+  `unknown`, in case its connectivity check is off). A link behind a **captive portal** is
+  reported in `captive_portal` and not used; signing in through it is a later step.
+- **Classification**: Wi-Fi that NetworkManager marks metered (Android hotspots announce
+  this) is a phone hotspot; so is a USB-tethered phone (`rndis_host`, `cdc_ether`,
+  `cdc_ncm`, `ipheth`). `usb0` is host sharing; the gadget's own bridge ports are ignored.
+
+The order is a `Policy` value, ready to become a user setting.
+
+## 2. Apply, confirm, roll back
+
+Any change that can cut the browser off (joining Wi-Fi, starting or stopping a VPN,
+Tailscale exit node or subnet routes, turning Tailscale off) runs like this:
+
+1. Snapshot. For NetworkManager this is a **checkpoint** (`CheckpointCreate` over all
+   devices, timeout = window + 15 s), so NetworkManager rolls back by itself even if the
+   helper dies. For Tailscale it is the patch that restores the previous prefs.
+2. Apply. If applying fails, roll back at once and report the error.
+3. Answer `{id, token, description, rollback_in_secs}`. The token is 128 random bits.
+4. The page keeps calling `POST /api/net/confirm {id, token}` until one gets through. That is
+   the proof the browser can still reach the dashboard. The helper then commits
+   (`CheckpointDestroy`).
+5. No confirmation within the window (60 s, `--confirm-seconds`) → the helper rolls back
+   (`CheckpointRollback` / undo patch). `POST /api/net/rollback {id}` undoes it early.
+
+One change at a time; a second is refused until the first is settled. At startup the helper
+rolls back any checkpoint left by a previous run, so an unconfirmed change never survives a
+restart.
+
+### Page flow
+
+```js
+const p = await api("POST", "/api/wifi/connect", { ssid, passphrase }); // pending change
+// show: `${p.description}: confirm within ${p.rollback_in_secs}s`
+for (let i = 0; i < p.rollback_in_secs; i += 2) {
+  try { await api("POST", "/api/net/confirm", { id: p.id, token: p.token }); break; }
+  catch (e) { if (e.status === 502) throw e; await sleep(2000); } // 502 = refused (expired)
+}
+```
+
+## 3. VPN profiles
+
+Version 1: tunnels carry **the Pi's own traffic** and give access to home services. Routing
+the host's traffic through the tunnel comes later.
+
+- **Tailscale** through the LocalAPI. `tailscale_up` sets `WantRunning` and, when the device
+  needs authorising, starts an interactive login and returns the link (show it as a link and
+  a QR code). `tailscale_set_prefs` sets subnet routes (`RouteAll`, to reach home services)
+  and the exit node. Picking an exit node always sets `ExitNodeAllowLANAccess`, because on
+  Linux tailscaled's routing table would otherwise capture the USB subnet too.
+- **WireGuard** from a normal `wg-quick` file, stored as a NetworkManager `wireguard`
+  connection named `sidecar-wg-<name>`, interface `wg-<name>`, not autoconnected. The
+  importer is strict:
+  - `PreUp`, `PostUp`, `PreDown`, `PostDown`, `SaveConfig`, `Table` are refused; Sidecar never
+    runs commands from a VPN file.
+  - Keys must decode to 32 bytes; endpoints must be `host:port`; DNS must be IP addresses.
+  - `AllowedIPs` and `Address` may not overlap the USB link's subnet (`10.12.194.0/28`, or
+    the host-sharing lease). A default route (`0.0.0.0/0`, or the two `/1` halves) is allowed
+    and reported as `full_tunnel`; NetworkManager's policy routing keeps the on-link USB
+    subnet reachable.
+  - The config is never logged (`Display` prints its size only).
+
+OpenVPN can follow the same pattern later.
+
+## 4. A stable dashboard address
+
+`rpi-usb-gadget` switches `usb0` between two profiles: **shared** (the Pi is `10.12.194.1`
+and serves DHCP/DNS to the host) and **client** (the host shares its internet and hands the
+Pi an address: Windows ICS `192.168.137.x`, macOS `192.168.2.x`, Linux NM `10.42.0.x`).
+
+- The **hostname is the identity**: the certificate and the sign-in cookie are tied to the
+  name, so the name has to resolve right in both modes.
+- In client mode the helper adds a **fixed alias**: `.250` in the host's subnet (for example
+  `192.168.137.250`), or the nearest free address when that clashes or the subnet is small.
+  Only the host and the Pi are on that cable, so no one else can hold it, and it's the same
+  every time that host shares, unlike the DHCP lease.
+- The name points at the current address: in shared mode the Pi's dnsmasq answers it
+  (`/etc/NetworkManager/dnsmasq-shared.d/sidecar.conf`); in client mode the host asks its own
+  DNS, so a public A record is needed. `address::public_record_update` decides when to update
+  it (online, changed, never blanked). The publisher itself waits for the real domain; the
+  host-connection work gets the certificate for the same name.
+- Fallbacks: `http://10.12.194.1/` in shared mode, and `<hostname>.local` over mDNS.
+- `network_status` reports `usb.mode` and `usb.dashboard_address` so other parts (the host
+  bridge, the landing page) never hard-code an address.
+
+With the temporary `sslip.io` names the address is part of the name, so it can't be stable
+across modes until the domain is bought.
+
+## Developing without a Pi
+
+```sh
+cargo run -p sidecar-helper -- --mock --socket /tmp/sidecar/helper.sock --confirm-seconds 20
+```
+
+The mock is stateful: joins, VPN profiles, confirmation and rollback all behave. Magic
+inputs: password `wrongpassword` fails; SSID `Captive Cafe` lands behind a portal; an SSID
+starting with `Dead` joins without internet.
+
+## Check on the Pi
+
+1. `Reapply` of `ipv4.route-metric` on Wi-Fi and on `usb0` (bridge) works without dropping
+   the link; `ip route` shows the new metrics.
+2. Checkpoint rollback after joining a Wi-Fi network restores the previous one and deletes
+   the new profile.
+3. Adding the `.250` alias with `Reapply` on the client profile keeps the DHCP lease, and the
+   host can open `https://<name>/` on it.
+4. `Ip4Connectivity` per device is populated (NetworkManager ≥ 1.16) and the portal state
+   shows on a real captive network.
+5. Android hotspot shows as metered; iPhone hotspot probably doesn't (mark it by SSID later).
+6. WireGuard full tunnel keeps the dashboard reachable over `usb0`.
+7. Tailscale exit node with LAN access keeps the dashboard reachable.

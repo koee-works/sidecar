@@ -10,8 +10,12 @@ use serde::{Deserialize, Serialize};
 /// Default path of the helper's socket.
 pub const DEFAULT_SOCKET_PATH: &str = "/run/sidecar/helper.sock";
 
-/// Largest request the helper will read, in bytes.
-pub const MAX_REQUEST_BYTES: usize = 4096;
+/// Largest request the helper will read, in bytes. Big enough for a WireGuard config with a
+/// handful of peers.
+pub const MAX_REQUEST_BYTES: usize = 16 * 1024;
+
+/// Largest WireGuard config accepted, in bytes.
+pub const MAX_WIREGUARD_CONFIG_BYTES: usize = 8 * 1024;
 
 /// Every action the helper can perform.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -27,13 +31,65 @@ pub enum Request {
     TailscaleStatus,
     /// Summarise network interfaces, their addresses, and which one carries internet traffic.
     NetworkStatus,
-    /// Join a Wi-Fi network that is currently in range.
+    /// Join a Wi-Fi network that is currently in range. Runs as a pending change: it is
+    /// rolled back unless confirmed with [`Request::ConfirmChange`].
     WifiConnect {
         ssid: String,
         /// Omitted for open networks.
         #[serde(default)]
         passphrase: Option<String>,
     },
+    /// Keep a pending change. Sent by the browser once it can still reach the dashboard.
+    ConfirmChange { id: u64, token: String },
+    /// Undo a pending change now instead of waiting for the timeout.
+    RollbackChange { id: u64 },
+    /// Turn Tailscale on. Answers with a login link when the device needs authorising.
+    TailscaleUp,
+    /// Turn Tailscale off (stays logged in). Pending change, since the browser may be
+    /// reaching the dashboard over Tailscale.
+    TailscaleDown,
+    /// Change Tailscale settings for the Pi's own traffic. Pending change.
+    TailscaleSetPrefs {
+        /// Use subnet routes other devices advertise (reach home services).
+        #[serde(default)]
+        accept_routes: Option<bool>,
+        #[serde(default)]
+        exit_node: ExitNodeChoice,
+    },
+    /// Validate a wg-quick style config and save it as a WireGuard profile (not activated).
+    WireguardImport { name: String, config: String },
+    /// Bring a saved VPN profile up. Pending change.
+    VpnActivate { name: String },
+    /// Take a VPN profile down. Pending change.
+    VpnDeactivate { name: String },
+    /// Remove a saved WireGuard profile.
+    VpnDelete { name: String },
+}
+
+/// What to do with Tailscale's exit node.
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(tag = "mode", rename_all = "snake_case")]
+pub enum ExitNodeChoice {
+    #[default]
+    Keep,
+    Clear,
+    /// Send the Pi's own internet traffic through this peer (its Tailscale IP).
+    Use {
+        ip: String,
+    },
+}
+
+fn check_profile_name(name: &str) -> Result<(), String> {
+    let ok = !name.is_empty()
+        && name.len() <= 32
+        && name
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_');
+    if ok {
+        Ok(())
+    } else {
+        Err("a VPN profile name is 1 to 32 letters, digits, '-' or '_'".into())
+    }
 }
 
 impl Request {
@@ -52,6 +108,27 @@ impl Request {
                     }
                 }
                 Ok(())
+            }
+            Request::ConfirmChange { token, .. } => {
+                if token.is_empty() || token.len() > 128 {
+                    return Err("invalid confirmation token".into());
+                }
+                Ok(())
+            }
+            Request::WireguardImport { name, config } => {
+                check_profile_name(name)?;
+                if config.len() > MAX_WIREGUARD_CONFIG_BYTES {
+                    return Err("that WireGuard config is too large".into());
+                }
+                Ok(())
+            }
+            Request::VpnActivate { name }
+            | Request::VpnDeactivate { name }
+            | Request::VpnDelete { name } => {
+                if name == "tailscale" {
+                    return Ok(());
+                }
+                check_profile_name(name)
             }
             _ => Ok(()),
         }
@@ -74,6 +151,26 @@ impl std::fmt::Display for Request {
                     "<none>"
                 }
             ),
+            Request::ConfirmChange { id, .. } => write!(f, "confirm_change(id={id})"),
+            Request::RollbackChange { id } => write!(f, "rollback_change(id={id})"),
+            Request::TailscaleUp => write!(f, "tailscale_up"),
+            Request::TailscaleDown => write!(f, "tailscale_down"),
+            Request::TailscaleSetPrefs {
+                accept_routes,
+                exit_node,
+            } => write!(
+                f,
+                "tailscale_set_prefs(accept_routes={accept_routes:?}, exit_node={exit_node:?})"
+            ),
+            // The config holds a private key: never log it.
+            Request::WireguardImport { name, config } => write!(
+                f,
+                "wireguard_import(name={name:?}, config=<{} bytes>)",
+                config.len()
+            ),
+            Request::VpnActivate { name } => write!(f, "vpn_activate({name:?})"),
+            Request::VpnDeactivate { name } => write!(f, "vpn_deactivate({name:?})"),
+            Request::VpnDelete { name } => write!(f, "vpn_delete({name:?})"),
         }
     }
 }
@@ -81,11 +178,28 @@ impl std::fmt::Display for Request {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "result", rename_all = "snake_case")]
 pub enum Response {
-    WifiList { networks: Vec<WifiNetwork> },
+    WifiList {
+        networks: Vec<WifiNetwork>,
+    },
     TailscaleStatus(TailscaleSummary),
-    NetworkStatus(NetworkSummary),
-    WifiConnected { ssid: String },
-    Error { message: String },
+    NetworkStatus(Box<NetworkSummary>),
+    /// A change was applied and waits for confirmation (or rolls back on its own).
+    ChangePending(PendingChange),
+    ChangeConfirmed {
+        id: u64,
+    },
+    ChangeRolledBack {
+        id: u64,
+    },
+    TailscaleLogin {
+        backend_state: String,
+        auth_url: Option<String>,
+    },
+    /// Done; nothing else to report.
+    Done,
+    Error {
+        message: String,
+    },
 }
 
 impl Response {
@@ -165,13 +279,133 @@ pub struct NetworkInterface {
     pub gateway: Option<String>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct NetworkSummary {
     pub interfaces: Vec<NetworkInterface>,
     /// Interface that carries the default route (internet traffic), if any.
     pub primary: Option<String>,
     /// NetworkManager's connectivity check: `full`, `limited`, `portal`, `none`, `unknown`.
     pub connectivity: String,
+
+    // Filled in by the networking layer (crates/sidecar-net); absent from older helpers.
+    /// Internet uplinks in preference order, with the one in use marked.
+    #[serde(default)]
+    pub uplinks: Vec<UplinkState>,
+    /// No uplink has worked for a while: offer Wi-Fi setup.
+    #[serde(default)]
+    pub setup_needed: bool,
+    /// Interface of an uplink stuck behind a captive portal.
+    #[serde(default)]
+    pub captive_portal: Option<String>,
+    /// The USB link to the host and the dashboard's current address.
+    #[serde(default)]
+    pub usb: Option<UsbLink>,
+    #[serde(default)]
+    pub vpn: Vec<VpnProfileInfo>,
+    /// A change waiting for confirmation (without its token).
+    #[serde(default)]
+    pub pending_change: Option<PendingChange>,
+}
+
+// ---- Networking types ----
+
+/// The kinds of internet uplink, in Sidecar's default order of preference.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum UplinkKind {
+    Ethernet,
+    /// A saved Wi-Fi network that isn't a phone hotspot.
+    KnownWifi,
+    /// The host computer sharing its internet over the USB cable (host ICS).
+    HostShared,
+    /// A phone: Wi-Fi hotspot (metered) or USB tethering.
+    PhoneHotspot,
+}
+
+/// NetworkManager's view of whether a link reaches the internet.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Connectivity {
+    Unknown,
+    None,
+    /// Behind a captive portal (hotel or cafe sign-in page).
+    Portal,
+    Limited,
+    Full,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct UplinkState {
+    pub kind: UplinkKind,
+    pub interface: String,
+    /// SSID or connection name, when there is one.
+    pub name: Option<String>,
+    pub connectivity: Connectivity,
+    /// Carrier, an address and internet: usable right now.
+    pub healthy: bool,
+    /// The uplink the Pi's traffic goes out of.
+    pub active: bool,
+    pub route_metric: u32,
+}
+
+/// How the USB link to the host is set up (rpi-usb-gadget's two profiles).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "mode", rename_all = "snake_case")]
+pub enum UsbMode {
+    /// No host, or the gadget link is down.
+    Down,
+    /// The Pi serves DHCP to the host (default 10.12.194.1/28).
+    Shared { address: String },
+    /// The host shares its internet and the Pi is a DHCP client.
+    Client {
+        lease: String,
+        gateway: String,
+        host: HostSharing,
+    },
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum HostSharing {
+    WindowsIcs,
+    MacInternetSharing,
+    LinuxShared,
+    Unknown,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct UsbLink {
+    pub interface: String,
+    pub mode: UsbMode,
+    /// The address the browser should use right now (stable within a mode).
+    pub dashboard_address: Option<String>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum VpnKind {
+    Tailscale,
+    Wireguard,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct VpnProfileInfo {
+    pub name: String,
+    pub kind: VpnKind,
+    pub active: bool,
+    /// Sends all of the Pi's own internet traffic through the tunnel.
+    pub full_tunnel: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PendingChange {
+    pub id: u64,
+    /// Present only in the answer to the request that started the change.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub token: Option<String>,
+    pub description: String,
+    /// Seconds left before the change is undone automatically.
+    pub rollback_in_secs: u64,
 }
 
 #[cfg(test)]
@@ -221,6 +455,85 @@ mod tests {
             passphrase: Some("hunter2hunter2".into()),
         };
         assert!(!r.to_string().contains("hunter2"));
+    }
+
+    #[test]
+    fn network_requests_wire_format() {
+        let r: Request =
+            serde_json::from_str(r#"{"action":"tailscale_set_prefs","accept_routes":true}"#)
+                .unwrap();
+        assert_eq!(
+            r,
+            Request::TailscaleSetPrefs {
+                accept_routes: Some(true),
+                exit_node: ExitNodeChoice::Keep
+            }
+        );
+        let r: Request = serde_json::from_str(
+            r#"{"action":"tailscale_set_prefs","exit_node":{"mode":"use","ip":"100.64.0.2"}}"#,
+        )
+        .unwrap();
+        assert!(matches!(
+            r,
+            Request::TailscaleSetPrefs {
+                exit_node: ExitNodeChoice::Use { .. },
+                ..
+            }
+        ));
+        let r: Request =
+            serde_json::from_str(r#"{"action":"confirm_change","id":4,"token":"ab"}"#).unwrap();
+        assert_eq!(
+            r,
+            Request::ConfirmChange {
+                id: 4,
+                token: "ab".into()
+            }
+        );
+    }
+
+    #[test]
+    fn network_request_validation_and_logging() {
+        let wg = |name: &str, config: &str| Request::WireguardImport {
+            name: name.into(),
+            config: config.into(),
+        };
+        assert!(wg("home", "[Interface]").validate().is_ok());
+        assert!(wg("home vpn", "").validate().is_err());
+        assert!(wg("home", &"x".repeat(MAX_WIREGUARD_CONFIG_BYTES + 1))
+            .validate()
+            .is_err());
+        let shown = wg("home", "PrivateKey = SECRET").to_string();
+        assert!(!shown.contains("SECRET"), "{shown}");
+        assert!(Request::VpnActivate {
+            name: "../x".into()
+        }
+        .validate()
+        .is_err());
+        assert!(Request::ConfirmChange {
+            id: 1,
+            token: String::new()
+        }
+        .validate()
+        .is_err());
+    }
+
+    #[test]
+    fn older_summaries_still_parse() {
+        let s: NetworkSummary =
+            serde_json::from_str(r#"{"interfaces":[],"primary":null,"connectivity":"full"}"#)
+                .unwrap();
+        assert!(s.uplinks.is_empty() && s.usb.is_none() && !s.setup_needed);
+    }
+
+    #[test]
+    fn pending_change_hides_missing_token() {
+        let p = PendingChange {
+            id: 3,
+            token: None,
+            description: "x".into(),
+            rollback_in_secs: 10,
+        };
+        assert!(!serde_json::to_string(&p).unwrap().contains("token"));
     }
 
     #[test]

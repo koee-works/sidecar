@@ -44,6 +44,7 @@ pub fn router(state: Arc<AppState>) -> Router {
         .route("/api/wifi", get(wifi))
         .route("/api/wifi/connect", post(wifi_connect))
         .route("/api/tailscale", get(tailscale))
+        .merge(crate::net_api::routes())
         .layer(middleware::from_fn_with_state(state.clone(), require_user));
     Router::new()
         .route("/healthz", get(|| async { "ok" }))
