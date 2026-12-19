@@ -1,0 +1,86 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>This computer · Sidecar</title>
+<link rel="stylesheet" href="/host/host.css">
+<script src="/host/host.js" defer></script>
+</head>
+<body>
+<header class="top">
+  <h1><a href="/">Sidecar</a> <span class="crumb">/ This computer</span></h1>
+  <p id="link-summary" class="meta" aria-live="polite">Checking the USB connection…</p>
+</header>
+
+<main>
+  <section id="links-card" aria-labelledby="links-title" hidden>
+    <header><h2 id="links-title">Links to open on this computer</h2></header>
+    <p class="hint">Sidecar asked to open these pages. Check the address before you open one.</p>
+    <ul id="links"></ul>
+  </section>
+
+  <section aria-labelledby="files-title" class="wide">
+    <header>
+      <h2 id="files-title">Transfer files</h2>
+      <span id="files-usage" class="meta"></span>
+    </header>
+    <div id="drop" class="drop" tabindex="-1">
+      <p>Drop files here, paste an image, or</p>
+      <div class="row">
+        <button id="pick-files" type="button">Choose files</button>
+        <button id="pick-folder" type="button">Choose a folder</button>
+      </div>
+      <input id="file-input" type="file" multiple hidden>
+      <input id="folder-input" type="file" webkitdirectory multiple hidden>
+    </div>
+    <ul id="uploads" class="uploads" aria-live="polite"></ul>
+    <ul id="files" aria-live="polite"><li class="empty">Loading…</li></ul>
+    <p class="hint">Files you add here stay on Sidecar. To take one to this computer, download it.</p>
+  </section>
+
+  <section aria-labelledby="clip-title">
+    <header>
+      <h2 id="clip-title">Clipboard</h2>
+      <button id="clip-clear" type="button" class="quiet">Clear all</button>
+    </header>
+    <div class="row">
+      <button id="clip-paste" type="button">Paste from this computer</button>
+    </div>
+    <label for="clip-text" class="label">Or type or paste text</label>
+    <textarea id="clip-text" rows="3"></textarea>
+    <div class="row"><button id="clip-save" type="button">Save to Sidecar</button></div>
+    <p id="clip-msg" class="msg" aria-live="polite"></p>
+    <ul id="clips"></ul>
+    <p class="hint">Snippets are kept in Sidecar's memory only and are gone when it restarts.</p>
+  </section>
+
+  <section aria-labelledby="cap-title">
+    <header><h2 id="cap-title">Screen capture</h2></header>
+    <p class="hint">Your browser asks which screen or window to share. Captures are saved to Transfer files.</p>
+    <div class="row">
+      <button id="cap-shot" type="button">Take a screenshot</button>
+      <button id="cap-rec" type="button">Record the screen</button>
+    </div>
+    <p id="cap-msg" class="msg" aria-live="polite"></p>
+    <img id="cap-preview" alt="Latest screenshot" hidden>
+  </section>
+
+  <section aria-labelledby="conn-title">
+    <header>
+      <h2 id="conn-title">Connection</h2>
+      <button id="conn-refresh" type="button" class="quiet">Refresh</button>
+    </header>
+    <dl id="conn"></dl>
+    <h3>What this browser allows</h3>
+    <ul id="caps"></ul>
+    <details>
+      <summary>Test opening a link</summary>
+      <label for="test-url" class="label">Web address</label>
+      <input id="test-url" type="url" value="https://example.com/">
+      <div class="row"><button id="test-send" type="button">Send to this computer</button></div>
+    </details>
+  </section>
+</main>
+</body>
+</html>
