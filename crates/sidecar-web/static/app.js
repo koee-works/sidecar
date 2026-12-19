@@ -619,14 +619,17 @@ function renderNetwork(main) {
   function renderVpn(list) {
     vpnCard.hidden = false;
     const rows = list.map((v) => {
-      const kindLabel = { wireguard: "WireGuard", openvpn: "OpenVPN", netbird: "NetBird", tailscale: "Tailscale" }[v.kind] || v.kind;
+      const kindLabel = { wireguard: "WireGuard", openvpn: "OpenVPN", netbird: "NetBird", tailscale: "Tailscale", zerotier: "ZeroTier" }[v.kind] || v.kind;
       const name = h("span", { class: "name" }, v.name, h("span", { class: "meta" }, `  ${kindLabel}`));
+      if (v.detail) name.append(h("div", { class: "meta detail" }, v.detail));
       if (v.active) name.append(h("span", { class: "tag ok" }, v.full_tunnel ? "On · all traffic" : "On"));
-      const toggle = h("button", { type: "button", class: "ghost small" }, v.active ? "Turn off" : "Turn on");
+      const toggle = h("button", { type: "button", class: "ghost small" },
+        v.kind === "zerotier" ? "Leave" : v.active ? "Turn off" : "Turn on");
       toggle.addEventListener("click", async () => {
         toggle.disabled = true;
         try {
-          await runChange(() => api("POST", `/api/net/vpn/${encodeURIComponent(v.name)}/${v.active ? "down" : "up"}`));
+          const dir = v.kind === "zerotier" || v.active ? "down" : "up";
+          await runChange(() => api("POST", `/api/net/vpn/${encodeURIComponent(v.name)}/${dir}`));
         } catch (e) { if (e.message !== "Undone.") toast(e.message); }
         refreshAll();
       });
@@ -654,7 +657,33 @@ function renderNetwork(main) {
     });
     vpnBox.replaceChildren(
       rows.length ? h("ul", { class: "list" }, rows) : h("p", { class: "empty" }, "No VPN profiles yet."),
-      importForm());
+      importForm(), zerotierForm());
+  }
+
+  function zerotierForm() {
+    const details = h("details", { class: "wg" }, h("summary", {}, "Join a ZeroTier network"));
+    const id = h("input", { type: "text", id: "zt-id", maxlength: "16", autocomplete: "off", spellcheck: "false", class: "mono" });
+    const allowDefault = h("input", { type: "checkbox", id: "zt-default" });
+    const err = h("div", { class: "error-text", role: "alert" });
+    const go = h("button", { type: "submit", class: "small" }, "Join");
+    details.append(h("form", { onsubmit: async (ev) => {
+      ev.preventDefault();
+      err.textContent = "";
+      const nid = id.value.trim().toLowerCase();
+      if (!/^[0-9a-f]{16}$/.test(nid)) { err.textContent = "A ZeroTier network ID is 16 characters, 0-9 and a-f."; id.focus(); return; }
+      go.disabled = true;
+      try {
+        await runChange(() => api("POST", "/api/net/zerotier/join", { network_id: nid, allow_default: allowDefault.checked }));
+        toast("Joined. If the network needs approval, authorize this device in ZeroTier Central.");
+        loadConns();
+      } catch (e) { if (e.message !== "Undone.") err.textContent = e.message; go.disabled = false; }
+    } },
+      h("div", { class: "field" }, h("label", { for: "zt-id" }, "Network ID"), id,
+        h("div", { class: "hint" }, "From ZeroTier Central or your network's admin.")),
+      h("div", { class: "field row" }, allowDefault,
+        h("label", { for: "zt-default", class: "inline" }, "Send all internet traffic through this network")),
+      err, h("div", { class: "row" }, go)));
+    return details;
   }
 
   // NetBird: sign in with a browser link and code, or a setup key from the NetBird admin.
@@ -801,14 +830,17 @@ function renderNetwork(main) {
   }
 
   // ---- Tailscale
+  let lastAuthUrl = null;
   async function loadTs() {
     tsBtn.disabled = true;
     try {
       const s = await api("GET", "/api/tailscale");
       const [label, cls] = TS_STATE[s.backend_state] || [s.backend_state || "Unknown", "warn"];
       const parts = [h("p", { class: cls }, label)];
-      if (s.auth_url && s.auth_url.startsWith("https://login.tailscale.com/")) {
-        parts.push(h("p", {}, h("a", { href: s.auth_url, target: "_blank", rel: "noopener noreferrer" }, "Sign in to Tailscale")));
+      // A sign-in link from the status, or from the last "connect" or server switch.
+      const authUrl = s.auth_url || (s.backend_state === "NeedsLogin" ? lastAuthUrl : null);
+      if (authUrl && /^https:\/\//.test(authUrl)) {
+        parts.push(h("p", {}, h("a", { href: authUrl, target: "_blank", rel: "noopener noreferrer" }, "Sign in to finish connecting")));
       }
       const dl = h("dl", { class: "facts" });
       if (s.tailnet) dl.append(h("dt", {}, "Tailnet"), h("dd", {}, s.tailnet));
@@ -840,9 +872,7 @@ function renderNetwork(main) {
           await runChange(() => api("POST", "/api/net/tailscale/down"));
         } else {
           const r = await api("POST", "/api/net/tailscale/up");
-          if (r && r.auth_url && r.auth_url.startsWith("https://login.tailscale.com/")) {
-            toast("Open the sign-in link to finish connecting.");
-          }
+          if (r && r.auth_url) { lastAuthUrl = r.auth_url; toast("Open the sign-in link to finish connecting."); }
         }
       } catch (e) {
         if (e.status === 404 || e.status === 405) toast("This Sidecar can't change Tailscale from here yet.");
@@ -852,7 +882,49 @@ function renderNetwork(main) {
     });
     const row = h("div", { class: "row" }, btn);
     row.style.margin = "12px 0 4px";
-    return row;
+    return h("div", {}, row, headscaleForm());
+  }
+
+  // Tailscale's client can sign in to a self-hosted Headscale server instead.
+  function headscaleForm() {
+    const details = h("details", { class: "wg" }, h("summary", {}, "Use your own server (Headscale)"));
+    const server = h("input", { type: "text", id: "hs-url", placeholder: "https://headscale.example.com", autocomplete: "off", spellcheck: "false" });
+    const key = h("input", { type: "password", id: "hs-key", autocomplete: "off" });
+    const err = h("div", { class: "error-text", role: "alert" });
+    const go = h("button", { type: "submit", class: "small" }, "Switch server");
+    const back = h("button", { type: "button", class: "ghost small" }, "Back to Tailscale's servers");
+    async function switchTo(loginServer, authKey, button) {
+      // Switching signs out of the current server; ask once by arming the button.
+      if (button.dataset.armed !== "1") {
+        button.dataset.armed = "1";
+        const label = button.textContent;
+        button.textContent = "This signs out of the current server. Click again";
+        setTimeout(() => { button.dataset.armed = ""; button.textContent = label; }, 5000);
+        return;
+      }
+      button.dataset.armed = "";
+      button.disabled = true;
+      err.textContent = "";
+      try {
+        const r = await api("POST", "/api/net/tailscale/up", authKey ? { login_server: loginServer, auth_key: authKey } : { login_server: loginServer });
+        key.value = "";
+        lastAuthUrl = r.auth_url || null;
+        toast(r.auth_url ? "Open the sign-in link to finish connecting." : `Tailscale: ${r.backend_state}`);
+        loadTs(); loadConns();
+      } catch (e) { err.textContent = e.message; button.disabled = false; }
+    }
+    back.addEventListener("click", () => switchTo("https://controlplane.tailscale.com", null, back));
+    details.append(h("form", { onsubmit: (ev) => {
+      ev.preventDefault();
+      const url = server.value.trim();
+      if (!/^https:\/\/[^\s/]+/.test(url)) { err.textContent = "Enter the server's https:// address."; server.focus(); return; }
+      switchTo(url, key.value, go);
+    } },
+      h("div", { class: "field" }, h("label", { for: "hs-url" }, "Server address"), server),
+      h("div", { class: "field" }, h("label", { for: "hs-key" }, "Pre-auth key (optional)"), key,
+        h("div", { class: "hint" }, "Without a key, you get a sign-in link.")),
+      err, h("div", { class: "row" }, go, back)));
+    return details;
   }
 
   scanBtn.addEventListener("click", () => loadWifi(true));
