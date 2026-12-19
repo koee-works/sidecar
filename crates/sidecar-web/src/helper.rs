@@ -1,0 +1,66 @@
+//! Client for `sidecar-helper`'s Unix socket.
+
+use std::path::Path;
+use std::time::Duration;
+
+use axum::http::StatusCode;
+use axum::response::{IntoResponse, Response};
+use axum::Json;
+use serde_json::json;
+use sidecar_proto::{Request, Response as HelperResponse};
+use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
+use tokio::net::UnixStream;
+
+/// Long enough for a Wi-Fi rescan (the helper waits up to ~8 s for one).
+const TIMEOUT: Duration = Duration::from_secs(15);
+
+pub enum CallResult {
+    Ok(HelperResponse),
+    /// The helper answered with an error of its own.
+    ActionFailed(String),
+    /// The helper could not be reached or answered nonsense.
+    Unavailable(String),
+}
+
+pub async fn call(socket: &Path, req: &Request) -> CallResult {
+    match tokio::time::timeout(TIMEOUT, exchange(socket, req)).await {
+        Err(_) => CallResult::Unavailable("the helper did not answer in time".into()),
+        Ok(Err(e)) => CallResult::Unavailable(format!("could not reach the helper: {e}")),
+        Ok(Ok(HelperResponse::Error { message })) => CallResult::ActionFailed(message),
+        Ok(Ok(resp)) => CallResult::Ok(resp),
+    }
+}
+
+async fn exchange(socket: &Path, req: &Request) -> std::io::Result<HelperResponse> {
+    let mut stream = UnixStream::connect(socket).await?;
+    let mut line = serde_json::to_vec(req)?;
+    line.push(b'\n');
+    stream.write_all(&line).await?;
+    let mut reader = BufReader::new(stream);
+    let mut answer = String::new();
+    reader.read_line(&mut answer).await?;
+    Ok(serde_json::from_str(answer.trim())?)
+}
+
+impl IntoResponse for CallResult {
+    fn into_response(self) -> Response {
+        match self {
+            CallResult::Ok(HelperResponse::WifiList { networks }) => {
+                Json(json!({ "networks": networks })).into_response()
+            }
+            CallResult::Ok(HelperResponse::TailscaleStatus(s)) => Json(s).into_response(),
+            CallResult::Ok(HelperResponse::Error { message })
+            | CallResult::ActionFailed(message) => {
+                (StatusCode::BAD_GATEWAY, Json(json!({ "error": message }))).into_response()
+            }
+            CallResult::Unavailable(message) => {
+                tracing::warn!("{message}");
+                (
+                    StatusCode::SERVICE_UNAVAILABLE,
+                    Json(json!({ "error": message })),
+                )
+                    .into_response()
+            }
+        }
+    }
+}

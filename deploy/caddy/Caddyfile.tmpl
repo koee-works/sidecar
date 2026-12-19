@@ -1,0 +1,40 @@
+# Sidecar front door. Rendered by deploy/install.sh; edit the template, not /etc/caddy/Caddyfile.
+#
+# Placeholders: __DOMAIN__ (e.g. 10.12.194.1.sslip.io), __PI_IP__ (USB address, 10.12.194.1).
+
+{
+	# Prototype: certificates from Caddy's own local CA. Browsers warn until the host trusts
+	# that CA (download it from http://__PI_IP__/). With a real domain this becomes ACME
+	# DNS-01 validation and the warning goes away.
+	local_certs
+	skip_install_trust
+	admin localhost:2019
+}
+
+# Authelia's sign-in portal.
+auth.__DOMAIN__ {
+	reverse_proxy 127.0.0.1:9091
+}
+
+# The dashboard. Every request is checked by Authelia first.
+sidecar.__DOMAIN__ {
+	forward_auth 127.0.0.1:9091 {
+		uri /api/authz/forward-auth
+		copy_headers Remote-User Remote-Groups Remote-Email Remote-Name
+	}
+	reverse_proxy 127.0.0.1:8080
+}
+
+# Plain-HTTP landing page on the USB address: a link to the dashboard and the CA certificate.
+http://__PI_IP__ {
+	handle /sidecar-ca.crt {
+		root * /var/lib/caddy/.local/share/caddy/pki/authorities/local
+		rewrite * /root.crt
+		header Content-Type application/x-x509-ca-cert
+		file_server
+	}
+	handle {
+		root * /usr/local/share/sidecar/landing
+		file_server
+	}
+}

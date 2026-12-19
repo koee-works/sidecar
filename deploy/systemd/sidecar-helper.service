@@ -1,0 +1,32 @@
+[Unit]
+Description=Sidecar privileged helper (fixed system actions over a Unix socket)
+After=NetworkManager.service dbus.service
+Wants=NetworkManager.service
+
+[Service]
+ExecStart=/usr/local/bin/sidecar-helper --socket /run/sidecar/helper.sock
+# Root, but the socket and its directory belong to group "sidecar" with mode 0660/0750,
+# so only the web app (and root) can talk to it.
+User=root
+Group=sidecar
+RuntimeDirectory=sidecar
+RuntimeDirectoryMode=0750
+UMask=0117
+Restart=on-failure
+RestartSec=2
+
+NoNewPrivileges=yes
+ProtectSystem=full
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectKernelModules=yes
+ProtectKernelTunables=yes
+ProtectControlGroups=yes
+RestrictAddressFamilies=AF_UNIX
+RestrictNamespaces=yes
+LockPersonality=yes
+SystemCallArchitectures=native
+
+[Install]
+WantedBy=multi-user.target

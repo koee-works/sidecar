@@ -1,0 +1,33 @@
+[Unit]
+Description=Sidecar web app (unprivileged)
+After=network.target sidecar-helper.service
+Wants=sidecar-helper.service
+
+[Service]
+ExecStart=/usr/local/bin/sidecar-web
+User=sidecar
+Group=sidecar
+Environment=SIDECAR_LISTEN=127.0.0.1:8080
+Environment=SIDECAR_HELPER_SOCKET=/run/sidecar/helper.sock
+EnvironmentFile=-/etc/sidecar/sidecar.env
+Restart=on-failure
+RestartSec=2
+
+NoNewPrivileges=yes
+CapabilityBoundingSet=
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectKernelModules=yes
+ProtectKernelTunables=yes
+ProtectControlGroups=yes
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+RestrictNamespaces=yes
+LockPersonality=yes
+MemoryDenyWriteExecute=yes
+SystemCallArchitectures=native
+SystemCallFilter=@system-service
+
+[Install]
+WantedBy=multi-user.target

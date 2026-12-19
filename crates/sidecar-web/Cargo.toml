@@ -1,0 +1,20 @@
+[package]
+name = "sidecar-web"
+description = "Sidecar's unprivileged web app (dashboard and JSON API)"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+sidecar-proto.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+tokio.workspace = true
+tracing.workspace = true
+tracing-subscriber.workspace = true
+anyhow.workspace = true
+axum = { version = "0.8", default-features = false, features = ["http1", "json", "query", "tokio"] }
+
+[dev-dependencies]
+tower = { version = "0.5", features = ["util"] }
+http-body-util = "0.1"
