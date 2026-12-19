@@ -304,6 +304,7 @@ async fn wireguard_profiles(conn: &Connection) -> Result<Vec<VpnProfileInfo>> {
             name,
             kind,
             full_tunnel,
+            detail: None,
         });
     }
     out.sort_by(|a, b| a.name.cmp(&b.name));

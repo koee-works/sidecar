@@ -5,6 +5,7 @@
 //! - [`change`]: apply, wait for the browser to confirm, roll back otherwise.
 //! - [`vpn`]: WireGuard config validation and Tailscale preference changes.
 //! - [`openvpn`]: strict `.ovpn` import into NetworkManager settings.
+//! - [`zerotier`]: ZeroTier network state and the post-join route check.
 //! - [`address`]: a stable dashboard address across the USB link's shared and client modes.
 //! - [`cidr`]: small IPv4/IPv6 prefix helper used by the others.
 //!
@@ -17,3 +18,4 @@ pub mod cidr;
 pub mod openvpn;
 pub mod uplink;
 pub mod vpn;
+pub mod zerotier;

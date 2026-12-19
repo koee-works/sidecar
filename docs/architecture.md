@@ -38,10 +38,11 @@ commands, paths or URLs from the caller.
 | Network status | `{"action":"network_status"}` | NetworkManager devices plus the networking controller: uplinks, USB mode and dashboard address, VPN profiles, pending change |
 | Join Wi-Fi | `{"action":"wifi_connect","ssid":"…","passphrase":"…"}` | Checkpoint, `AddAndActivateConnection`, answers a pending change |
 | Confirm / undo | `confirm_change {id, token}`, `rollback_change {id}` | `CheckpointDestroy` / `CheckpointRollback`, or restoring Tailscale prefs |
-| Tailscale | `tailscale_up`, `tailscale_down`, `tailscale_set_prefs {accept_routes, exit_node}` | LocalAPI `PATCH /localapi/v0/prefs`, `login-interactive` |
+| Tailscale / Headscale | `tailscale_up {login_server, auth_key}`, `tailscale_down`, `tailscale_set_prefs {accept_routes, exit_node}` | LocalAPI `PATCH /localapi/v0/prefs`, `start`, `login-interactive`, `logout` when switching servers |
 | WireGuard | `wireguard_import {name, config}`, `vpn_activate`, `vpn_deactivate`, `vpn_delete {name}` | NetworkManager `wireguard` connections named `sidecar-wg-<name>` |
 | OpenVPN | `openvpn_import {name, config, username, password}`, then the same activate/deactivate/delete | NetworkManager `openvpn` connections named `sidecar-ovpn-<name>` |
 | NetBird | `netbird_up {setup_key, management_url}`, `vpn_activate`/`vpn_deactivate {name: "netbird"}` | NetBird daemon JSON socket `/var/run/netbird-http.sock` |
+| ZeroTier | `zerotier_join {network_id, allow_default}`, `zerotier_leave {network_id}`, or activate/deactivate with the network id | ZeroTier One local API on `127.0.0.1:9993`, token from `/var/lib/zerotier-one/authtoken.secret` |
 
 Everything that can cut the browser off answers with a pending change and rolls back unless
 confirmed. See [networking.md](networking.md).
@@ -57,9 +58,10 @@ All under the Authelia-protected hostname. Writes need a same-origin request.
 | `POST /api/markdown` | Sanitised markdown preview |
 | `GET /api/network`, `GET /api/wifi`, `POST /api/wifi/connect` | Network status, Wi-Fi list, join (answers a pending change) |
 | `POST /api/net/{confirm,rollback}` | Keep or undo a pending network change |
-| `POST /api/net/tailscale/{up,down,prefs}` | Tailscale on/off, subnet routes, exit node |
+| `POST /api/net/tailscale/{up,down,prefs}` | Tailscale on/off, subnet routes, exit node; `up` takes an optional `{login_server, auth_key}` for Headscale or key login |
 | `POST /api/net/wireguard`, `POST /api/net/openvpn`, `POST /api/net/vpn/{name}/{up,down}`, `DELETE /api/net/vpn/{name}` | WireGuard and OpenVPN profiles |
 | `POST /api/net/netbird/up` | NetBird login (setup key or sign-in link) |
+| `POST /api/net/zerotier/join {network_id, allow_default?}`, `POST /api/net/zerotier/leave {network_id}` | Join or leave a ZeroTier network (pending changes) |
 | `GET /api/tailscale` | Tailscale summary |
 
 See [security.md](security.md) for the threat model.

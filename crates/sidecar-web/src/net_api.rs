@@ -1,4 +1,5 @@
-//! `/api/net/*`: confirming or undoing network changes, Tailscale and WireGuard.
+//! `/api/net/*`: confirming or undoing network changes, and the VPNs (Tailscale or Headscale,
+//! WireGuard, OpenVPN, NetBird, ZeroTier).
 //!
 //! Status comes from `GET /api/network` (the helper's `network_status`), and joining Wi-Fi
 //! from `POST /api/wifi/connect`; both live in `api.rs`. Every call that can cut the browser
@@ -34,6 +35,8 @@ pub fn routes() -> Router<Arc<AppState>> {
         .route("/api/net/wireguard", post(wireguard_import))
         .route("/api/net/openvpn", post(openvpn_import))
         .route("/api/net/netbird/up", post(netbird_up))
+        .route("/api/net/zerotier/join", post(zerotier_join))
+        .route("/api/net/zerotier/leave", post(zerotier_leave))
         .route("/api/net/vpn/{name}/up", post(vpn_up))
         .route("/api/net/vpn/{name}/down", post(vpn_down))
         .route("/api/net/vpn/{name}", delete(vpn_delete))
@@ -78,8 +81,79 @@ async fn rollback(State(state): State<Arc<AppState>>, Json(b): Json<RollbackIn>)
     call(&state, HelperRequest::RollbackChange { id: b.id }).await
 }
 
-async fn tailscale_up(State(state): State<Arc<AppState>>) -> Response {
-    call(&state, HelperRequest::TailscaleUp).await
+#[derive(Deserialize, Default)]
+struct TailscaleUpIn {
+    /// A Headscale server; `null` keeps the current server.
+    #[serde(default)]
+    login_server: Option<String>,
+    /// Signs in without a browser.
+    #[serde(default)]
+    auth_key: Option<String>,
+}
+
+/// The body is optional, so older pages that POST nothing keep working.
+async fn tailscale_up(State(state): State<Arc<AppState>>, body: axum::body::Bytes) -> Response {
+    let b: TailscaleUpIn = if body.iter().all(u8::is_ascii_whitespace) {
+        TailscaleUpIn::default()
+    } else {
+        match serde_json::from_slice(&body) {
+            Ok(b) => b,
+            Err(_) => {
+                return (
+                    StatusCode::BAD_REQUEST,
+                    Json(json!({ "error": "expected JSON {login_server?, auth_key?}", "code": "invalid" })),
+                )
+                    .into_response()
+            }
+        }
+    };
+    call(
+        &state,
+        HelperRequest::TailscaleUp {
+            login_server: b.login_server.filter(|s| !s.trim().is_empty()),
+            auth_key: b.auth_key.filter(|s| !s.trim().is_empty()),
+        },
+    )
+    .await
+}
+
+#[derive(Deserialize)]
+struct ZerotierJoinIn {
+    network_id: String,
+    #[serde(default)]
+    allow_default: bool,
+}
+
+async fn zerotier_join(
+    State(state): State<Arc<AppState>>,
+    Json(b): Json<ZerotierJoinIn>,
+) -> Response {
+    call(
+        &state,
+        HelperRequest::ZerotierJoin {
+            network_id: b.network_id.trim().to_ascii_lowercase(),
+            allow_default: b.allow_default,
+        },
+    )
+    .await
+}
+
+#[derive(Deserialize)]
+struct ZerotierLeaveIn {
+    network_id: String,
+}
+
+async fn zerotier_leave(
+    State(state): State<Arc<AppState>>,
+    Json(b): Json<ZerotierLeaveIn>,
+) -> Response {
+    call(
+        &state,
+        HelperRequest::ZerotierLeave {
+            network_id: b.network_id.trim().to_ascii_lowercase(),
+        },
+    )
+    .await
 }
 
 async fn tailscale_down(State(state): State<Arc<AppState>>) -> Response {
@@ -210,9 +284,19 @@ mod tests {
                         HelperResponse::error("confirmation token does not match")
                     }
                     HelperRequest::RollbackChange { id } => HelperResponse::ChangeRolledBack { id },
-                    HelperRequest::TailscaleUp => HelperResponse::TailscaleLogin {
+                    HelperRequest::TailscaleUp {
+                        login_server,
+                        auth_key: None,
+                    } => HelperResponse::TailscaleLogin {
                         backend_state: "NeedsLogin".into(),
-                        auth_url: Some("https://login.tailscale.com/a/x".into()),
+                        auth_url: Some(format!(
+                            "{}/a/x",
+                            login_server.unwrap_or("https://login.tailscale.com".into())
+                        )),
+                    },
+                    HelperRequest::TailscaleUp { .. } => HelperResponse::TailscaleLogin {
+                        backend_state: "Running".into(),
+                        auth_url: None,
                     },
                     HelperRequest::WireguardImport { .. }
                     | HelperRequest::OpenvpnImport { .. }
@@ -372,6 +456,75 @@ mod tests {
         assert_eq!(s, StatusCode::BAD_REQUEST);
         let (s, v) = post(&app, "/api/net/vpn/netbird/down", json!({})).await;
         assert_eq!((s, v["id"].as_u64()), (StatusCode::OK, Some(7)));
+
+        // Headscale: a custom server, with or without an auth key.
+        let (s, v) = post(
+            &app,
+            "/api/net/tailscale/up",
+            json!({"login_server": "https://hs.example.net"}),
+        )
+        .await;
+        assert_eq!(s, StatusCode::OK, "{v}");
+        assert_eq!(v["auth_url"], "https://hs.example.net/a/x");
+        let (s, v) = post(
+            &app,
+            "/api/net/tailscale/up",
+            json!({"login_server": "https://hs.example.net", "auth_key": "hskey-abc"}),
+        )
+        .await;
+        assert_eq!(
+            (s, v["backend_state"].as_str()),
+            (StatusCode::OK, Some("Running"))
+        );
+        let (s, _) = post(
+            &app,
+            "/api/net/tailscale/up",
+            json!({"login_server": "http://hs.example.net"}),
+        )
+        .await;
+        assert_eq!(s, StatusCode::BAD_REQUEST, "plain http refused");
+
+        // ZeroTier.
+        let (s, v) = post(
+            &app,
+            "/api/net/zerotier/join",
+            json!({"network_id": "8056C2E21C000001"}),
+        )
+        .await;
+        assert_eq!(s, StatusCode::OK, "{v}");
+        assert!(v["description"]
+            .as_str()
+            .unwrap()
+            .contains("8056c2e21c000001"));
+        let (s, _) = post(
+            &app,
+            "/api/net/zerotier/join",
+            json!({"network_id": "nope"}),
+        )
+        .await;
+        assert_eq!(s, StatusCode::BAD_REQUEST);
+        let (s, v) = post(
+            &app,
+            "/api/net/zerotier/leave",
+            json!({"network_id": "8056c2e21c000001"}),
+        )
+        .await;
+        assert_eq!((s, v["id"].as_u64()), (StatusCode::OK, Some(7)));
+    }
+
+    #[tokio::test]
+    async fn tailscale_up_without_body() {
+        let tmp = tempfile::tempdir().unwrap();
+        let app = app(fake_helper(tmp.path()), tmp.path());
+        let req = axum::http::Request::builder()
+            .method("POST")
+            .uri("/api/net/tailscale/up")
+            .header("Remote-User", "karl")
+            .header("Sec-Fetch-Site", "same-origin")
+            .body(Body::empty())
+            .unwrap();
+        let res = app.clone().oneshot(req).await.unwrap();
+        assert_eq!(res.status(), StatusCode::OK);
     }
 
     #[tokio::test]

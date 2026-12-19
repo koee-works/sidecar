@@ -12,7 +12,8 @@ use std::sync::Mutex;
 use anyhow::{bail, Result};
 use sidecar_net::address::UsbObservation;
 use sidecar_net::uplink::LinkObservation;
-use sidecar_net::vpn::TailscalePrefs;
+use sidecar_net::vpn::{tailscale_detail, TailscalePrefs};
+use sidecar_net::zerotier::ZtNetwork;
 use sidecar_proto::{
     Connectivity, InterfaceKind, NetworkInterface, NetworkSummary, Response, UplinkKind, VpnKind,
     VpnProfileInfo, WifiNetwork, WifiSecurity,
@@ -28,6 +29,7 @@ pub struct MockState {
     pub netbird_up: bool,
     pub tailscale: TailscalePrefs,
     pub tailscale_logged_in: bool,
+    pub zerotier: Vec<ZtNetwork>,
     pub metrics: Vec<(String, u32)>,
 }
 
@@ -75,6 +77,7 @@ impl Default for MockState {
                 ..Default::default()
             },
             tailscale_logged_in: true,
+            zerotier: Vec::new(),
             metrics: Vec::new(),
         }
     }
@@ -126,8 +129,16 @@ impl MockNet {
                     kind: *k,
                     active: *a,
                     full_tunnel: *f,
+                    detail: None,
                 })
                 .collect();
+            v.extend(s.zerotier.iter().map(|n| VpnProfileInfo {
+                name: n.id.clone(),
+                kind: VpnKind::Zerotier,
+                active: n.connected(),
+                full_tunnel: n.allow_default,
+                detail: Some(n.detail(Some(Self::ZT_ADDRESS))),
+            }));
             v.insert(
                 0,
                 VpnProfileInfo {
@@ -135,6 +146,7 @@ impl MockNet {
                     kind: VpnKind::Netbird,
                     active: s.netbird_up,
                     full_tunnel: false,
+                    detail: None,
                 },
             );
             v.insert(
@@ -143,6 +155,7 @@ impl MockNet {
                     name: "tailscale".into(),
                     kind: VpnKind::Tailscale,
                     active: s.tailscale.want_running && s.tailscale_logged_in,
+                    detail: tailscale_detail(&s.tailscale),
                     full_tunnel: !s.tailscale.exit_node_ip.is_empty()
                         || !s.tailscale.exit_node_id.is_empty(),
                 },
@@ -270,6 +283,71 @@ impl MockNet {
             }
             s.netbird_up = up;
             Ok(())
+        })
+    }
+
+    pub const ZT_ADDRESS: &'static str = "a1b2c3d4e5";
+
+    /// Joins a simulated ZeroTier network. Ids starting `0000` wait for approval; ids
+    /// starting `bad` hand out a route over the USB link.
+    pub fn zerotier_join(&self, id: &str, allow_default: bool) {
+        self.with(|s| {
+            s.zerotier.retain(|n| n.id != id);
+            let (status, routes) = if id.starts_with("0000") {
+                ("ACCESS_DENIED", vec![])
+            } else if id.starts_with("bad") {
+                ("OK", vec!["10.0.0.0/8".parse().unwrap()])
+            } else {
+                ("OK", vec!["10.147.17.0/24".parse().unwrap()])
+            };
+            s.zerotier.push(ZtNetwork {
+                id: id.into(),
+                name: "mocknet".into(),
+                status: status.into(),
+                allow_default,
+                assigned: vec!["10.147.17.5/24".parse().unwrap()],
+                routes,
+            });
+        })
+    }
+
+    pub fn zerotier_leave(&self, id: &str) -> Result<()> {
+        self.with(|s| {
+            let before = s.zerotier.len();
+            s.zerotier.retain(|n| n.id != id);
+            if s.zerotier.len() == before {
+                bail!("not a member of ZeroTier network {id}");
+            }
+            Ok(())
+        })
+    }
+
+    /// Simulated `tailscale up`: switching servers logs out, and an auth key logs straight in.
+    pub fn tailscale_up(
+        &self,
+        login_server: Option<&str>,
+        auth_key: Option<&str>,
+    ) -> (String, Option<String>) {
+        self.with(|s| {
+            let (patch, switching) = crate::tsctl::up_patch(&s.tailscale.control_url, login_server);
+            if switching {
+                s.tailscale_logged_in = false;
+                s.tailscale.control_url = patch["ControlURL"].as_str().unwrap_or("").into();
+            }
+            s.tailscale.want_running = true;
+            if auth_key.is_some() {
+                s.tailscale_logged_in = true;
+            }
+            if s.tailscale_logged_in {
+                ("Running".into(), None)
+            } else {
+                let base = if sidecar_net::vpn::is_custom_control(&s.tailscale.control_url) {
+                    s.tailscale.control_url.trim_end_matches('/').to_string()
+                } else {
+                    "https://login.tailscale.com".into()
+                };
+                ("NeedsLogin".into(), Some(format!("{base}/register/mock")))
+            }
         })
     }
 

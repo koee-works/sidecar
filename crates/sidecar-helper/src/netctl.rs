@@ -16,6 +16,7 @@ use sidecar_net::cidr::Cidr;
 use sidecar_net::openvpn::{self, OpenVpnConfig};
 use sidecar_net::uplink::{Decision, LinkObservation, Policy, Supervisor};
 use sidecar_net::vpn;
+use sidecar_net::zerotier::ZtNetwork;
 use sidecar_proto::{
     ExitNodeChoice, NetworkSummary, PendingChange, Request, Response, UsbLink, VpnKind,
     VpnProfileInfo,
@@ -23,7 +24,7 @@ use sidecar_proto::{
 use zbus::zvariant::OwnedObjectPath;
 
 use crate::netmock::{MockNet, MockState};
-use crate::{netbird, network, nm, tsctl};
+use crate::{netbird, network, nm, tsctl, zerotier};
 
 /// How often the supervisor looks at the links.
 pub const TICK: Duration = Duration::from_secs(3);
@@ -34,6 +35,8 @@ pub enum Backend {
         netbird_socket: PathBuf,
         /// Root-only directory for imported certificates and keys.
         state_dir: PathBuf,
+        /// ZeroTier One's home directory (holds the local API token).
+        zerotier_home: PathBuf,
     },
     Mock(MockNet),
 }
@@ -46,6 +49,11 @@ pub enum Snapshot {
     Tailscale(Value),
     /// Whether NetBird was connected before.
     Netbird(bool),
+    /// A ZeroTier network and, if this device was a member, its `allowDefault` setting.
+    Zerotier {
+        id: String,
+        before: Option<bool>,
+    },
     Mock(Box<MockState>),
 }
 
@@ -146,6 +154,7 @@ impl NetCtl {
 
     pub async fn tick(&self, now: Instant) -> Result<()> {
         self.expire(now).await;
+        self.zerotier_guard().await;
         let (links, usb, vpn) = self.observe().await?;
         let decision = self.supervisor.lock().unwrap().evaluate(now, &links);
         for (iface, metric) in &decision.metric_changes {
@@ -190,6 +199,7 @@ impl NetCtl {
             Backend::Nm {
                 tailscale_socket,
                 netbird_socket,
+                zerotier_home,
                 ..
             } => {
                 let o = nm::observe().await?;
@@ -202,6 +212,7 @@ impl NetCtl {
                             kind: VpnKind::Netbird,
                             active: netbird::is_up(&st),
                             full_tunnel: false,
+                            detail: None,
                         },
                     );
                 }
@@ -213,8 +224,23 @@ impl NetCtl {
                             kind: VpnKind::Tailscale,
                             active: p.want_running,
                             full_tunnel: !p.exit_node_id.is_empty() || !p.exit_node_ip.is_empty(),
+                            detail: vpn::tailscale_detail(&p),
                         },
                     );
+                }
+                if let Ok(nets) = zerotier::networks(zerotier_home).await {
+                    let node = if nets.iter().any(|n| !n.connected()) {
+                        zerotier::node_address(zerotier_home).await.ok()
+                    } else {
+                        None
+                    };
+                    vpn.extend(nets.iter().map(|n| VpnProfileInfo {
+                        name: n.id.clone(),
+                        kind: VpnKind::Zerotier,
+                        active: n.connected(),
+                        full_tunnel: n.allow_default,
+                        detail: Some(n.detail(node.as_deref())),
+                    }));
                 }
                 Ok((o.links, o.usb, vpn))
             }
@@ -293,6 +319,12 @@ impl NetCtl {
                     netbird::down(netbird_socket).await
                 }
             }
+            (Snapshot::Zerotier { id, before }, Backend::Nm { zerotier_home, .. }) => {
+                match before {
+                    Some(allow_default) => zerotier::join(zerotier_home, &id, allow_default).await,
+                    None => zerotier::leave(zerotier_home, &id).await,
+                }
+            }
             _ => Err(anyhow!("snapshot does not match the backend")),
         }
     }
@@ -300,7 +332,10 @@ impl NetCtl {
     async fn commit(&self, snap: Snapshot) -> Result<()> {
         match snap {
             Snapshot::Nm(cp) => nm::checkpoint_destroy(&cp).await,
-            Snapshot::Tailscale(_) | Snapshot::Netbird(_) | Snapshot::Mock(_) => Ok(()),
+            Snapshot::Tailscale(_)
+            | Snapshot::Netbird(_)
+            | Snapshot::Zerotier { .. }
+            | Snapshot::Mock(_) => Ok(()),
         }
     }
 
@@ -353,7 +388,9 @@ impl NetCtl {
                 | Request::VpnDeactivate { .. }
                 | Request::VpnDelete { .. }
                 | Request::NetbirdUp { .. }
-                | Request::TailscaleUp
+                | Request::TailscaleUp { .. }
+                | Request::ZerotierJoin { .. }
+                | Request::ZerotierLeave { .. }
                 | Request::TailscaleDown
                 | Request::TailscaleSetPrefs { .. }
                 | Request::ConfirmChange { .. }
@@ -378,7 +415,24 @@ impl NetCtl {
                 .map(Response::ChangePending),
             Request::ConfirmChange { id, token } => self.confirm(*id, token).await,
             Request::RollbackChange { id } => self.rollback(*id).await,
-            Request::TailscaleUp => self.tailscale_up().await,
+            Request::TailscaleUp {
+                login_server,
+                auth_key,
+            } => {
+                self.tailscale_up(login_server.as_deref(), auth_key.as_deref())
+                    .await
+            }
+            Request::ZerotierJoin {
+                network_id,
+                allow_default,
+            } => self
+                .zerotier_join(network_id, *allow_default)
+                .await
+                .map(Response::ChangePending),
+            Request::ZerotierLeave { network_id } => self
+                .zerotier_leave(network_id)
+                .await
+                .map(Response::ChangePending),
             Request::TailscaleDown => self
                 .tailscale_change(
                     "Tailscale: turn off".into(),
@@ -507,20 +561,31 @@ impl NetCtl {
         Ok(Response::ChangeRolledBack { id })
     }
 
-    async fn tailscale_up(&self) -> Result<Response> {
+    /// Turns Tailscale on, optionally on a Headscale server and with an auth key. Switching
+    /// servers signs out of the old one, so this is not a pending change: there is nothing
+    /// to roll back to without signing in again.
+    async fn tailscale_up(
+        &self,
+        login_server: Option<&str>,
+        auth_key: Option<&str>,
+    ) -> Result<Response> {
+        let _changes = self.changes.lock().await;
         match &self.backend {
             Backend::Mock(m) => {
-                m.tailscale_patch(&tsctl::want_running_patch(true));
-                let logged_in = m.with(|s| s.tailscale_logged_in);
+                let (backend_state, auth_url) = m.tailscale_up(login_server, auth_key);
                 Ok(Response::TailscaleLogin {
-                    backend_state: if logged_in { "Running" } else { "NeedsLogin" }.into(),
-                    auth_url: (!logged_in).then(|| "https://login.tailscale.com/a/mock".into()),
+                    backend_state,
+                    auth_url,
                 })
             }
             Backend::Nm {
                 tailscale_socket, ..
             } => {
-                let (backend_state, auth_url) = tsctl::up(tailscale_socket).await?;
+                if let Some(url) = login_server {
+                    tracing::info!(login_server = url, "Tailscale: switching control server");
+                }
+                let (backend_state, auth_url) =
+                    tsctl::up(tailscale_socket, login_server, auth_key).await?;
                 Ok(Response::TailscaleLogin {
                     backend_state,
                     auth_url,
@@ -592,6 +657,13 @@ impl NetCtl {
         if name == "netbird" {
             return self.netbird_change(up).await;
         }
+        if self.is_zerotier(name) {
+            return if up {
+                self.zerotier_join(name, false).await
+            } else {
+                self.zerotier_leave(name).await
+            };
+        }
         if name == "tailscale" {
             if up {
                 // Turning on is a pending change too: the user may have an exit node set.
@@ -626,6 +698,9 @@ impl NetCtl {
     async fn vpn_delete(&self, name: &str) -> Result<()> {
         if sidecar_proto::BUILTIN_VPN_NAMES.contains(&name) {
             return Err(anyhow!("{name} can't be deleted here; turn it off instead"));
+        }
+        if self.is_zerotier(name) {
+            return Err(anyhow!("leave ZeroTier network {name} instead"));
         }
         let active = self
             .observed
@@ -681,6 +756,158 @@ impl NetCtl {
                     let _ = std::fs::remove_dir_all(&dir);
                 }
                 added
+            }
+        }
+    }
+
+    fn is_zerotier(&self, name: &str) -> bool {
+        self.observed
+            .lock()
+            .unwrap()
+            .vpn
+            .iter()
+            .any(|p| p.name == name && p.kind == VpnKind::Zerotier)
+    }
+
+    async fn zerotier_get(&self, id: &str) -> Result<Option<ZtNetwork>> {
+        match &self.backend {
+            Backend::Mock(m) => Ok(m.with(|s| s.zerotier.iter().find(|n| n.id == id).cloned())),
+            Backend::Nm { zerotier_home, .. } => zerotier::network(zerotier_home, id).await,
+        }
+    }
+
+    async fn zerotier_node(&self) -> Option<String> {
+        match &self.backend {
+            Backend::Mock(_) => Some(MockNet::ZT_ADDRESS.into()),
+            Backend::Nm { zerotier_home, .. } => zerotier::node_address(zerotier_home).await.ok(),
+        }
+    }
+
+    /// Joins a ZeroTier network as a pending change. The controller decides addresses and
+    /// routes, so they are checked after joining: a route over the USB link means leaving
+    /// again at once.
+    async fn zerotier_join(&self, id: &str, allow_default: bool) -> Result<PendingChange> {
+        let mut changes = self.changes.lock().await;
+        changes.check_free().map_err(user_error)?;
+        let before = self.zerotier_get(id).await?.map(|n| n.allow_default);
+        let (snap, applied) = match &self.backend {
+            Backend::Mock(m) => {
+                let snap = Snapshot::Mock(Box::new(m.snapshot()));
+                m.zerotier_join(id, allow_default);
+                (snap, Ok(()))
+            }
+            Backend::Nm { zerotier_home, .. } => (
+                Snapshot::Zerotier {
+                    id: id.into(),
+                    before,
+                },
+                zerotier::join(zerotier_home, id, allow_default).await,
+            ),
+        };
+        let applied = match applied {
+            Ok(()) => self.zerotier_wait_and_check(id).await,
+            Err(e) => Err(e),
+        };
+        let net = match applied {
+            Ok(n) => n,
+            Err(e) => {
+                if let Err(re) = self.restore(snap).await {
+                    tracing::error!("leaving ZeroTier network after a failed join failed: {re:#}");
+                }
+                return Err(e);
+            }
+        };
+        let mut desc = format!("Join ZeroTier network {id}");
+        if allow_default {
+            desc.push_str(" and send all traffic through it");
+        }
+        if net.as_ref().is_some_and(|n| n.status == "ACCESS_DENIED") {
+            if let Some(node) = self.zerotier_node().await {
+                desc.push_str(&format!(
+                    ". Waiting for approval: authorize device {node} in the network's admin page"
+                ));
+            }
+        }
+        self.finish(&mut changes, desc, snap, Ok(())).await
+    }
+
+    /// Waits briefly for the network's configuration, then refuses one that takes the USB link.
+    async fn zerotier_wait_and_check(&self, id: &str) -> Result<Option<ZtNetwork>> {
+        let mock = matches!(self.backend, Backend::Mock(_));
+        let mut net = None;
+        for _ in 0..if mock { 1 } else { 16 } {
+            net = self.zerotier_get(id).await?;
+            if net
+                .as_ref()
+                .is_some_and(|n| n.status != "REQUESTING_CONFIGURATION")
+            {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(500)).await;
+        }
+        if let Some(n) = &net {
+            if let Some((route, usb)) = n.conflict(&self.protected_prefixes()) {
+                return Err(anyhow!(
+                    "ZeroTier network {id} routes {route}, which covers the USB link to this \
+                     computer ({usb}). Sidecar left the network so the dashboard stays reachable."
+                ));
+            }
+            if n.status == "NOT_FOUND" {
+                return Err(anyhow!("ZeroTier network {id} doesn't exist"));
+            }
+        }
+        Ok(net)
+    }
+
+    async fn zerotier_leave(&self, id: &str) -> Result<PendingChange> {
+        let mut changes = self.changes.lock().await;
+        changes.check_free().map_err(user_error)?;
+        let Some(net) = self.zerotier_get(id).await? else {
+            return Err(anyhow!("not a member of ZeroTier network {id}"));
+        };
+        let (snap, applied) = match &self.backend {
+            Backend::Mock(m) => (Snapshot::Mock(Box::new(m.snapshot())), m.zerotier_leave(id)),
+            Backend::Nm { zerotier_home, .. } => (
+                Snapshot::Zerotier {
+                    id: id.into(),
+                    before: Some(net.allow_default),
+                },
+                zerotier::leave(zerotier_home, id).await,
+            ),
+        };
+        self.finish(
+            &mut changes,
+            format!("Leave ZeroTier network {id}"),
+            snap,
+            applied,
+        )
+        .await
+    }
+
+    /// A network approved later can still be handed a route over the USB link; leave it.
+    async fn zerotier_guard(&self) {
+        let protected = self.protected_prefixes();
+        let nets = match &self.backend {
+            Backend::Mock(m) => m.with(|s| s.zerotier.clone()),
+            Backend::Nm { zerotier_home, .. } => {
+                if !zerotier_home.join("authtoken.secret").exists() {
+                    return;
+                }
+                zerotier::networks(zerotier_home).await.unwrap_or_default()
+            }
+        };
+        for n in nets {
+            if let Some((route, usb)) = n.conflict(&protected) {
+                tracing::warn!(id = %n.id, %route, %usb, "ZeroTier route covers the USB link; leaving");
+                let left = match &self.backend {
+                    Backend::Mock(m) => m.zerotier_leave(&n.id),
+                    Backend::Nm { zerotier_home, .. } => {
+                        zerotier::leave(zerotier_home, &n.id).await
+                    }
+                };
+                if let Err(e) = left {
+                    tracing::error!(id = %n.id, "could not leave ZeroTier network: {e:#}");
+                }
             }
         }
     }
@@ -1113,6 +1340,197 @@ mod tests {
             .vpn
             .iter()
             .any(|v| v.name == "work" && v.kind == VpnKind::Openvpn));
+    }
+
+    fn zt_join(id: &str, allow_default: bool) -> Request {
+        Request::ZerotierJoin {
+            network_id: id.into(),
+            allow_default,
+        }
+    }
+
+    fn zt_profile(c: &NetCtl, id: &str) -> Option<VpnProfileInfo> {
+        mock(c).vpn_profiles().into_iter().find(|p| p.name == id)
+    }
+
+    #[tokio::test]
+    async fn zerotier_join_confirm_and_leave() {
+        let c = ctl(60);
+        let id = "8056c2e21c000001";
+        let p = pending(c.perform(&zt_join(id, false)).await.unwrap());
+        assert!(p.description.contains(id), "{}", p.description);
+        let r = c
+            .perform(&Request::ConfirmChange {
+                id: p.id,
+                token: p.token.unwrap(),
+            })
+            .await
+            .unwrap();
+        assert!(matches!(r, Response::ChangeConfirmed { .. }));
+        let prof = zt_profile(&c, id).expect("listed");
+        assert_eq!(prof.kind, VpnKind::Zerotier);
+        assert!(prof.active && !prof.full_tunnel);
+
+        // Leaving can be undone too.
+        let p = pending(
+            c.perform(&Request::ZerotierLeave {
+                network_id: id.into(),
+            })
+            .await
+            .unwrap(),
+        );
+        assert!(zt_profile(&c, id).is_none());
+        c.perform(&Request::RollbackChange { id: p.id })
+            .await
+            .unwrap();
+        assert!(zt_profile(&c, id).is_some(), "rejoined after rollback");
+
+        // Deleting is refused; leaving through the generic VPN switch works.
+        c.tick(Instant::now()).await.unwrap();
+        let r = c
+            .perform(&Request::VpnDelete { name: id.into() })
+            .await
+            .unwrap();
+        assert!(matches!(r, Response::Error { .. }));
+        let p = pending(
+            c.perform(&Request::VpnDeactivate { name: id.into() })
+                .await
+                .unwrap(),
+        );
+        assert!(p.description.starts_with("Leave ZeroTier"));
+    }
+
+    #[tokio::test]
+    async fn zerotier_waiting_for_approval_names_device() {
+        let c = ctl(60);
+        let id = "0000c2e21c000001";
+        let p = pending(c.perform(&zt_join(id, true)).await.unwrap());
+        assert!(
+            p.description.contains(MockNet::ZT_ADDRESS),
+            "{}",
+            p.description
+        );
+        assert!(p.description.contains("all traffic"));
+        let prof = zt_profile(&c, id).unwrap();
+        assert!(!prof.active);
+        assert!(prof.detail.unwrap().contains("waiting for approval"));
+        // Not confirmed: the join is undone.
+        c.tick(Instant::now() + Duration::from_secs(61))
+            .await
+            .unwrap();
+        assert!(zt_profile(&c, id).is_none());
+    }
+
+    #[tokio::test]
+    async fn zerotier_route_over_usb_is_refused() {
+        let c = ctl(60);
+        // Put the USB link in client mode inside 10.0.0.0/8 so the mock route collides.
+        mock(&c).with(|s| {
+            s.usb.addresses = vec![("10.42.0.17".parse().unwrap(), 24)];
+            s.usb.gateway = Some("10.42.0.1".parse().unwrap());
+            s.usb.shared_method = Some(false);
+        });
+        c.tick(Instant::now()).await.unwrap();
+        let r = c
+            .perform(&zt_join("bad0c2e21c000001", false))
+            .await
+            .unwrap();
+        let Response::Error { message } = r else {
+            panic!("expected refusal, got {r:?}")
+        };
+        assert!(message.contains("USB link"), "{message}");
+        assert!(zt_profile(&c, "bad0c2e21c000001").is_none());
+        // No change is left pending.
+        let p = pending(
+            c.perform(&zt_join("8056c2e21c000001", false))
+                .await
+                .unwrap(),
+        );
+        assert!(p.id > 0);
+    }
+
+    #[tokio::test]
+    async fn zerotier_guard_leaves_network_that_turns_bad() {
+        let c = ctl(60);
+        mock(&c).with(|s| {
+            s.usb.addresses = vec![("10.42.0.17".parse().unwrap(), 24)];
+            s.usb.gateway = Some("10.42.0.1".parse().unwrap());
+            s.usb.shared_method = Some(false);
+        });
+        c.tick(Instant::now()).await.unwrap();
+        let id = "0000c2e21c000002";
+        let p = pending(c.perform(&zt_join(id, false)).await.unwrap());
+        c.perform(&Request::ConfirmChange {
+            id: p.id,
+            token: p.token.unwrap(),
+        })
+        .await
+        .unwrap();
+        // The admin approves it later and the controller pushes 10.0.0.0/8.
+        mock(&c).with(|s| {
+            let n = s.zerotier.iter_mut().find(|n| n.id == id).unwrap();
+            n.status = "OK".into();
+            n.routes = vec!["10.0.0.0/8".parse().unwrap()];
+        });
+        c.tick(Instant::now()).await.unwrap();
+        assert!(zt_profile(&c, id).is_none());
+    }
+
+    #[tokio::test]
+    async fn headscale_switch_and_auth_key() {
+        let c = ctl(60);
+        let r = c
+            .perform(&Request::TailscaleUp {
+                login_server: Some("https://hs.example.net".into()),
+                auth_key: None,
+            })
+            .await
+            .unwrap();
+        let Response::TailscaleLogin {
+            backend_state,
+            auth_url,
+        } = r
+        else {
+            panic!("expected login, got {r:?}")
+        };
+        assert_eq!(backend_state, "NeedsLogin");
+        assert!(auth_url.unwrap().starts_with("https://hs.example.net/"));
+        let ts = c
+            .status()
+            .await
+            .unwrap()
+            .vpn
+            .into_iter()
+            .find(|p| p.name == "tailscale")
+            .unwrap();
+        assert!(ts
+            .detail
+            .unwrap()
+            .contains("Headscale server https://hs.example.net"));
+
+        let r = c
+            .perform(&Request::TailscaleUp {
+                login_server: Some("https://hs.example.net".into()),
+                auth_key: Some("hskey-auth-123".into()),
+            })
+            .await
+            .unwrap();
+        assert!(matches!(r, Response::TailscaleLogin { auth_url: None, .. }));
+
+        // Back to Tailscale's own servers: signed out again.
+        let r = c
+            .perform(&Request::TailscaleUp {
+                login_server: Some(vpn::TAILSCALE_CONTROL_URL.into()),
+                auth_key: None,
+            })
+            .await
+            .unwrap();
+        let Response::TailscaleLogin { auth_url, .. } = r else {
+            panic!()
+        };
+        assert!(auth_url
+            .unwrap()
+            .starts_with("https://login.tailscale.com/"));
     }
 
     #[tokio::test]

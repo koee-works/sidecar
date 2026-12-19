@@ -100,13 +100,34 @@ the host's traffic through the tunnel comes later.
   or without one answers a sign-in link and code and finishes the login in the background
   once the user has signed in. A self-hosted management URL is optional. Connecting and
   disconnecting (`vpn_activate`/`vpn_deactivate` with name `netbird`) are pending changes.
+- **Headscale** is Tailscale with a self-hosted control server, so it uses the same
+  tailscaled. `tailscale_up {login_server, auth_key}` with an `https://` server URL signs out
+  of the current server, sets `ControlURL`, and signs in: with a pre-auth key straight away
+  (`/localapi/v0/start`), without one through the server's sign-in link. Passing
+  `https://controlplane.tailscale.com` goes back to Tailscale's own servers. Switching
+  servers is **not** a pending change: the old sign-in is gone and can't be restored
+  automatically. The VPN list shows the server in the Tailscale entry's `detail`.
+- **ZeroTier** through ZeroTier One's local API on `127.0.0.1:9993` (token read from
+  `/var/lib/zerotier-one/authtoken.secret`; `--zerotier-dir` changes the directory). Joining
+  and leaving are pending changes. Sidecar joins with managed addresses and routes, no global
+  or DNS overrides, and a default route only when `allow_default` is set (`full_tunnel`).
+  - Many networks are private: until the admin authorizes the device, the network shows
+    *waiting for approval*, and the change description and `detail` name the device's
+    ZeroTier address to authorize.
+  - The controller decides routes, so they are checked after joining (up to 8 s for the
+    configuration to arrive). A route or address over the USB link means Sidecar leaves at
+    once and reports why. A guard on every tick does the same for a network that is approved
+    later or changes its routes.
+  - Networks appear in the VPN list under their 16-character id with kind `zerotier`;
+    deactivating one leaves it, and delete is refused (leave instead).
+  - The helper's systemd unit now allows `AF_INET`/`AF_INET6`, because this API is TCP on
+    localhost. The helper still opens no other network connections.
 
 Names `tailscale` and `netbird` are reserved; imported WireGuard and OpenVPN profiles share
 one namespace.
 
 Commercial VPN services that hand out WireGuard or OpenVPN files (Mullvad, Proton VPN, IVPN,
-and most others) already work through those importers. Likely next candidates: ZeroTier
-(local API on port 9993) and Headscale (Tailscale with a custom control server).
+and most others) already work through those importers.
 
 ## 4. A stable dashboard address
 
@@ -159,3 +180,9 @@ starting with `Dead` joins without internet.
    reconnect, with the certificate files readable by NetworkManager-openvpn.
 9. NetBird setup-key login and browser sign-in through the JSON socket, and whether its
    routes or DNS ever cover the USB subnet.
+10. Headscale: switching to a self-hosted server with a pre-auth key and with the sign-in
+    link, and back to Tailscale's servers.
+11. ZeroTier: the local API answers with the token from `authtoken.secret`; joining a private
+    network shows *waiting for approval* with the right device address; after approval the
+    routes appear and the dashboard stays reachable; a network with `allowDefault` keeps the
+    USB link on-link.

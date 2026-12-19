@@ -50,7 +50,15 @@ pub enum Request {
     /// Undo a pending change now instead of waiting for the timeout.
     RollbackChange { id: u64 },
     /// Turn Tailscale on. Answers with a login link when the device needs authorising.
-    TailscaleUp,
+    TailscaleUp {
+        /// A Headscale (or other self-hosted) control server. Empty string: back to
+        /// Tailscale's own. Left out: keep the current one.
+        #[serde(default)]
+        login_server: Option<String>,
+        /// Pre-authorised key, so no browser sign-in is needed.
+        #[serde(default)]
+        auth_key: Option<String>,
+    },
     /// Turn Tailscale off (stays logged in). Pending change, since the browser may be
     /// reaching the dashboard over Tailscale.
     TailscaleDown,
@@ -82,6 +90,16 @@ pub enum Request {
         #[serde(default)]
         management_url: Option<String>,
     },
+    /// Join a ZeroTier network. Pending change.
+    ZerotierJoin {
+        /// 16 hex digits.
+        network_id: String,
+        /// Let the network route all of the Pi's traffic (an exit node). Off by default.
+        #[serde(default)]
+        allow_default: bool,
+    },
+    /// Leave a ZeroTier network. Pending change.
+    ZerotierLeave { network_id: String },
     /// Bring a saved VPN profile up. Pending change.
     VpnActivate { name: String },
     /// Take a VPN profile down. Pending change.
@@ -109,6 +127,29 @@ pub enum ExitNodeChoice {
     Use {
         ip: String,
     },
+}
+
+fn check_https_url(u: &str, what: &str) -> Result<(), String> {
+    if !u.starts_with("https://")
+        || u.len() > 256
+        || u.len() <= "https://".len()
+        || u.chars().any(|c| c.is_control() || c.is_whitespace())
+    {
+        return Err(format!("the {what} must be an https:// address"));
+    }
+    Ok(())
+}
+
+fn check_key(k: &str, what: &str) -> Result<(), String> {
+    if k.is_empty() || k.len() > 256 || !k.bytes().all(|b| b.is_ascii_graphic()) {
+        return Err(format!("that {what} doesn't look right"));
+    }
+    Ok(())
+}
+
+/// A ZeroTier network id: 16 hex digits.
+pub fn is_zerotier_network_id(id: &str) -> bool {
+    id.len() == 16 && id.bytes().all(|b| b.is_ascii_hexdigit())
 }
 
 fn check_import_name(name: &str) -> Result<(), String> {
@@ -200,17 +241,28 @@ impl Request {
                 management_url,
             } => {
                 if let Some(k) = setup_key {
-                    if k.is_empty() || k.len() > 128 || !k.bytes().all(|b| b.is_ascii_graphic()) {
-                        return Err("that NetBird setup key doesn't look right".into());
-                    }
+                    check_key(k, "NetBird setup key")?;
                 }
                 if let Some(u) = management_url {
-                    if !u.starts_with("https://")
-                        || u.len() > 256
-                        || u.chars().any(|c| c.is_control() || c.is_whitespace())
-                    {
-                        return Err("the NetBird management URL must start with https://".into());
-                    }
+                    check_https_url(u, "NetBird management URL")?;
+                }
+                Ok(())
+            }
+            Request::TailscaleUp {
+                login_server,
+                auth_key,
+            } => {
+                if let Some(u) = login_server.as_deref().filter(|u| !u.is_empty()) {
+                    check_https_url(u, "login server")?;
+                }
+                if let Some(k) = auth_key {
+                    check_key(k, "auth key")?;
+                }
+                Ok(())
+            }
+            Request::ZerotierJoin { network_id, .. } | Request::ZerotierLeave { network_id } => {
+                if !is_zerotier_network_id(network_id) {
+                    return Err("a ZeroTier network ID is 16 characters, 0-9 and a-f".into());
                 }
                 Ok(())
             }
@@ -261,7 +313,26 @@ impl std::fmt::Display for Request {
             ),
             Request::ConfirmChange { id, .. } => write!(f, "confirm_change(id={id})"),
             Request::RollbackChange { id } => write!(f, "rollback_change(id={id})"),
-            Request::TailscaleUp => write!(f, "tailscale_up"),
+            Request::TailscaleUp {
+                login_server,
+                auth_key,
+            } => write!(
+                f,
+                "tailscale_up(login_server={login_server:?}, auth_key={})",
+                if auth_key.is_some() {
+                    "<set>"
+                } else {
+                    "<none>"
+                }
+            ),
+            Request::ZerotierJoin {
+                network_id,
+                allow_default,
+            } => write!(
+                f,
+                "zerotier_join({network_id}, allow_default={allow_default})"
+            ),
+            Request::ZerotierLeave { network_id } => write!(f, "zerotier_leave({network_id})"),
             Request::TailscaleDown => write!(f, "tailscale_down"),
             Request::TailscaleSetPrefs {
                 accept_routes,
@@ -536,6 +607,7 @@ pub enum VpnKind {
     Wireguard,
     Openvpn,
     Netbird,
+    Zerotier,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -545,6 +617,9 @@ pub struct VpnProfileInfo {
     pub active: bool,
     /// Sends all of the Pi's own internet traffic through the tunnel.
     pub full_tunnel: bool,
+    /// A short note for the user, such as which server it uses or that it waits for approval.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub detail: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -720,6 +795,42 @@ mod tests {
         }
         .validate()
         .is_ok());
+    }
+
+    #[test]
+    fn zerotier_and_headscale_requests() {
+        // The old bare form still parses.
+        let r: Request = serde_json::from_str(r#"{"action":"tailscale_up"}"#).unwrap();
+        assert_eq!(
+            r,
+            Request::TailscaleUp {
+                login_server: None,
+                auth_key: None
+            }
+        );
+        let up = |u: Option<&str>, k: Option<&str>| Request::TailscaleUp {
+            login_server: u.map(Into::into),
+            auth_key: k.map(Into::into),
+        };
+        assert!(up(Some("https://hs.example.net"), Some("abc123"))
+            .validate()
+            .is_ok());
+        assert!(
+            up(Some(""), None).validate().is_ok(),
+            "empty = back to Tailscale"
+        );
+        assert!(up(Some("http://hs.example.net"), None).validate().is_err());
+        assert!(!up(None, Some("tskey-SECRET"))
+            .to_string()
+            .contains("SECRET"));
+
+        let join = |id: &str| Request::ZerotierJoin {
+            network_id: id.into(),
+            allow_default: false,
+        };
+        assert!(join("8056c2e21c000001").validate().is_ok());
+        assert!(join("8056c2e21c00000").validate().is_err());
+        assert!(join("8056c2e21c00000z").validate().is_err());
     }
 
     #[test]

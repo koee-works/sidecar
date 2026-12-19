@@ -15,6 +15,7 @@ mod setup;
 mod tailscale;
 mod tsctl;
 mod wifi;
+mod zerotier;
 
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
@@ -36,6 +37,7 @@ struct Config {
     confirm_secs: u64,
     netbird_socket: PathBuf,
     state_dir: PathBuf,
+    zerotier_home: PathBuf,
     /// Mock mode only: whether setup has created a user.
     mock_user: std::sync::atomic::AtomicBool,
 }
@@ -49,6 +51,7 @@ fn parse_args() -> Result<Config> {
         confirm_secs: sidecar_net::change::DEFAULT_CONFIRM_WINDOW.as_secs(),
         netbird_socket: netbird::DEFAULT_SOCKET.into(),
         state_dir: "/var/lib/sidecar-helper".into(),
+        zerotier_home: zerotier::DEFAULT_HOME.into(),
         mock_user: Default::default(),
     };
     let mut args = std::env::args().skip(1);
@@ -68,6 +71,9 @@ fn parse_args() -> Result<Config> {
             "--netbird-socket" => {
                 cfg.netbird_socket = args.next().context("--netbird-socket needs a path")?.into()
             }
+            "--zerotier-dir" => {
+                cfg.zerotier_home = args.next().context("--zerotier-dir needs a path")?.into()
+            }
             "--state-dir" => {
                 cfg.state_dir = args.next().context("--state-dir needs a path")?.into()
             }
@@ -81,7 +87,7 @@ fn parse_args() -> Result<Config> {
             "-h" | "--help" => {
                 println!(
                     "usage: sidecar-helper [--socket PATH] [--tailscale-socket PATH] [--netbird-socket PATH]\n\
-                     [--authelia-users PATH] [--state-dir DIR] [--confirm-seconds N] [--mock]\n\n\
+                     [--authelia-users PATH] [--state-dir DIR] [--zerotier-dir DIR] [--confirm-seconds N] [--mock]\n\n\
                      --mock             simulate the system instead of touching it (for development)\n\
                      --confirm-seconds  how long a network change waits for confirmation (default 60)"
                 );
@@ -109,6 +115,7 @@ async fn main() -> Result<()> {
             tailscale_socket: cfg.tailscale_socket.clone(),
             netbird_socket: cfg.netbird_socket.clone(),
             state_dir: cfg.state_dir.clone(),
+            zerotier_home: cfg.zerotier_home.clone(),
         }
     };
     let net = netctl::NetCtl::new(backend, Duration::from_secs(cfg.confirm_secs));

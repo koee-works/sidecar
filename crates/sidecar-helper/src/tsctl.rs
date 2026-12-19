@@ -5,7 +5,7 @@ use std::time::Duration;
 
 use anyhow::{anyhow, bail, Context, Result};
 use serde_json::{json, Value};
-use sidecar_net::vpn::TailscalePrefs;
+use sidecar_net::vpn::{TailscalePrefs, TAILSCALE_CONTROL_URL};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::UnixStream;
 
@@ -88,15 +88,69 @@ fn state_and_url(v: &Value) -> (String, Option<String>) {
     (state, url)
 }
 
-/// Turns Tailscale on; starts an interactive login if needed and waits briefly for its link.
-pub async fn up(socket: &Path) -> Result<(String, Option<String>)> {
-    patch_prefs(
-        socket,
-        &json!({"WantRunning": true, "WantRunningSet": true}),
-    )
-    .await?;
+fn same_server(a: &str, b: &str) -> bool {
+    let norm = |u: &str| {
+        let u = u.trim_end_matches('/');
+        if u.is_empty() {
+            TAILSCALE_CONTROL_URL.to_string()
+        } else {
+            u.to_string()
+        }
+    };
+    norm(a) == norm(b)
+}
+
+/// The prefs patch for `up`, and whether it switches control servers (which needs a logout).
+pub fn up_patch(current_control: &str, login_server: Option<&str>) -> (Value, bool) {
+    let mut patch = json!({"WantRunning": true, "WantRunningSet": true});
+    let mut switching = false;
+    if let Some(url) = login_server {
+        let url = if url.is_empty() {
+            TAILSCALE_CONTROL_URL
+        } else {
+            url
+        };
+        if !same_server(current_control, url) {
+            switching = true;
+            patch["ControlURL"] = json!(url.trim_end_matches('/'));
+            patch["ControlURLSet"] = json!(true);
+        }
+    }
+    (patch, switching)
+}
+
+/// Turns Tailscale on, optionally on another control server (Headscale) and with an auth
+/// key; otherwise starts an interactive login if needed and waits briefly for its link.
+pub async fn up(
+    socket: &Path,
+    login_server: Option<&str>,
+    auth_key: Option<&str>,
+) -> Result<(String, Option<String>)> {
+    let current = prefs(socket).await?.control_url;
+    let (patch, switching) = up_patch(&current, login_server);
+    if switching {
+        // A login belongs to one server; switching means signing in again there.
+        call(socket, "POST", "/localapi/v0/logout", None).await.ok();
+    }
+    patch_prefs(socket, &patch).await?;
+    if let Some(key) = auth_key {
+        call(
+            socket,
+            "POST",
+            "/localapi/v0/start",
+            Some(&json!({ "AuthKey": key })),
+        )
+        .await?;
+        for _ in 0..20 {
+            tokio::time::sleep(Duration::from_millis(250)).await;
+            let (state, _) = state_and_url(&status_value(socket).await?);
+            if state != "NeedsLogin" && state != "NoState" {
+                break;
+            }
+        }
+    }
     let (mut state, mut url) = state_and_url(&status_value(socket).await?);
-    if state == "NeedsLogin" && url.is_none() {
+    if state == "NeedsLogin" && url.is_none() && auth_key.is_none() {
         call(socket, "POST", "/localapi/v0/login-interactive", None).await?;
         for _ in 0..20 {
             tokio::time::sleep(Duration::from_millis(250)).await;
@@ -123,6 +177,22 @@ mod tests {
         assert_eq!(split(b"HTTP/1.0 204 No Content\r\n\r\n").unwrap(), b"");
         assert!(split(b"HTTP/1.0 403 Forbidden\r\n\r\nnope").is_err());
         assert!(split(b"garbage").is_err());
+    }
+
+    #[test]
+    fn switching_servers() {
+        let (p, sw) = up_patch("", None);
+        assert!(!sw && p.get("ControlURL").is_none());
+        let (p, sw) = up_patch("", Some("https://hs.example.net/"));
+        assert!(sw);
+        assert_eq!(p["ControlURL"], "https://hs.example.net");
+        let (_, sw) = up_patch("https://hs.example.net", Some("https://hs.example.net"));
+        assert!(!sw, "same server: no logout");
+        let (p, sw) = up_patch("https://hs.example.net", Some(""));
+        assert!(sw);
+        assert_eq!(p["ControlURL"], TAILSCALE_CONTROL_URL);
+        let (_, sw) = up_patch("", Some(""));
+        assert!(!sw);
     }
 
     #[test]

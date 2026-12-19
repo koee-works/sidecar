@@ -29,6 +29,8 @@ pub struct TailscalePrefs {
     pub exit_node_id: String,
     pub exit_node_ip: String,
     pub exit_node_allow_lan_access: bool,
+    /// Control server; empty means Tailscale's own.
+    pub control_url: String,
 }
 
 impl TailscalePrefs {
@@ -41,6 +43,7 @@ impl TailscalePrefs {
             exit_node_id: s("ExitNodeID"),
             exit_node_ip: s("ExitNodeIP"),
             exit_node_allow_lan_access: b("ExitNodeAllowLANAccess"),
+            control_url: s("ControlURL"),
         }
     }
 }
@@ -118,6 +121,32 @@ pub fn tailscale_prefs_undo(before: &TailscalePrefs, patch: &Value) -> Value {
         m.insert("ExitNodeAllowLANAccessSet".into(), json!(true));
     }
     Value::Object(m)
+}
+
+/// Tailscale's own control server.
+pub const TAILSCALE_CONTROL_URL: &str = "https://controlplane.tailscale.com";
+
+/// True when the control server is someone else's (Headscale or similar).
+pub fn is_custom_control(url: &str) -> bool {
+    let u = url.trim_end_matches('/');
+    !u.is_empty() && u != TAILSCALE_CONTROL_URL && u != "https://login.tailscale.com"
+}
+
+/// The detail line for the dashboard: which server, and the exit node if any.
+pub fn tailscale_detail(p: &TailscalePrefs) -> Option<String> {
+    let mut parts = Vec::new();
+    if is_custom_control(&p.control_url) {
+        parts.push(format!(
+            "Headscale server {}",
+            p.control_url.trim_end_matches('/')
+        ));
+    }
+    if !p.exit_node_ip.is_empty() {
+        parts.push(format!("exit node {}", p.exit_node_ip));
+    } else if !p.exit_node_id.is_empty() {
+        parts.push("using an exit node".to_string());
+    }
+    (!parts.is_empty()).then(|| parts.join(", "))
 }
 
 /// Describes a Tailscale preference change for the confirmation prompt.
@@ -610,6 +639,23 @@ mod tests {
             }
         )
         .is_err());
+    }
+
+    #[test]
+    fn headscale_detection() {
+        assert!(!is_custom_control(""));
+        assert!(!is_custom_control("https://controlplane.tailscale.com/"));
+        assert!(is_custom_control("https://hs.example.net"));
+        let p = TailscalePrefs {
+            control_url: "https://hs.example.net/".into(),
+            exit_node_ip: "100.64.0.2".into(),
+            ..Default::default()
+        };
+        assert_eq!(
+            tailscale_detail(&p).unwrap(),
+            "Headscale server https://hs.example.net, exit node 100.64.0.2"
+        );
+        assert_eq!(tailscale_detail(&TailscalePrefs::default()), None);
     }
 
     #[test]
