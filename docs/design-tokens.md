@@ -9,7 +9,18 @@ token set, so new apps (notes, files, networking, host tools) look like one prod
 | `design/build_tokens.py` | Generates `tokens.css` and checks colour contrast (stdlib Python, no npm). |
 | `crates/sidecar-web/static/tokens.css` | Generated CSS custom properties, served at `/assets/tokens.css`. |
 | `crates/sidecar-web/static/sidecar.css` | Base element styles and shared components, served at `/assets/sidecar.css`. |
-| `design/preview.html` | Open in a browser to see every token and component in light and dark. |
+| `design/icons.json` | The Lucide icons the app bundles (pinned version and checksum). |
+| `design/build_icons.py` | Builds `icons.svg` from that list (downloads the pinned package once; stdlib Python). |
+| `crates/sidecar-web/static/icons.svg` | Generated icon sprite, served at `/assets/icons.svg`. |
+| `design/preview.html` | Every token, component and icon in light and dark. Serve the repo (`python3 -m http.server -d . 8000`) and open `/design/preview.html`. |
+
+## Look
+
+A dense network-console style: cool neutral greys, one crisp blue accent, flat white (or
+charcoal) cards on a soft grey page, 4px corners on controls and 8px on cards, quiet dividers,
+coloured status dots with a word next to them, 13px rows and controls, and line icons in the
+sidebar, card titles and buttons. Inspired by the UniFi console's design language; no
+Ubiquiti assets, names or fonts are used.
 
 ## Using them in a page
 
@@ -19,9 +30,22 @@ token set, so new apps (notes, files, networking, host tools) look like one prod
 ```
 
 Then use `var(--sc-…)` for any value and the `sc-` classes for common parts:
-`sc-card`, `sc-btn` (`--primary`, `--danger`, `--quiet`, `--lg`), `sc-field` + `sc-input`,
-`sc-list`, `sc-dl`, `sc-tag` (`--ok`, `--warn`, `--bad`, `--info`, `--accent`), `sc-notice`,
-`sc-meta`, `sc-muted`, `sc-truncate`.
+`sc-topbar`, `sc-sidebar` + `sc-nav-item`, `sc-card` + `sc-card-header` + `sc-card-title`,
+`sc-stat`, `sc-btn` (`--primary`, `--outline`, `--quiet`, `--danger`, `--icon`, `--sm`),
+`sc-field` + `sc-input`, `sc-list` + `sc-row-main`, `sc-dl`, `sc-status` (`--ok`, `--warn`,
+`--bad`, `--info`), `sc-tag` (same modifiers plus `--accent`), `sc-notice`, `sc-meta`,
+`sc-muted`, `sc-truncate`.
+
+Icons:
+
+```html
+<svg class="sc-icon" aria-hidden="true"><use href="/assets/icons.svg#wifi"/></svg>
+```
+
+`sc-icon--md` (20px) and `sc-icon--lg` (24px) make them bigger; they take the text colour.
+In `app.js`, `icon("wifi")` builds the same element. To add one, put its Lucide name in
+`design/icons.json` and run `python3 design/build_icons.py`. A Rust test fails if a page
+uses an icon that is not in the sprite.
 
 Rules of thumb:
 
@@ -38,15 +62,18 @@ Rules of thumb:
 
 - **color**: surfaces (`bg`, `surface`, `surface-raised`, `surface-sunken`, `surface-hover`,
   `surface-selected`), borders (`border`, `border-subtle`, `border-control`), text (`text`,
-  `text-muted`, `text-disabled`), accent (`accent`, `accent-hover`, `accent-subtle`,
-  `on-accent`, `focus-ring`), status (`ok`, `warn`, `bad`, `info`, each with `-subtle`;
-  `on-bad`), `scrim`.
-- **font**: `family-sans`/`family-mono` (system fonts only, nothing to download on the Pi),
-  sizes `xs` 12 · `sm` 13 · `md` 14 · `base` 15 · `lg` 18 · `xl` 22 · `2xl` 28 (in rem),
-  weights `regular` and `semibold`, `leading-*`.
+  `text-muted`, `text-disabled`), accent (`accent` and `accent-hover` for text and icons,
+  `accent-fill` and `accent-fill-hover` for buttons, `accent-subtle`, `on-accent`,
+  `focus-ring`), status (`ok`, `warn`, `bad`, `info`, each with `-subtle`; `on-bad`,
+  `neutral-dot`), `scrim`.
+- **font**: `family-sans` (Inter when the host has it, else the system UI font; nothing is
+  downloaded), `family-mono`, sizes `xs` 11 · `sm` 12 · `md` 13 · `base` 14 · `lg` 16 ·
+  `xl` 20 · `2xl` 24 · `3xl` 32 (in rem), weights `regular` and `semibold`, `leading-*`.
 - **space**: 4px grid, `space-0-5` (2px) to `space-16` (64px).
 - **size**: control heights, minimum target, icon sizes, sidebar, content and prose widths.
-- **radius**, **border-width**, **focus**, **shadow**, **motion**, **z** (layering).
+- **radius**: `sm` 4 (controls, badges), `md` 8 (cards, dialogs), `lg`, `xl`, `pill`.
+- **icon**: `stroke` width for Lucide icons.
+- **border-width**, **focus**, **shadow**, **motion**, **z** (layering).
 - **breakpoint**: `sm` 30rem · `md` 48rem · `lg` 64rem · `xl` 80rem, as literals for `@media`.
 
 ## Themes

@@ -25,6 +25,57 @@ pub enum Request {
     },
     /// Summarise Tailscale's state through its local API.
     TailscaleStatus,
+    /// Summarise network interfaces, their addresses, and which one carries internet traffic.
+    NetworkStatus,
+    /// Join a Wi-Fi network that is currently in range.
+    WifiConnect {
+        ssid: String,
+        /// Omitted for open networks.
+        #[serde(default)]
+        passphrase: Option<String>,
+    },
+}
+
+impl Request {
+    /// Checks the arguments of an action before anything acts on them.
+    pub fn validate(&self) -> Result<(), String> {
+        match self {
+            Request::WifiConnect { ssid, passphrase } => {
+                if ssid.is_empty() || ssid.len() > 32 {
+                    return Err("a Wi-Fi network name is 1 to 32 bytes long".into());
+                }
+                if let Some(p) = passphrase {
+                    let printable = p.bytes().all(|b| (0x20..0x7f).contains(&b));
+                    let hex_key = p.len() == 64 && p.bytes().all(|b| b.is_ascii_hexdigit());
+                    if !(hex_key || (printable && (8..=63).contains(&p.len()))) {
+                        return Err("a Wi-Fi password is 8 to 63 printable characters".into());
+                    }
+                }
+                Ok(())
+            }
+            _ => Ok(()),
+        }
+    }
+}
+
+impl std::fmt::Display for Request {
+    /// For logs: never includes secrets.
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Request::WifiList { rescan } => write!(f, "wifi_list(rescan={rescan})"),
+            Request::TailscaleStatus => write!(f, "tailscale_status"),
+            Request::NetworkStatus => write!(f, "network_status"),
+            Request::WifiConnect { ssid, passphrase } => write!(
+                f,
+                "wifi_connect(ssid={ssid:?}, passphrase={})",
+                if passphrase.is_some() {
+                    "<set>"
+                } else {
+                    "<none>"
+                }
+            ),
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -32,6 +83,8 @@ pub enum Request {
 pub enum Response {
     WifiList { networks: Vec<WifiNetwork> },
     TailscaleStatus(TailscaleSummary),
+    NetworkStatus(NetworkSummary),
+    WifiConnected { ssid: String },
     Error { message: String },
 }
 
@@ -88,6 +141,39 @@ pub struct TailscaleDevice {
     pub ips: Vec<String>,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum InterfaceKind {
+    Wifi,
+    Ethernet,
+    /// The USB link to the host computer.
+    UsbHost,
+    Vpn,
+    Other,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct NetworkInterface {
+    pub name: String,
+    pub kind: InterfaceKind,
+    /// NetworkManager's state in words: `connected`, `disconnected`, `unavailable`, ...
+    pub state: String,
+    /// Name of the active connection profile, such as a Wi-Fi network name.
+    pub connection: Option<String>,
+    /// Addresses in CIDR form, such as `10.12.194.1/28`.
+    pub ipv4: Vec<String>,
+    pub gateway: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct NetworkSummary {
+    pub interfaces: Vec<NetworkInterface>,
+    /// Interface that carries the default route (internet traffic), if any.
+    pub primary: Option<String>,
+    /// NetworkManager's connectivity check: `full`, `limited`, `portal`, `none`, `unknown`.
+    pub connectivity: String,
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -100,6 +186,41 @@ mod tests {
         assert_eq!(r, Request::WifiList { rescan: true });
         let r: Request = serde_json::from_str(r#"{"action":"tailscale_status"}"#).unwrap();
         assert_eq!(r, Request::TailscaleStatus);
+    }
+
+    #[test]
+    fn wifi_connect_validation() {
+        let ok = |ssid: &str, p: Option<&str>| {
+            Request::WifiConnect {
+                ssid: ssid.into(),
+                passphrase: p.map(Into::into),
+            }
+            .validate()
+        };
+        assert!(ok("Home", Some("password123")).is_ok());
+        assert!(ok("Cafe", None).is_ok());
+        assert!(ok("", None).is_err());
+        assert!(ok(&"x".repeat(33), None).is_err());
+        assert!(ok("Home", Some("short")).is_err());
+        assert!(
+            ok("Home", Some("bad\nnewline")).is_err(),
+            "control characters"
+        );
+        assert!(ok("Home", Some("tab\there!!")).is_err());
+        assert!(
+            ok("Home", Some(&"a".repeat(64))).is_ok(),
+            "64 hex digits is a raw key"
+        );
+        assert!(ok("Home", Some(&"z".repeat(64))).is_err());
+    }
+
+    #[test]
+    fn display_hides_passphrase() {
+        let r = Request::WifiConnect {
+            ssid: "Home".into(),
+            passphrase: Some("hunter2hunter2".into()),
+        };
+        assert!(!r.to_string().contains("hunter2"));
     }
 
     #[test]

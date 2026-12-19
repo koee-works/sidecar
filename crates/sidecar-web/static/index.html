@@ -6,174 +6,27 @@
 <title>Sidecar</title>
 <link rel="stylesheet" href="/assets/tokens.css">
 <link rel="stylesheet" href="/assets/sidecar.css">
-<style>
-  /* Page layout only. Colours, type, spacing and components come from the shared
-     design tokens (tokens.css) and base styles (sidecar.css). */
-  body > header {
-    display: flex; align-items: center; justify-content: space-between; gap: var(--sc-space-4);
-    padding: var(--sc-space-4) var(--sc-space-6);
-    background: var(--sc-color-surface);
-    border-bottom: var(--sc-border-width-thin) solid var(--sc-color-border);
-  }
-  header .who { color: var(--sc-color-text-muted); font-size: var(--sc-font-size-md);
-                display: flex; gap: var(--sc-space-4); align-items: center; }
-  main { max-width: var(--sc-size-content-max); margin: 0 auto; padding: var(--sc-space-6);
-         display: grid; gap: var(--sc-space-6); grid-template-columns: repeat(auto-fit, minmax(20rem, 1fr)); }
-  main > section {
-    background: var(--sc-color-surface);
-    border: var(--sc-border-width-thin) solid var(--sc-color-border);
-    border-radius: var(--sc-radius-lg);
-    padding: var(--sc-space-4) var(--sc-space-5);
-  }
-  section > header { display: flex; justify-content: space-between; align-items: center;
-                     gap: var(--sc-space-3); margin-bottom: var(--sc-space-3); }
-  ul { list-style: none; margin: 0; padding: 0; }
-  li { display: flex; justify-content: space-between; align-items: baseline; gap: var(--sc-space-3);
-       padding: var(--sc-space-2) 0; border-top: var(--sc-border-width-thin) solid var(--sc-color-border-subtle); }
-  li:first-child { border-top: 0; }
-  .name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
-  .meta { color: var(--sc-color-text-muted); font-size: var(--sc-font-size-sm);
-          white-space: nowrap; font-variant-numeric: tabular-nums; }
-  .tag { margin-left: var(--sc-space-2); padding: 0 var(--sc-space-2); border-radius: var(--sc-radius-pill);
-         font-size: var(--sc-font-size-xs); font-weight: var(--sc-font-weight-semibold); }
-  .tag.ok { background: var(--sc-color-ok-subtle); }
-  .ok { color: var(--sc-color-ok); } .warn { color: var(--sc-color-warn); } .bad { color: var(--sc-color-bad); }
-  .status { font-weight: var(--sc-font-weight-semibold); }
-  .empty { color: var(--sc-color-text-muted); margin: var(--sc-space-2) 0; }
-  .error { color: var(--sc-color-bad); margin: var(--sc-space-2) 0; }
-  dl { display: grid; grid-template-columns: max-content 1fr; gap: var(--sc-space-1) var(--sc-space-4);
-       margin: 0 0 var(--sc-space-3); font-size: var(--sc-font-size-md); }
-  dt { color: var(--sc-color-text-muted); } dd { margin: 0; overflow-wrap: anywhere; }
-  h3 { margin: var(--sc-space-4) 0 var(--sc-space-1); }
-</style>
+<link rel="stylesheet" href="/assets/app.css">
+<script src="/assets/app.js" defer></script>
 </head>
 <body>
-<header>
-  <h1>Sidecar</h1>
-  <div class="who"><span id="who"></span><a id="logout" href="#" hidden>Sign out</a></div>
-</header>
-<main>
-  <section aria-labelledby="wifi-title">
-    <header>
-      <h2 id="wifi-title">Wi-Fi networks</h2>
-      <button id="wifi-scan" class="sc-btn" type="button">Scan again</button>
-    </header>
-    <div id="wifi" aria-live="polite"><p class="empty">Loading…</p></div>
-  </section>
-  <section aria-labelledby="ts-title">
-    <header>
-      <h2 id="ts-title">Tailscale</h2>
-      <button id="ts-refresh" class="sc-btn" type="button">Refresh</button>
-    </header>
-    <div id="ts" aria-live="polite"><p class="empty">Loading…</p></div>
-  </section>
-</main>
-<script>
-// Everything shown here may come from the network (SSIDs, peer names), so the page only
-// ever sets textContent, never innerHTML.
-const $ = (id) => document.getElementById(id);
-function el(tag, attrs = {}, ...children) {
-  const n = document.createElement(tag);
-  for (const [k, v] of Object.entries(attrs)) {
-    if (k === "class") n.className = v; else n.setAttribute(k, v);
-  }
-  for (const c of children) n.append(c);
-  return n;
-}
-async function getJSON(url) {
-  const res = await fetch(url, { credentials: "same-origin" });
-  let body = null;
-  try { body = await res.json(); } catch { /* not JSON */ }
-  if (!res.ok) throw new Error((body && body.error) || `The request failed (${res.status}).`);
-  return body;
-}
-
-const SECURITY = { open: "Open", owe: "Enhanced open", wep: "WEP", wpa: "WPA",
-                   wpa2: "WPA2", wpa3: "WPA3", enterprise: "Enterprise" };
-function band(mhz) { return mhz >= 5925 ? "6 GHz" : mhz >= 4900 ? "5 GHz" : mhz ? "2.4 GHz" : ""; }
-
-async function loadWifi(rescan) {
-  const box = $("wifi"), btn = $("wifi-scan");
-  btn.disabled = true;
-  if (rescan) btn.textContent = "Scanning…";
-  try {
-    const { networks } = await getJSON(`/api/wifi${rescan ? "?rescan=true" : ""}`);
-    if (!networks.length) {
-      box.replaceChildren(el("p", { class: "empty" }, "No networks in range. Try scanning again."));
-      return;
-    }
-    const list = el("ul");
-    for (const n of networks) {
-      const name = el("span", { class: "name" }, n.ssid);
-      if (n.in_use) name.append(el("span", { class: "tag ok" }, "Connected"));
-      const sec = SECURITY[n.security] || n.security;
-      const meta = el("span", { class: "meta" },
-        `${sec} · ${band(n.frequency_mhz)} · ${n.strength}% signal`);
-      list.append(el("li", {}, name, meta));
-    }
-    box.replaceChildren(list);
-  } catch (e) {
-    box.replaceChildren(el("p", { class: "error" }, e.message));
-  } finally {
-    btn.disabled = false;
-    btn.textContent = "Scan again";
-  }
-}
-
-const TS_STATE = {
-  Running: ["Connected", "ok"], NeedsLogin: ["Needs sign-in", "warn"],
-  NeedsMachineAuth: ["Waiting for admin approval", "warn"], Stopped: ["Stopped", "warn"],
-  Starting: ["Starting", "warn"], NoState: ["Not set up", "bad"],
-};
-
-async function loadTailscale() {
-  const box = $("ts"), btn = $("ts-refresh");
-  btn.disabled = true;
-  try {
-    const s = await getJSON("/api/tailscale");
-    const [label, cls] = TS_STATE[s.backend_state] || [s.backend_state || "Unknown", "warn"];
-    const parts = [el("p", { class: `status ${cls}` }, label)];
-    if (s.auth_url && s.auth_url.startsWith("https://login.tailscale.com/")) {
-      parts.push(el("p", {}, el("a", { href: s.auth_url, target: "_blank", rel: "noopener" },
-        "Sign in to Tailscale")));
-    }
-    const dl = el("dl");
-    if (s.tailnet) dl.append(el("dt", {}, "Tailnet"), el("dd", {}, s.tailnet));
-    if (s.this_device) {
-      dl.append(el("dt", {}, "This device"), el("dd", {}, s.this_device.dns_name || s.this_device.hostname));
-      if (s.this_device.ips.length) dl.append(el("dt", {}, "Address"), el("dd", {}, s.this_device.ips[0]));
-    }
-    if (dl.childElementCount) parts.push(dl);
-    if (s.peers.length) {
-      parts.push(el("h3", {}, `Devices (${s.peers.filter(p => p.online).length} online)`));
-      const list = el("ul");
-      for (const p of s.peers) {
-        const name = el("span", { class: "name" }, p.hostname);
-        const meta = el("span", { class: `meta ${p.online ? "ok" : ""}` },
-          `${p.os} · ${p.ips[0] || ""} · ${p.online ? "online" : "offline"}`);
-        list.append(el("li", {}, name, meta));
-      }
-      parts.push(list);
-    }
-    box.replaceChildren(...parts);
-  } catch (e) {
-    box.replaceChildren(el("p", { class: "error" }, e.message));
-  } finally {
-    btn.disabled = false;
-  }
-}
-
-async function loadMe() {
-  try {
-    const me = await getJSON("/api/me");
-    $("who").textContent = me.name || me.user || "";
-    if (me.logout_url) { $("logout").href = me.logout_url; $("logout").hidden = false; }
-  } catch { /* the header is optional */ }
-}
-
-$("wifi-scan").addEventListener("click", () => loadWifi(true));
-$("ts-refresh").addEventListener("click", loadTailscale);
-loadMe(); loadWifi(false); loadTailscale();
-</script>
+<a class="skip" href="#main">Skip to content</a>
+<div class="shell">
+  <aside class="sidebar">
+    <div class="brand"><span class="brand-mark" aria-hidden="true"><svg class="sc-icon" aria-hidden="true"><use href="/assets/icons.svg#usb"/></svg></span>Sidecar</div>
+    <nav aria-label="Main">
+      <a href="#/" data-route="home"><svg class="sc-icon sc-icon--md" aria-hidden="true"><use href="/assets/icons.svg#layout-dashboard"/></svg><span>Home</span></a>
+      <a href="#/notes" data-route="notes"><svg class="sc-icon sc-icon--md" aria-hidden="true"><use href="/assets/icons.svg#notebook-pen"/></svg><span>Notes</span></a>
+      <a href="#/network" data-route="network"><svg class="sc-icon sc-icon--md" aria-hidden="true"><use href="/assets/icons.svg#network"/></svg><span>Network</span></a>
+      <a href="#/settings" data-route="settings"><svg class="sc-icon sc-icon--md" aria-hidden="true"><use href="/assets/icons.svg#settings"/></svg><span>Settings</span></a>
+    </nav>
+    <div class="sidebar-foot">
+      <button type="button" id="lock-btn" class="ghost small" hidden><svg class="sc-icon" aria-hidden="true"><use href="/assets/icons.svg#lock"/></svg>Lock vault</button>
+      <div class="who"><svg class="sc-icon" aria-hidden="true"><use href="/assets/icons.svg#user"/></svg><span id="who"></span></div>
+    </div>
+  </aside>
+  <main id="main" tabindex="-1"></main>
+</div>
+<div id="toast" role="status" aria-live="polite" hidden></div>
 </body>
 </html>

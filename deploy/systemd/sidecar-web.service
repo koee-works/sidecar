@@ -9,6 +9,11 @@ User=sidecar
 Group=sidecar
 Environment=SIDECAR_LISTEN=127.0.0.1:8080
 Environment=SIDECAR_HELPER_SOCKET=/run/sidecar/helper.sock
+Environment=SIDECAR_DATA_DIR=/var/lib/sidecar
+# Encrypted app data lives here. Only the sidecar user can read it.
+StateDirectory=sidecar
+StateDirectoryMode=0700
+UMask=0077
 EnvironmentFile=-/etc/sidecar/sidecar.env
 Restart=on-failure
 RestartSec=2
