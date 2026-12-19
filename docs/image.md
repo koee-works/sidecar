@@ -46,7 +46,8 @@ computer can open:
    - `sidecar-reset` to remove the account. Your notes and files stay, locked. Set up a new
      account in the browser, then open them with your recovery key and the new password.
    - `sidecar-wipe` to erase everything you added: account, notes and files, transfers,
-     Tailscale login, and saved Wi-Fi and VPN connections.
+     Tailscale, NetBird and ZeroTier logins, network settings (including the kill switch),
+     and saved Wi-Fi and VPN connections.
 
    A `.txt` ending is fine (Windows adds one without showing it).
 3. Put the card back and start Sidecar. The file is deleted and `sidecar-reset-done.txt`

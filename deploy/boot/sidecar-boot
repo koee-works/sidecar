@@ -7,7 +7,8 @@
 #       sidecar-reset   removes the account. Notes and files stay, locked; after setting up
 #                       again in the browser, the recovery key opens them.
 #       sidecar-wipe    erases everything the owner added: account, notes and files,
-#                       transfers, Tailscale login, saved Wi-Fi and VPN connections.
+#                       transfers, VPN logins and joined networks, kill switch and network
+#                       settings, saved Wi-Fi and VPN connections.
 #     A ".txt" ending is accepted too (Windows adds one without showing it). The file is
 #     deleted afterwards and sidecar-reset-done.txt explains what happened.
 #  3. On a flashed Sidecar image, keeps Sidecar's own account the only way in: a Linux
@@ -43,7 +44,14 @@ wipe_everything() {
   if [[ -d /var/lib/sidecar ]]; then
     find /var/lib/sidecar -mindepth 1 -delete
   fi
-  rm -f /var/lib/tailscale/tailscaled.state
+  # Networking state: kill switch, settings, firewall, OpenVPN keys (the helper writes fresh
+  # defaults at startup), VPN logins and joined networks. The Tailscale state also holds a
+  # Headscale server choice. ZeroTier keeps its identity (the device's address).
+  if [[ -d /var/lib/sidecar-helper ]]; then
+    find /var/lib/sidecar-helper -mindepth 1 -delete
+  fi
+  rm -f /var/lib/tailscale/tailscaled.state /etc/netbird/config.json
+  rm -rf /var/lib/netbird /var/lib/zerotier-one/networks.d
   local f
   for f in /etc/NetworkManager/system-connections/*.nmconnection; do
     [[ -f "$f" ]] || continue
@@ -68,7 +76,7 @@ if wipe="$(find_trigger sidecar-wipe)"; then
   log "found $wipe: erasing the account and all Sidecar data"
   wipe_everything
   rm -f "$BOOT/sidecar-wipe" "$BOOT/sidecar-wipe.txt" "$BOOT/sidecar-reset" "$BOOT/sidecar-reset.txt"
-  done_note "was wiped" "The account, notes, files, Tailscale login and saved Wi-Fi and VPN connections were erased."
+  done_note "was wiped" "The account, notes, files, VPN logins, network settings and saved Wi-Fi and VPN connections were erased."
   sync
 elif reset="$(find_trigger sidecar-reset)"; then
   log "found $reset: removing the account; data stays, locked"
