@@ -1,0 +1,93 @@
+#!/usr/bin/env bash
+# Writes Sidecar's system configuration: service user, Authelia secrets and config, Caddy
+# config, the USB-link DNS answer, the boot checks, and the systemd units. Shared by deploy/install.sh (a Pi
+# set up over SSH) and the flashed image's first boot. It doesn't start or restart services.
+#
+# Safe to run again: existing secrets, users and settings files are kept.
+#
+#   sidecar-configure [--domain NAME] [--pi-ip ADDR] [--share DIR]
+#
+# --share is the directory holding the caddy/, authelia/, systemd/ and boot/ files
+# (default: the directory this script is in).
+set -euo pipefail
+
+DOMAIN="10.12.194.1.sslip.io"
+PI_IP="10.12.194.1"
+SHARE="$(cd "$(dirname "$0")" && pwd)"
+
+while [[ $# -gt 0 ]]; do
+  case "$1" in
+    --domain) DOMAIN="$2"; shift 2 ;;
+    --pi-ip) PI_IP="$2"; shift 2 ;;
+    --share) SHARE="$2"; shift 2 ;;
+    *) echo "Unknown option: $1" >&2; exit 2 ;;
+  esac
+done
+
+die() { echo "sidecar-configure: $*" >&2; exit 1; }
+[[ $EUID -eq 0 ]] || die "run as root"
+[[ "$DOMAIN" =~ ^[a-z0-9.-]+$ ]] || die "--domain must be a plain hostname"
+[[ "$PI_IP" =~ ^[0-9.]+$ ]] || die "--pi-ip must be an IPv4 address"
+for f in caddy/Caddyfile.tmpl caddy/landing.html.tmpl authelia/configuration.yml.tmpl \
+         systemd/sidecar-helper.service systemd/sidecar-web.service systemd/authelia-sidecar.conf \
+         systemd/sidecar-boot.service boot/sidecar-boot boot/sidecar-led; do
+  [[ -f "$SHARE/$f" ]] || die "missing $SHARE/$f"
+done
+
+# Service user for the web app; the helper's socket belongs to its group.
+getent group sidecar >/dev/null || groupadd --system sidecar
+id sidecar >/dev/null 2>&1 || useradd --system --gid sidecar --home-dir /nonexistent --shell /usr/sbin/nologin sidecar
+
+install -d -m 0755 /etc/sidecar
+if [[ ! -f /etc/sidecar/sidecar.env ]]; then
+  cat > /etc/sidecar/sidecar.env <<EOF
+# Settings for sidecar-web. Restart with: sudo systemctl restart sidecar-web
+SIDECAR_LOGOUT_URL=https://auth.$DOMAIN/logout
+EOF
+fi
+
+# Authelia: user, secrets (generated on this device, never shipped in an image), config.
+[[ -x /usr/local/bin/authelia ]] || die "Authelia is not installed at /usr/local/bin/authelia"
+[[ -f /usr/lib/sysusers.d/authelia.conf ]] && systemd-sysusers /usr/lib/sysusers.d/authelia.conf
+id authelia >/dev/null 2>&1 || die "the authelia system user is missing"
+install -d -m 0750 -o authelia -g authelia /etc/authelia /etc/authelia/secrets
+for s in session storage jwt; do
+  f="/etc/authelia/secrets/$s"
+  if [[ ! -s "$f" ]]; then
+    head -c 64 /dev/urandom | base64 -w0 | tr -d '/+=' > "$f"
+  fi
+  chown authelia:authelia "$f"; chmod 0600 "$f"
+done
+sed "s/__DOMAIN__/$DOMAIN/g" "$SHARE/authelia/configuration.yml.tmpl" > /etc/authelia/configuration.yml
+chown authelia:authelia /etc/authelia/configuration.yml
+chmod 0640 /etc/authelia/configuration.yml
+install -d /etc/systemd/system/authelia.service.d
+install -m 0644 "$SHARE/systemd/authelia-sidecar.conf" /etc/systemd/system/authelia.service.d/sidecar.conf
+
+# Caddy and the plain-HTTP landing page.
+install -d -m 0755 /usr/local/share/sidecar/landing
+sed "s/__DOMAIN__/$DOMAIN/g" "$SHARE/caddy/landing.html.tmpl" > /usr/local/share/sidecar/landing/index.html
+sed -e "s/__DOMAIN__/$DOMAIN/g" -e "s/__PI_IP__/$PI_IP/g" "$SHARE/caddy/Caddyfile.tmpl" > /etc/caddy/Caddyfile.new
+if command -v caddy >/dev/null; then
+  if ! out="$(caddy validate --config /etc/caddy/Caddyfile.new --adapter caddyfile 2>&1)"; then
+    echo "$out" >&2
+    die "the generated Caddyfile is invalid"
+  fi
+fi
+mv /etc/caddy/Caddyfile.new /etc/caddy/Caddyfile
+
+# When the Pi shares its own connection (rpi-usb-gadget SHARED mode), NetworkManager's
+# dnsmasq is the host's DNS server on the USB link. Answer Sidecar's names locally there,
+# so the dashboard opens even when the host has no internet of its own.
+install -d /etc/NetworkManager/dnsmasq-shared.d
+echo "address=/$DOMAIN/$PI_IP" > /etc/NetworkManager/dnsmasq-shared.d/sidecar.conf
+
+# Boot checks (status LED, reset file) and the LED helper the services call.
+install -d -m 0755 /usr/local/lib/sidecar
+install -m 0755 "$SHARE/boot/sidecar-boot" "$SHARE/boot/sidecar-led" /usr/local/lib/sidecar/
+install -m 0644 "$SHARE/systemd/sidecar-boot.service" /etc/systemd/system/
+install -m 0644 "$SHARE/systemd/sidecar-helper.service" /etc/systemd/system/
+install -m 0644 "$SHARE/systemd/sidecar-web.service" /etc/systemd/system/
+systemctl daemon-reload
+systemctl enable sidecar-boot sidecar-helper sidecar-web authelia caddy >/dev/null
+echo "sidecar-configure: configured for https://sidecar.$DOMAIN/"

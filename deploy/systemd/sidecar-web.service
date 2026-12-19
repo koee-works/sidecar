@@ -1,0 +1,42 @@
+[Unit]
+Description=Sidecar web app (unprivileged)
+After=network.target sidecar-helper.service
+Wants=sidecar-helper.service
+
+[Service]
+ExecStart=/usr/local/bin/sidecar-web
+User=sidecar
+Group=sidecar
+Environment=SIDECAR_LISTEN=127.0.0.1:8080
+Environment=SIDECAR_HELPER_SOCKET=/run/sidecar/helper.sock
+Environment=SIDECAR_DATA_DIR=/var/lib/sidecar
+# Encrypted app data lives here. Only the sidecar user can read it.
+StateDirectory=sidecar
+StateDirectoryMode=0700
+UMask=0077
+EnvironmentFile=-/etc/sidecar/sidecar.env
+Restart=on-failure
+RestartSec=2
+# Green LED: double blink while setup is waiting, steady once ready ("+" runs these as root,
+# outside this unit's sandbox; "-" ignores failures, e.g. no LED).
+ExecStartPost=-+/usr/local/lib/sidecar/sidecar-led auto
+ExecStopPost=-+/usr/local/lib/sidecar/sidecar-led booting
+
+NoNewPrivileges=yes
+CapabilityBoundingSet=
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectKernelModules=yes
+ProtectKernelTunables=yes
+ProtectControlGroups=yes
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+RestrictNamespaces=yes
+LockPersonality=yes
+MemoryDenyWriteExecute=yes
+SystemCallArchitectures=native
+SystemCallFilter=@system-service
+
+[Install]
+WantedBy=multi-user.target

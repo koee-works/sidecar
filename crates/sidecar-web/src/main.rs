@@ -1,0 +1,91 @@
+//! `sidecar-web`: Sidecar's unprivileged web app.
+//!
+//! It listens on localhost only. Caddy sits in front of it, and Authelia (through Caddy's
+//! `forward_auth`) decides who gets in and passes the signed-in user in `Remote-User`.
+//! Anything that needs system privileges goes to `sidecar-helper` over its Unix socket.
+//! App data (notes, ...) is encrypted in the vault, which the user unlocks separately.
+
+mod api;
+mod helper;
+mod notes;
+mod security;
+mod setup;
+mod vault;
+
+use std::net::SocketAddr;
+use std::path::PathBuf;
+use std::sync::Arc;
+use std::time::Duration;
+
+use anyhow::{Context, Result};
+
+use crate::vault::{KdfParams, Vault};
+
+pub struct AppState {
+    pub helper_socket: PathBuf,
+    pub logout_url: Option<String>,
+    pub require_remote_user: bool,
+    /// Development only: allow first-boot setup from any address, not just the USB link.
+    pub setup_any_address: bool,
+    pub vault: Vault,
+}
+
+#[tokio::main]
+async fn main() -> Result<()> {
+    tracing_subscriber::fmt()
+        .with_env_filter(
+            tracing_subscriber::EnvFilter::try_from_default_env()
+                .unwrap_or_else(|_| "sidecar_web=info".into()),
+        )
+        .init();
+
+    let listen: SocketAddr = env_or("SIDECAR_LISTEN", "127.0.0.1:8080")
+        .parse()
+        .context("SIDECAR_LISTEN must be host:port")?;
+    let idle_minutes: u64 = env_or("SIDECAR_VAULT_IDLE_MINUTES", "30")
+        .parse()
+        .context("SIDECAR_VAULT_IDLE_MINUTES must be a number")?;
+    let data_dir = PathBuf::from(env_or("SIDECAR_DATA_DIR", "/var/lib/sidecar"));
+
+    let state = Arc::new(AppState {
+        helper_socket: env_or("SIDECAR_HELPER_SOCKET", sidecar_proto::DEFAULT_SOCKET_PATH).into(),
+        logout_url: std::env::var("SIDECAR_LOGOUT_URL")
+            .ok()
+            .filter(|s| !s.is_empty()),
+        require_remote_user: env_or("SIDECAR_REQUIRE_REMOTE_USER", "1") != "0",
+        setup_any_address: env_or("SIDECAR_SETUP_ANY_ADDRESS", "0") == "1",
+        vault: Vault::new(
+            data_dir.join("vault"),
+            KdfParams::default(),
+            Duration::from_secs(idle_minutes.max(1) * 60),
+        ),
+    });
+    if !state.require_remote_user {
+        tracing::warn!("SIDECAR_REQUIRE_REMOTE_USER=0: requests without a signed-in user are allowed (development only)");
+    }
+
+    // Lock the vault when it has been idle, even if nobody makes a request.
+    let timer_state = state.clone();
+    tokio::spawn(async move {
+        let mut tick = tokio::time::interval(Duration::from_secs(30));
+        loop {
+            tick.tick().await;
+            timer_state.vault.expire_if_idle();
+        }
+    });
+
+    let listener = tokio::net::TcpListener::bind(listen)
+        .await
+        .with_context(|| format!("binding {listen}"))?;
+    tracing::info!(%listen, data = %data_dir.display(), "sidecar-web listening");
+    axum::serve(listener, api::router(state))
+        .with_graceful_shutdown(async {
+            let _ = tokio::signal::ctrl_c().await;
+        })
+        .await?;
+    Ok(())
+}
+
+fn env_or(key: &str, default: &str) -> String {
+    std::env::var(key).unwrap_or_else(|_| default.to_string())
+}

@@ -1,0 +1,35 @@
+# Sidecar
+
+Sidecar is a pocket Linux server you flash onto a Raspberry Pi. Plug it into any computer
+over USB-C and it shows up as a network adapter. It serves your own apps and data to that
+computer's browser, and it connects you securely to your home services. The host computer
+is treated like a peripheral: nothing needs to be installed on it.
+
+This repository holds the first prototype, for a Pi 4 and a Windows host:
+
+- USB gadget networking with the official `rpi-usb-gadget` package
+- Caddy as the front door, with Authelia sign-in
+- `sidecar-web`, an unprivileged Rust web app (dashboard and API)
+- `sidecar-helper`, a small privileged Rust helper with a fixed set of actions: list Wi-Fi
+  networks (NetworkManager) and report Tailscale status
+
+AI will be an optional add-on module, never part of the core.
+
+## Start here
+
+- [Flash the Sidecar image](docs/image.md) (set up in the browser, no SSH)
+- [Set up the Pi and test from Windows](docs/pi-setup.md) (install onto plain Raspberry Pi OS)
+- [Security model](docs/security.md)
+- [Architecture](docs/architecture.md)
+
+## Layout
+
+```
+crates/sidecar-proto    request/response types shared by the web app and the helper
+crates/sidecar-helper   privileged helper (Unix socket, NetworkManager, Tailscale)
+crates/sidecar-web      web app and dashboard
+deploy/install.sh       installer for a running Pi (over SSH)
+deploy/sidecar-configure  per-device configuration, shared by the installer and the image
+deploy/image/           recipe for the flashable image (pi-gen stage, first-boot service)
+deploy/                 Caddy, Authelia and systemd files used by the installer
+```

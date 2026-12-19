@@ -1,0 +1,70 @@
+# Authelia for Sidecar. Written by sidecar-configure from deploy/authelia/configuration.yml.tmpl.
+# Secrets are not in this file: they come from /etc/authelia/secrets/* through the
+# AUTHELIA_*_FILE variables set in the systemd drop-in.
+
+theme: 'auto'
+
+server:
+  address: 'tcp://127.0.0.1:9091/'
+
+log:
+  level: 'info'
+
+# The Pi has no battery-backed clock and is often offline: warn about clock drift, don't refuse to start.
+ntp:
+  disable_failure: true
+
+totp:
+  issuer: 'Sidecar'
+
+webauthn:
+  disable: false
+  display_name: 'Sidecar'
+
+authentication_backend:
+  password_reset:
+    disable: true
+  file:
+    path: '/etc/authelia/users.yml'
+    watch: false
+    password:
+      algorithm: 'argon2'
+      argon2:
+        # Tuned for a Pi 4: 64 MiB and 2 threads per hash. Authelia's default of 4 threads
+        # spikes memory and CPU on every sign-in.
+        variant: 'argon2id'
+        iterations: 3
+        memory: 65536
+        parallelism: 2
+        key_length: 32
+        salt_length: 16
+
+access_control:
+  default_policy: 'deny'
+  rules:
+    # Prototype: password only. Switch to 'two_factor' once a passkey or TOTP is enrolled.
+    - domain: 'sidecar.__DOMAIN__'
+      policy: 'one_factor'
+
+session:
+  cookies:
+    - domain: '__DOMAIN__'
+      authelia_url: 'https://auth.__DOMAIN__'
+      default_redirection_url: 'https://sidecar.__DOMAIN__'
+  expiration: '12h'
+  inactivity: '1h'
+
+regulation:
+  max_retries: 5
+  find_time: '2m'
+  ban_time: '10m'
+
+storage:
+  local:
+    path: '/var/lib/authelia/db.sqlite3'
+
+notifier:
+  # No mail server on the Pi: one-time codes are written here. Read with
+  #   sudo cat /var/lib/authelia/notification.txt
+  filesystem:
+    filename: '/var/lib/authelia/notification.txt'
