@@ -82,7 +82,31 @@ the host's traffic through the tunnel comes later.
     subnet reachable.
   - The config is never logged (`Display` prints its size only).
 
-OpenVPN can follow the same pattern later.
+- **OpenVPN** from a provider's `.ovpn` file, with a username and password when the file
+  has `auth-user-pass`. Sidecar imports it itself (no `nmcli`, no programs run) into a
+  NetworkManager `openvpn` connection named `sidecar-ovpn-<name>`; needs the
+  `network-manager-openvpn` package. The importer:
+  - refuses `up`, `down`, `script-security`, `plugin`, `setenv`, management and logging
+    options, and anything else that runs programs or touches files;
+  - requires certificates and keys **inline** (`<ca>`, `<cert>`, `<key>`, `<tls-auth>`,
+    `<tls-crypt>`, ...), as provider downloads have them, and writes each to a root-only
+    file under `/var/lib/sidecar-helper/openvpn/<name>/`;
+  - refuses `route` lines over the USB link, keeps `redirect-gateway` as `full_tunnel`, and
+    lists options NetworkManager has no equivalent for in the helper's log.
+  Routes the *server* pushes can't be checked in advance; if one cuts the dashboard off, the
+  missing confirmation rolls the change back.
+- **NetBird** through its daemon's HTTP/JSON socket (NetBird client 0.75 or later, installed
+  with `netbird service install --enable-json-socket`). `netbird_up` logs in with a setup key,
+  or without one answers a sign-in link and code and finishes the login in the background
+  once the user has signed in. A self-hosted management URL is optional. Connecting and
+  disconnecting (`vpn_activate`/`vpn_deactivate` with name `netbird`) are pending changes.
+
+Names `tailscale` and `netbird` are reserved; imported WireGuard and OpenVPN profiles share
+one namespace.
+
+Commercial VPN services that hand out WireGuard or OpenVPN files (Mullvad, Proton VPN, IVPN,
+and most others) already work through those importers. Likely next candidates: ZeroTier
+(local API on port 9993) and Headscale (Tailscale with a custom control server).
 
 ## 4. A stable dashboard address
 
@@ -131,3 +155,7 @@ starting with `Dead` joins without internet.
 5. Android hotspot shows as metered; iPhone hotspot probably doesn't (mark it by SSID later).
 6. WireGuard full tunnel keeps the dashboard reachable over `usb0`.
 7. Tailscale exit node with LAN access keeps the dashboard reachable.
+8. An OpenVPN provider file (for example Proton VPN) imports, connects, and survives a
+   reconnect, with the certificate files readable by NetworkManager-openvpn.
+9. NetBird setup-key login and browser sign-in through the JSON socket, and whether its
+   routes or DNS ever cover the USB subnet.

@@ -11,6 +11,9 @@ User=root
 Group=sidecar
 RuntimeDirectory=sidecar
 RuntimeDirectoryMode=0750
+# Imported VPN certificates and keys (root only).
+StateDirectory=sidecar-helper
+StateDirectoryMode=0700
 UMask=0117
 Restart=on-failure
 RestartSec=2
