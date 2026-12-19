@@ -4,176 +4,27 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Sidecar</title>
-<style>
-  :root {
-    color-scheme: light dark;
-    --bg: #f6f6f4; --surface: #ffffff; --text: #1c1c1a; --muted: #6b6b66;
-    --border: #e2e2dd; --accent: #2f6f5e; --ok: #2f7d4f; --warn: #a15c00; --bad: #b3261e;
-  }
-  @media (prefers-color-scheme: dark) {
-    :root { --bg: #151514; --surface: #1e1e1c; --text: #ececea; --muted: #9a9a94;
-            --border: #2f2f2c; --accent: #7cc4ad; --ok: #6cc28f; --warn: #e0a24a; --bad: #f08a80; }
-  }
-  * { box-sizing: border-box; }
-  body { margin: 0; background: var(--bg); color: var(--text);
-         font: 15px/1.5 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
-  header { display: flex; align-items: center; justify-content: space-between; gap: 16px;
-           padding: 16px 24px; border-bottom: 1px solid var(--border); background: var(--surface); }
-  header h1 { font-size: 18px; margin: 0; letter-spacing: .01em; }
-  header .who { color: var(--muted); font-size: 14px; display: flex; gap: 16px; align-items: center; }
-  a { color: var(--accent); }
-  main { max-width: 960px; margin: 0 auto; padding: 24px; display: grid; gap: 24px;
-         grid-template-columns: repeat(auto-fit, minmax(320px, 1fr)); }
-  section { background: var(--surface); border: 1px solid var(--border); border-radius: 8px; padding: 16px 20px; }
-  section header { all: unset; display: flex; justify-content: space-between; align-items: center; margin-bottom: 12px; }
-  h2 { font-size: 16px; margin: 0; }
-  button { font: inherit; font-size: 14px; padding: 4px 12px; border-radius: 6px; cursor: pointer;
-           border: 1px solid var(--border); background: transparent; color: var(--text); }
-  button:hover { border-color: var(--accent); }
-  button:focus-visible, a:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
-  button[disabled] { opacity: .6; cursor: progress; }
-  ul { list-style: none; margin: 0; padding: 0; }
-  li { display: flex; justify-content: space-between; gap: 12px; padding: 8px 0; border-top: 1px solid var(--border); }
-  li:first-child { border-top: 0; }
-  .name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .meta { color: var(--muted); font-size: 13px; white-space: nowrap; font-variant-numeric: tabular-nums; }
-  .tag { font-size: 12px; padding: 0 6px; border-radius: 4px; border: 1px solid currentColor; margin-left: 6px; }
-  .ok { color: var(--ok); } .warn { color: var(--warn); } .bad { color: var(--bad); }
-  .status { margin: 0 0 12px; }
-  .empty, .error { color: var(--muted); margin: 8px 0; }
-  .error { color: var(--bad); }
-  dl { display: grid; grid-template-columns: max-content 1fr; gap: 4px 16px; margin: 0 0 12px; font-size: 14px; }
-  dt { color: var(--muted); } dd { margin: 0; overflow-wrap: anywhere; }
-  h3 { font-size: 14px; margin: 16px 0 4px; color: var(--muted); font-weight: 600; }
-</style>
+<link rel="stylesheet" href="/assets/app.css">
+<script src="/assets/app.js" defer></script>
 </head>
 <body>
-<header>
-  <h1>Sidecar</h1>
-  <div class="who"><span id="who"></span><a id="logout" href="#" hidden>Sign out</a></div>
-</header>
-<main>
-  <section aria-labelledby="wifi-title">
-    <header>
-      <h2 id="wifi-title">Wi-Fi networks</h2>
-      <button id="wifi-scan" type="button">Scan again</button>
-    </header>
-    <div id="wifi" aria-live="polite"><p class="empty">Loading…</p></div>
-  </section>
-  <section aria-labelledby="ts-title">
-    <header>
-      <h2 id="ts-title">Tailscale</h2>
-      <button id="ts-refresh" type="button">Refresh</button>
-    </header>
-    <div id="ts" aria-live="polite"><p class="empty">Loading…</p></div>
-  </section>
-</main>
-<script>
-// Everything shown here may come from the network (SSIDs, peer names), so the page only
-// ever sets textContent, never innerHTML.
-const $ = (id) => document.getElementById(id);
-function el(tag, attrs = {}, ...children) {
-  const n = document.createElement(tag);
-  for (const [k, v] of Object.entries(attrs)) {
-    if (k === "class") n.className = v; else n.setAttribute(k, v);
-  }
-  for (const c of children) n.append(c);
-  return n;
-}
-async function getJSON(url) {
-  const res = await fetch(url, { credentials: "same-origin" });
-  let body = null;
-  try { body = await res.json(); } catch { /* not JSON */ }
-  if (!res.ok) throw new Error((body && body.error) || `The request failed (${res.status}).`);
-  return body;
-}
-
-const SECURITY = { open: "Open", owe: "Enhanced open", wep: "WEP", wpa: "WPA",
-                   wpa2: "WPA2", wpa3: "WPA3", enterprise: "Enterprise" };
-function band(mhz) { return mhz >= 5925 ? "6 GHz" : mhz >= 4900 ? "5 GHz" : mhz ? "2.4 GHz" : ""; }
-
-async function loadWifi(rescan) {
-  const box = $("wifi"), btn = $("wifi-scan");
-  btn.disabled = true;
-  if (rescan) btn.textContent = "Scanning…";
-  try {
-    const { networks } = await getJSON(`/api/wifi${rescan ? "?rescan=true" : ""}`);
-    if (!networks.length) {
-      box.replaceChildren(el("p", { class: "empty" }, "No networks in range. Try scanning again."));
-      return;
-    }
-    const list = el("ul");
-    for (const n of networks) {
-      const name = el("span", { class: "name" }, n.ssid);
-      if (n.in_use) name.append(el("span", { class: "tag ok" }, "Connected"));
-      const sec = SECURITY[n.security] || n.security;
-      const meta = el("span", { class: "meta" },
-        `${sec} · ${band(n.frequency_mhz)} · ${n.strength}% signal`);
-      list.append(el("li", {}, name, meta));
-    }
-    box.replaceChildren(list);
-  } catch (e) {
-    box.replaceChildren(el("p", { class: "error" }, e.message));
-  } finally {
-    btn.disabled = false;
-    btn.textContent = "Scan again";
-  }
-}
-
-const TS_STATE = {
-  Running: ["Connected", "ok"], NeedsLogin: ["Needs sign-in", "warn"],
-  NeedsMachineAuth: ["Waiting for admin approval", "warn"], Stopped: ["Stopped", "warn"],
-  Starting: ["Starting", "warn"], NoState: ["Not set up", "bad"],
-};
-
-async function loadTailscale() {
-  const box = $("ts"), btn = $("ts-refresh");
-  btn.disabled = true;
-  try {
-    const s = await getJSON("/api/tailscale");
-    const [label, cls] = TS_STATE[s.backend_state] || [s.backend_state || "Unknown", "warn"];
-    const parts = [el("p", { class: `status ${cls}` }, label)];
-    if (s.auth_url && s.auth_url.startsWith("https://login.tailscale.com/")) {
-      parts.push(el("p", {}, el("a", { href: s.auth_url, target: "_blank", rel: "noopener" },
-        "Sign in to Tailscale")));
-    }
-    const dl = el("dl");
-    if (s.tailnet) dl.append(el("dt", {}, "Tailnet"), el("dd", {}, s.tailnet));
-    if (s.this_device) {
-      dl.append(el("dt", {}, "This device"), el("dd", {}, s.this_device.dns_name || s.this_device.hostname));
-      if (s.this_device.ips.length) dl.append(el("dt", {}, "Address"), el("dd", {}, s.this_device.ips[0]));
-    }
-    if (dl.childElementCount) parts.push(dl);
-    if (s.peers.length) {
-      parts.push(el("h3", {}, `Devices (${s.peers.filter(p => p.online).length} online)`));
-      const list = el("ul");
-      for (const p of s.peers) {
-        const name = el("span", { class: "name" }, p.hostname);
-        const meta = el("span", { class: `meta ${p.online ? "ok" : ""}` },
-          `${p.os} · ${p.ips[0] || ""} · ${p.online ? "online" : "offline"}`);
-        list.append(el("li", {}, name, meta));
-      }
-      parts.push(list);
-    }
-    box.replaceChildren(...parts);
-  } catch (e) {
-    box.replaceChildren(el("p", { class: "error" }, e.message));
-  } finally {
-    btn.disabled = false;
-  }
-}
-
-async function loadMe() {
-  try {
-    const me = await getJSON("/api/me");
-    $("who").textContent = me.name || me.user || "";
-    if (me.logout_url) { $("logout").href = me.logout_url; $("logout").hidden = false; }
-  } catch { /* the header is optional */ }
-}
-
-$("wifi-scan").addEventListener("click", () => loadWifi(true));
-$("ts-refresh").addEventListener("click", loadTailscale);
-loadMe(); loadWifi(false); loadTailscale();
-</script>
+<a class="skip" href="#main">Skip to content</a>
+<div class="shell">
+  <aside class="sidebar">
+    <div class="brand"><span class="brand-mark" aria-hidden="true"></span>Sidecar</div>
+    <nav aria-label="Main">
+      <a href="#/" data-route="home">Home</a>
+      <a href="#/notes" data-route="notes">Notes</a>
+      <a href="#/network" data-route="network">Network</a>
+      <a href="#/settings" data-route="settings">Settings</a>
+    </nav>
+    <div class="sidebar-foot">
+      <button type="button" id="lock-btn" class="ghost small" hidden>Lock vault</button>
+      <div class="who"><span id="who"></span></div>
+    </div>
+  </aside>
+  <main id="main" tabindex="-1"></main>
+</div>
+<div id="toast" role="status" aria-live="polite" hidden></div>
 </body>
 </html>

@@ -11,8 +11,8 @@ use sidecar_proto::{Request, Response as HelperResponse};
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 use tokio::net::UnixStream;
 
-/// Long enough for a Wi-Fi rescan (the helper waits up to ~8 s for one).
-const TIMEOUT: Duration = Duration::from_secs(15);
+/// Long enough to join a Wi-Fi network (the helper waits up to 30 s for that).
+const TIMEOUT: Duration = Duration::from_secs(40);
 
 pub enum CallResult {
     Ok(HelperResponse),
@@ -49,6 +49,10 @@ impl IntoResponse for CallResult {
                 Json(json!({ "networks": networks })).into_response()
             }
             CallResult::Ok(HelperResponse::TailscaleStatus(s)) => Json(s).into_response(),
+            CallResult::Ok(HelperResponse::NetworkStatus(s)) => Json(s).into_response(),
+            CallResult::Ok(HelperResponse::WifiConnected { ssid }) => {
+                Json(json!({ "connected": ssid })).into_response()
+            }
             CallResult::Ok(HelperResponse::Error { message })
             | CallResult::ActionFailed(message) => {
                 (StatusCode::BAD_GATEWAY, Json(json!({ "error": message }))).into_response()

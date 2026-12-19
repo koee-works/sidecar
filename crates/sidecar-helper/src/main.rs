@@ -6,6 +6,7 @@
 //! systemd with `Group=sidecar` so the socket gets that group.
 
 mod mock;
+mod network;
 mod tailscale;
 mod wifi;
 
@@ -124,12 +125,11 @@ async fn handle(stream: UnixStream, cfg: &Config) -> Result<()> {
 
     let response = match serde_json::from_str::<Request>(line.trim()) {
         Ok(req) => {
-            tracing::info!(
-                uid = peer.map(|p| p.uid()),
-                action = ?req,
-                "request"
-            );
-            perform(req, cfg).await
+            tracing::info!(uid = peer.map(|p| p.uid()), action = %req, "request");
+            match req.validate() {
+                Ok(()) => perform(req, cfg).await,
+                Err(msg) => Response::error(msg),
+            }
         }
         Err(e) => Response::error(format!("invalid request: {e}")),
     };
@@ -152,6 +152,12 @@ async fn perform(req: Request, cfg: &Config) -> Response {
         Request::TailscaleStatus => tailscale::status(&cfg.tailscale_socket)
             .await
             .map(Response::TailscaleStatus),
+        Request::NetworkStatus => network::status().await.map(Response::NetworkStatus),
+        Request::WifiConnect { ssid, passphrase } => {
+            network::wifi_connect(&ssid, passphrase.as_deref())
+                .await
+                .map(|()| Response::WifiConnected { ssid })
+        }
     };
     result.unwrap_or_else(|e| {
         tracing::warn!("action failed: {e:#}");

@@ -5,10 +5,10 @@ use std::time::Duration;
 
 use anyhow::{Context, Result};
 use sidecar_proto::{WifiNetwork, WifiSecurity};
-use zbus::zvariant::{OwnedObjectPath, Value};
+use zbus::zvariant::{ObjectPath, OwnedObjectPath, Value};
 use zbus::{proxy, Connection};
 
-const NM_DEVICE_TYPE_WIFI: u32 = 2;
+pub(crate) const NM_DEVICE_TYPE_WIFI: u32 = 2;
 
 // NM80211ApFlags / NM80211ApSecurityFlags, from NetworkManager's nm-dbus-interface.h.
 const AP_FLAGS_PRIVACY: u32 = 0x1;
@@ -24,26 +24,43 @@ const SEC_KEY_MGMT_EAP_SUITE_B_192: u32 = 0x2000;
     default_service = "org.freedesktop.NetworkManager",
     default_path = "/org/freedesktop/NetworkManager"
 )]
-trait NetworkManager {
+pub(crate) trait NetworkManager {
     fn get_devices(&self) -> zbus::Result<Vec<OwnedObjectPath>>;
+    #[allow(clippy::type_complexity)]
+    fn add_and_activate_connection(
+        &self,
+        connection: HashMap<&str, HashMap<&str, Value<'_>>>,
+        device: &ObjectPath<'_>,
+        specific_object: &ObjectPath<'_>,
+    ) -> zbus::Result<(OwnedObjectPath, OwnedObjectPath)>;
+    #[zbus(property)]
+    fn primary_connection(&self) -> zbus::Result<OwnedObjectPath>;
+    #[zbus(property)]
+    fn connectivity(&self) -> zbus::Result<u32>;
 }
 
 #[proxy(
     interface = "org.freedesktop.NetworkManager.Device",
     default_service = "org.freedesktop.NetworkManager"
 )]
-trait Device {
+pub(crate) trait Device {
     #[zbus(property)]
     fn device_type(&self) -> zbus::Result<u32>;
     #[zbus(property)]
     fn interface(&self) -> zbus::Result<String>;
+    #[zbus(property)]
+    fn state(&self) -> zbus::Result<u32>;
+    #[zbus(property)]
+    fn active_connection(&self) -> zbus::Result<OwnedObjectPath>;
+    #[zbus(property)]
+    fn ip4_config(&self) -> zbus::Result<OwnedObjectPath>;
 }
 
 #[proxy(
     interface = "org.freedesktop.NetworkManager.Device.Wireless",
     default_service = "org.freedesktop.NetworkManager"
 )]
-trait Wireless {
+pub(crate) trait Wireless {
     fn get_all_access_points(&self) -> zbus::Result<Vec<OwnedObjectPath>>;
     fn request_scan(&self, options: HashMap<&str, Value<'_>>) -> zbus::Result<()>;
     #[zbus(property)]
@@ -56,7 +73,7 @@ trait Wireless {
     interface = "org.freedesktop.NetworkManager.AccessPoint",
     default_service = "org.freedesktop.NetworkManager"
 )]
-trait AccessPoint {
+pub(crate) trait AccessPoint {
     #[zbus(property)]
     fn ssid(&self) -> zbus::Result<Vec<u8>>;
     #[zbus(property)]
