@@ -53,7 +53,7 @@ install -m 0644 "$tmp/authelia.sysusers.conf" "$F/authelia/authelia.sysusers.con
 rm -rf "$tmp"
 
 # Templates and scripts used on the device at first boot.
-cp -r "$DEPLOY/caddy" "$DEPLOY/authelia" "$DEPLOY/systemd" "$F/deploy/"
+cp -r "$DEPLOY/caddy" "$DEPLOY/authelia" "$DEPLOY/systemd" "$DEPLOY/boot" "$F/deploy/"
 install -m 0755 "$DEPLOY/sidecar-configure" "$F/deploy/sidecar-configure"
 install -m 0755 "$HERE/firstboot.sh" "$F/firstboot.sh"
 install -m 0644 "$HERE/sidecar-firstboot.service" "$F/sidecar-firstboot.service"
@@ -67,7 +67,14 @@ LOCALE_DEFAULT="en_US.UTF-8"
 TIMEZONE_DEFAULT="UTC"
 KEYBOARD_KEYMAP="us"
 KEYBOARD_LAYOUT="English (US)"
-# SSH stays off unless the owner turns it on in Raspberry Pi Imager's customisation.
+# Sidecar's own account (made in the browser at /setup) is the only way in. The Linux user
+# exists because Raspberry Pi OS needs one, with a password nobody knows (thrown away here
+# and replaced by a locked one in the image), and SSH stays off. Imager's customisation
+# isn't used: cloud-init is left out, and sidecar-boot locks a password set by Imager anyway.
+FIRST_USER_NAME="sidecar-admin"
+FIRST_USER_PASS="$(head -c 32 /dev/urandom | base64 -w0)"
+DISABLE_FIRST_BOOT_USER_RENAME=1
+ENABLE_CLOUD_INIT=0
 ENABLE_SSH=0
 STAGE_LIST="stage0 stage1 stage2 stage-sidecar"
 DEPLOY_COMPRESSION="xz"

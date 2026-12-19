@@ -17,6 +17,10 @@ UMask=0077
 EnvironmentFile=-/etc/sidecar/sidecar.env
 Restart=on-failure
 RestartSec=2
+# Green LED: double blink while setup is waiting, steady once ready ("+" runs these as root,
+# outside this unit's sandbox; "-" ignores failures, e.g. no LED).
+ExecStartPost=-+/usr/local/lib/sidecar/sidecar-led auto
+ExecStopPost=-+/usr/local/lib/sidecar/sidecar-led booting
 
 NoNewPrivileges=yes
 CapabilityBoundingSet=

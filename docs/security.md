@@ -19,16 +19,36 @@ peripheral: it gets a browser view, not access to the Pi.
 ## Vault
 
 - A random 256-bit data key encrypts each file with XChaCha20-Poly1305 and a random nonce.
-- The data key is wrapped by a key derived from the vault passphrase with Argon2id
-  (64 MiB, 3 passes, 2 lanes). The passphrase never leaves memory and is never stored.
+- The data key is wrapped twice, each time by a key derived with Argon2id (64 MiB, 3
+  passes, 2 lanes): from the passphrase, and from a recovery key. Neither is stored.
+- By default the passphrase is the account password. First-boot setup is the one moment the
+  app sees that password (to hash it for Authelia), so it creates the vault from it then;
+  after that the unlock screen asks for it again. A separate passphrase is an option.
+- The recovery key is 160 random bits, shown once as 8 groups of 4 base32 characters. It
+  sets a new passphrase after a forgotten password or an account reset
+  (`POST /api/vault/recover`), and a new one can be made while unlocked (the old one stops
+  working).
 - Each file's path is authenticated with it, so files can't be swapped or renamed unnoticed.
-- Five wrong passphrases in a row lock unlocking for five minutes.
+- Five wrong passphrases or recovery keys in a row lock unlocking for five minutes.
 - Writes go to a temporary file, are synced, then renamed over the old one.
-- Forgetting the passphrase means the data is gone. There's no recovery key yet.
+- Losing both the passphrase and the recovery key means the data is gone.
+- Changing the account password later doesn't change the vault's; there's no password
+  change screen yet. When there is, it must re-wrap the vault key too.
 
-Why a separate vault passphrase rather than the sign-in password: Authelia checks the
-password and never hands it to the app, which is how it should be. A separate passphrase
-also means a stolen Authelia session alone can't read notes once the vault has locked.
+Even in account-password mode, a stolen Authelia session alone can't read notes once the
+vault has locked: unlocking needs the password itself, which Authelia never hands the app.
+
+## Physical reset
+
+A `sidecar-reset` file on the boot partition removes the account (data stays encrypted);
+`sidecar-wipe` erases Sidecar's data too (see [image.md](image.md#reset)). Anyone holding
+the card could do this, but a reset gives them an empty account, not the data: the vault
+still needs the recovery key. Anyone holding the card can also read it directly, which is
+why the data is encrypted.
+
+On the flashed image, `sidecar-boot` also locks any Linux password set outside Sidecar
+(such as by Raspberry Pi Imager) and turns SSH off, so Sidecar's account is the only way
+in. `/etc/sidecar/keep-linux-users` opts out.
 
 ## Known gaps
 
@@ -36,6 +56,6 @@ also means a stolen Authelia session alone can't read notes once the vault has l
   switches to `two_factor` once one is enrolled.
 - Note titles and bodies are encrypted, but file sizes and modification times are visible.
 - The data key sits in the web app's memory while unlocked. Root on the Pi can read it.
-- No recovery key, export, or backup yet.
+- No export or backup yet.
 - Browsers keep what they rendered in their cache only when told; every response is
   `Cache-Control: no-store`, but the host's browser and OS are still the host's.

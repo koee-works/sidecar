@@ -1,0 +1,36 @@
+#!/bin/sh
+# Shows Sidecar's state on the Pi's green activity LED, since the device has no screen.
+#
+#   sidecar-led booting   slow pulse (1 s on, 1 s off): starting up or first boot
+#   sidecar-led setup     double blink (heartbeat): waiting for setup in the browser
+#   sidecar-led ready     steady on: set up, the dashboard can be reached
+#   sidecar-led auto      ready, setup or booting, worked out from the system's state
+#   sidecar-led default   back to the stock SD-card activity blink
+#
+# The red LED is left alone: the firmware flashes it when power is too low.
+# Does nothing (and succeeds) on hardware without a green activity LED.
+L=""
+for n in ACT led0; do
+  if [ -d "/sys/class/leds/$n" ]; then L="/sys/class/leds/$n"; break; fi
+done
+[ -n "$L" ] || exit 0
+
+trigger() { echo "$1" 2>/dev/null > "$L/trigger"; }
+
+case "${1:-}" in
+  booting)
+    if trigger timer; then
+      echo 1000 2>/dev/null > "$L/delay_on"
+      echo 1000 2>/dev/null > "$L/delay_off"
+    fi ;;
+  setup) trigger heartbeat ;;
+  ready) trigger default-on ;;
+  auto)
+    if systemctl is-active --quiet authelia.service; then exec "$0" ready
+    elif [ -e /etc/authelia/users.yml ]; then exec "$0" booting
+    else exec "$0" setup
+    fi ;;
+  default) trigger mmc0 ;;
+  *) echo "usage: sidecar-led booting|setup|ready|auto|default" >&2; exit 2 ;;
+esac
+exit 0

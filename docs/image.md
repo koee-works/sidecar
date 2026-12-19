@@ -9,17 +9,54 @@ the system, like any other part of the OS.
 1. Download `sidecar-*.img.xz` from the **Image** workflow's artifacts on GitHub (Actions →
    Image → latest run → `sidecar-image`).
 2. In Raspberry Pi Imager choose **Raspberry Pi 4**, then **Use custom** and pick the file.
-   In the customisation screen, set a Linux user and password. Wi-Fi and SSH are optional.
+   When Imager offers OS customisation, choose **No**. Sidecar's own setup creates the only
+   account you need. (If you customise anyway, Sidecar locks that Linux user and turns SSH
+   off on the next boot.)
 3. Plug the Pi's USB-C port into your computer and wait about two minutes. The first boot
    may restart once.
 4. Open **http://10.12.194.1/** and click **Open Sidecar**. Accept the certificate warning.
    You land on **Set up Sidecar**: pick a user name and password. That's the account you sign
-   in with from then on.
+   in with from then on. By default the same password unlocks your encrypted notes and
+   files; you can choose a separate vault passphrase instead.
+5. Save the **recovery key** Sidecar shows next (copy, download or print it). It's the only
+   way back to your notes and files if you forget the password or reset the device.
 
 Setup only works from the computer on the USB link, and only until an account exists.
 
+## The green light
+
+Sidecar has no screen, so the Pi's green activity LED shows what it's doing
+(`/usr/local/lib/sidecar/sidecar-led`):
+
+| Light | Meaning |
+| --- | --- |
+| Slow pulse (1 s on, 1 s off) | Starting up. The first boot takes about two minutes and may restart once. |
+| Double blink | Ready for setup: open http://10.12.194.1/ on the plugged-in computer. |
+| Steady | Set up. Sign in to use it. |
+| Red flashing | Not enough power (the Pi's firmware does this). Use another port or a powered hub. |
+
+## Reset
+
+With no screen and no button, reset is a file on the card's boot partition, which any
+computer can open:
+
+1. Shut Sidecar down (or unplug it), put the card in a computer, and open the drive named
+   **bootfs**.
+2. Create an empty file named:
+   - `sidecar-reset` to remove the account. Your notes and files stay, locked. Set up a new
+     account in the browser, then open them with your recovery key and the new password.
+   - `sidecar-wipe` to erase everything you added: account, notes and files, transfers,
+     Tailscale login, and saved Wi-Fi and VPN connections.
+
+   A `.txt` ending is fine (Windows adds one without showing it).
+3. Put the card back and start Sidecar. The file is deleted and `sidecar-reset-done.txt`
+   says what happened. The light double-blinks when setup is ready.
+
+`sidecar-boot.service` does this early in every boot, before Sidecar's services start.
+
 ## What happens on first boot
 
+`sidecar-boot.service` runs on every boot (status light, reset file, Linux user lock). Then
 `sidecar-firstboot.service` runs once, before Caddy and the Sidecar services:
 
 - generates this device's Authelia secrets (an image never contains secrets),

@@ -15,7 +15,10 @@ use serde::Deserialize;
 use serde_json::json;
 use sidecar_proto::{InterfaceKind, Request as HelperRequest, Response as HelperResponse};
 
+use zeroize::Zeroizing;
+
 use crate::helper::{self, CallResult};
+use crate::vault::{VaultMode, VaultState};
 use crate::AppState;
 
 pub const MIN_PASSWORD_CHARS: usize = 12;
@@ -103,6 +106,8 @@ pub async fn status(State(state): State<Arc<AppState>>, headers: HeaderMap) -> R
         Ok(exists) => Json(json!({
             "needed": !exists,
             "allowed_here": from_usb_host(&state, &headers).await,
+            // After a reset the account is gone but the vault (and its data) stays.
+            "vault_exists": state.vault.state() != VaultState::Uninitialized,
         }))
         .into_response(),
     }
@@ -112,6 +117,10 @@ pub async fn status(State(state): State<Arc<AppState>>, headers: HeaderMap) -> R
 pub struct SetupIn {
     username: String,
     password: String,
+    /// How the vault is protected: "account" (default) creates it now from the account
+    /// password; "separate" leaves it for the dashboard, where a separate passphrase is chosen.
+    #[serde(default)]
+    vault: Option<VaultMode>,
 }
 
 pub async fn create(
@@ -151,8 +160,9 @@ pub async fn create(
     if body.password.len() > 1024 {
         return error(StatusCode::BAD_REQUEST, "That password is too long.");
     }
-    let password = body.password;
-    let hash = match tokio::task::spawn_blocking(move || authelia_hash(&password)).await {
+    let password = Zeroizing::new(body.password);
+    let for_hash = password.clone();
+    let hash = match tokio::task::spawn_blocking(move || authelia_hash(&for_hash)).await {
         Ok(Ok(h)) => h,
         _ => {
             return error(
@@ -168,10 +178,51 @@ pub async fn create(
     match helper::call(&state.helper_socket, &req).await {
         CallResult::Ok(HelperResponse::InitialUserCreated { username }) => {
             tracing::info!(%username, "first-boot setup created the sign-in user");
-            Json(json!({ "username": username })).into_response()
+            let vault = create_vault(&state, body.vault, password).await;
+            let mut out = json!({ "username": username });
+            out.as_object_mut().unwrap().extend(vault);
+            Json(out).into_response()
         }
         other => other.into_response(),
     }
+}
+
+/// The vault part of setup. Never fails the request: the account already exists by now, and
+/// the dashboard can create the vault later.
+async fn create_vault(
+    state: &Arc<AppState>,
+    mode: Option<VaultMode>,
+    password: Zeroizing<String>,
+) -> serde_json::Map<String, serde_json::Value> {
+    let mut out = serde_json::Map::new();
+    if state.vault.state() != VaultState::Uninitialized {
+        out.insert("vault".into(), "exists".into());
+        return out;
+    }
+    if mode == Some(VaultMode::Separate) {
+        out.insert("vault".into(), "later".into());
+        return out;
+    }
+    let st = state.clone();
+    let made = tokio::task::spawn_blocking(move || {
+        let key = st.vault.setup(&password, VaultMode::Account);
+        // Setup proves nothing about who signs in later, so the vault starts locked.
+        st.vault.lock();
+        key
+    })
+    .await;
+    match made {
+        Ok(Ok(recovery_key)) => {
+            tracing::info!("first-boot setup created the vault from the account password");
+            out.insert("vault".into(), "created".into());
+            out.insert("recovery_key".into(), recovery_key.into());
+        }
+        other => {
+            tracing::error!(?other, "first-boot setup could not create the vault");
+            out.insert("vault".into(), "failed".into());
+        }
+    }
+    out
 }
 
 #[cfg(test)]

@@ -14,7 +14,7 @@ use sidecar_proto::Request as HelperRequest;
 
 use crate::notes::{self, NoteInput, NotesError};
 use crate::security::{remote_user, require_user, same_origin_writes, security_headers};
-use crate::vault::{UnlockError, VaultError, VaultState};
+use crate::vault::{UnlockError, VaultError, VaultMode, VaultState};
 use crate::{helper, AppState};
 
 const INDEX_HTML: &str = include_str!("../static/index.html");
@@ -44,6 +44,8 @@ pub fn router(state: Arc<AppState>) -> Router {
         .route("/api/vault/setup", post(vault_setup))
         .route("/api/vault/unlock", post(vault_unlock))
         .route("/api/vault/lock", post(vault_lock))
+        .route("/api/vault/recover", post(vault_recover))
+        .route("/api/vault/recovery-key", post(vault_new_recovery_key))
         .route("/api/notes", get(notes_list).post(notes_create))
         .route(
             "/api/notes/{id}",
@@ -232,13 +234,23 @@ async fn blocking<T: Send + 'static>(
 struct VaultStatus {
     state: VaultState,
     idle_lock_minutes: u64,
+    /// "account" or "separate"; absent before the vault exists.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    mode: Option<VaultMode>,
+    has_recovery_key: bool,
 }
 
-async fn vault_status(State(state): State<Arc<AppState>>) -> Json<VaultStatus> {
-    Json(VaultStatus {
-        state: state.vault.state(),
-        idle_lock_minutes: state.vault.idle_timeout().as_secs() / 60,
-    })
+async fn vault_status(State(state): State<Arc<AppState>>) -> Response {
+    match blocking(&state, |s| (s.vault.state(), s.vault.info())).await {
+        Err(r) => r,
+        Ok((st, info)) => Json(VaultStatus {
+            state: st,
+            idle_lock_minutes: state.vault.idle_timeout().as_secs() / 60,
+            mode: info.map(|i| i.mode),
+            has_recovery_key: info.is_some_and(|i| i.has_recovery_key),
+        })
+        .into_response(),
+    }
 }
 
 #[derive(Deserialize)]
@@ -246,38 +258,56 @@ struct Passphrase {
     passphrase: String,
 }
 
-async fn vault_setup(State(state): State<Arc<AppState>>, Json(body): Json<Passphrase>) -> Response {
-    let result = blocking(&state, move |s| s.vault.setup(&body.passphrase)).await;
+#[derive(Deserialize)]
+struct VaultSetupIn {
+    passphrase: String,
+    /// Defaults to a separate vault passphrase. "account" only changes the unlock screen's
+    /// wording: Authelia never shows the app the account password, so it can't be checked.
+    #[serde(default)]
+    mode: Option<VaultMode>,
+}
+
+async fn vault_setup(
+    State(state): State<Arc<AppState>>,
+    Json(body): Json<VaultSetupIn>,
+) -> Response {
+    let mode = body.mode.unwrap_or(VaultMode::Separate);
+    let result = blocking(&state, move |s| s.vault.setup(&body.passphrase, mode)).await;
     match result {
         Err(r) => r,
-        Ok(Ok(())) => {
-            tracing::info!("vault created");
-            Json(json!({ "state": "unlocked" })).into_response()
+        Ok(Ok(recovery_key)) => {
+            tracing::info!(?mode, "vault created");
+            Json(json!({ "state": "unlocked", "recovery_key": recovery_key })).into_response()
         }
         Ok(Err(e)) => error(StatusCode::BAD_REQUEST, "invalid", format!("{e}")),
     }
 }
 
-async fn vault_unlock(
-    State(state): State<Arc<AppState>>,
-    Json(body): Json<Passphrase>,
-) -> Response {
-    let result = blocking(&state, move |s| s.vault.unlock(&body.passphrase)).await;
-    match result {
-        Err(r) => r,
-        Ok(Ok(())) => {
-            tracing::info!("vault unlocked");
-            Json(json!({ "state": "unlocked" })).into_response()
-        }
-        Ok(Err(UnlockError::WrongPassphrase)) => {
+fn unlock_error(e: UnlockError) -> Response {
+    match e {
+        UnlockError::WrongPassphrase => {
             tracing::warn!("vault unlock failed: wrong passphrase");
             error(
                 StatusCode::FORBIDDEN,
                 "wrong_passphrase",
-                "That passphrase didn't unlock the vault.",
+                "That didn't unlock the vault.",
             )
         }
-        Ok(Err(UnlockError::Throttled(wait))) => error(
+        UnlockError::WrongRecoveryKey => {
+            tracing::warn!("vault recovery failed: wrong recovery key");
+            error(
+                StatusCode::FORBIDDEN,
+                "wrong_recovery_key",
+                "That recovery key didn't match. Check it against the copy you saved.",
+            )
+        }
+        UnlockError::NoRecoveryKey => error(
+            StatusCode::CONFLICT,
+            "no_recovery_key",
+            "This vault was made before recovery keys existed, so it can only be opened with its passphrase.",
+        ),
+        UnlockError::Invalid(msg) => error(StatusCode::BAD_REQUEST, "invalid", msg),
+        UnlockError::Throttled(wait) => error(
             StatusCode::TOO_MANY_REQUESTS,
             "throttled",
             format!(
@@ -285,7 +315,56 @@ async fn vault_unlock(
                 wait.as_secs().div_ceil(60)
             ),
         ),
-        Ok(Err(UnlockError::Other(e))) => internal(e),
+        UnlockError::Other(e) => internal(e),
+    }
+}
+
+async fn vault_unlock(
+    State(state): State<Arc<AppState>>,
+    Json(body): Json<Passphrase>,
+) -> Response {
+    match blocking(&state, move |s| s.vault.unlock(&body.passphrase)).await {
+        Err(r) => r,
+        Ok(Ok(())) => {
+            tracing::info!("vault unlocked");
+            Json(json!({ "state": "unlocked" })).into_response()
+        }
+        Ok(Err(e)) => unlock_error(e),
+    }
+}
+
+#[derive(Deserialize)]
+struct RecoverIn {
+    recovery_key: String,
+    new_passphrase: String,
+}
+
+async fn vault_recover(
+    State(state): State<Arc<AppState>>,
+    Json(body): Json<RecoverIn>,
+) -> Response {
+    let result = blocking(&state, move |s| {
+        s.vault.recover(&body.recovery_key, &body.new_passphrase)
+    })
+    .await;
+    match result {
+        Err(r) => r,
+        Ok(Ok(())) => {
+            tracing::info!("vault opened with the recovery key; passphrase replaced");
+            Json(json!({ "state": "unlocked" })).into_response()
+        }
+        Ok(Err(e)) => unlock_error(e),
+    }
+}
+
+async fn vault_new_recovery_key(State(state): State<Arc<AppState>>) -> Response {
+    match blocking(&state, |s| s.vault.new_recovery_key()).await {
+        Err(r) => r,
+        Ok(Ok(recovery_key)) => {
+            tracing::info!("new vault recovery key made");
+            Json(json!({ "recovery_key": recovery_key })).into_response()
+        }
+        Ok(Err(e)) => vault_error(e),
     }
 }
 
@@ -446,12 +525,20 @@ mod tests {
     use tower::ServiceExt;
 
     fn app(require: bool) -> (tempfile::TempDir, Router) {
+        app_with(require, "/nonexistent/helper.sock".into(), false)
+    }
+
+    fn app_with(
+        require: bool,
+        helper_socket: std::path::PathBuf,
+        setup_any_address: bool,
+    ) -> (tempfile::TempDir, Router) {
         let tmp = tempfile::tempdir().unwrap();
         let state = Arc::new(AppState {
-            helper_socket: "/nonexistent/helper.sock".into(),
+            helper_socket,
             logout_url: Some("https://auth.example/logout".into()),
             require_remote_user: require,
-            setup_any_address: false,
+            setup_any_address,
             vault: Vault::new(
                 tmp.path().join("vault"),
                 KdfParams {
@@ -547,6 +634,98 @@ mod tests {
         let body = json!({ "passphrase": "correct horse battery" });
         let (s, _) = send(&app, "POST", "/api/vault/setup", Some(body), false).await;
         assert_eq!(s, StatusCode::FORBIDDEN);
+        let (_, v) = send(&app, "GET", "/api/vault", None, false).await;
+        assert_eq!(v["state"], "uninitialized");
+    }
+
+    /// A stand-in helper that knows only first-boot setup.
+    fn fake_setup_helper(dir: &std::path::Path) -> std::path::PathBuf {
+        use sidecar_proto::Response as R;
+        use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
+        let path = dir.join("helper.sock");
+        let listener = tokio::net::UnixListener::bind(&path).unwrap();
+        tokio::spawn(async move {
+            let mut users = false;
+            loop {
+                let (stream, _) = listener.accept().await.unwrap();
+                let mut reader = BufReader::new(stream);
+                let mut line = String::new();
+                reader.read_line(&mut line).await.unwrap();
+                let resp = match serde_json::from_str(line.trim()).unwrap() {
+                    HelperRequest::SetupStatus => R::SetupStatus { users_exist: users },
+                    HelperRequest::SetInitialUser { username, .. } => {
+                        users = true;
+                        R::InitialUserCreated { username }
+                    }
+                    other => R::Error {
+                        message: format!("fake helper can't {other}"),
+                    },
+                };
+                let mut out = serde_json::to_vec(&resp).unwrap();
+                out.push(b'\n');
+                reader.into_inner().write_all(&out).await.unwrap();
+            }
+        });
+        path
+    }
+
+    #[tokio::test]
+    async fn setup_creates_vault_from_account_password() {
+        let sock_dir = tempfile::tempdir().unwrap();
+        let sock = fake_setup_helper(sock_dir.path());
+        let (_t, app) = app_with(true, sock, true);
+
+        let (_, v) = send(&app, "GET", "/api/setup", None, false).await;
+        assert_eq!(v["needed"], true);
+        assert_eq!(v["vault_exists"], false);
+
+        let body = json!({"username": "karl", "password": "correct horse battery"});
+        let (s, v) = send(&app, "POST", "/api/setup", Some(body), true).await;
+        assert_eq!(s, StatusCode::OK, "{v}");
+        assert_eq!(v["vault"], "created");
+        let rk = v["recovery_key"].as_str().unwrap().to_string();
+
+        // The vault starts locked and asks for the account password.
+        let (_, v) = send(&app, "GET", "/api/vault", None, false).await;
+        assert_eq!(v["state"], "locked");
+        assert_eq!(v["mode"], "account");
+        assert_eq!(v["has_recovery_key"], true);
+        let unlock = json!({"passphrase": "correct horse battery"});
+        let (s, _) = send(&app, "POST", "/api/vault/unlock", Some(unlock), true).await;
+        assert_eq!(s, StatusCode::OK);
+        let (s, _) = send(&app, "POST", "/api/vault/lock", None, true).await;
+        assert_eq!(s, StatusCode::OK);
+
+        // After a reset the owner picks a new password and opens the vault with the key.
+        let bad = json!({"recovery_key": "AAAA-AAAA-AAAA-AAAA-AAAA-AAAA-AAAA-AAAA",
+                         "new_passphrase": "a brand new password"});
+        let (s, v) = send(&app, "POST", "/api/vault/recover", Some(bad), true).await;
+        assert_eq!(s, StatusCode::FORBIDDEN);
+        assert_eq!(v["code"], "wrong_recovery_key");
+        let good = json!({"recovery_key": rk, "new_passphrase": "a brand new password"});
+        let (s, _) = send(&app, "POST", "/api/vault/recover", Some(good), true).await;
+        assert_eq!(s, StatusCode::OK);
+        let (s, v) = send(&app, "POST", "/api/vault/recovery-key", None, true).await;
+        assert_eq!(s, StatusCode::OK);
+        assert_ne!(v["recovery_key"].as_str().unwrap(), rk);
+
+        // Setup can't run twice.
+        let body = json!({"username": "eve", "password": "correct horse battery"});
+        let (s, _) = send(&app, "POST", "/api/setup", Some(body), true).await;
+        assert_eq!(s, StatusCode::CONFLICT);
+    }
+
+    #[tokio::test]
+    async fn setup_can_leave_the_vault_for_later() {
+        let sock_dir = tempfile::tempdir().unwrap();
+        let sock = fake_setup_helper(sock_dir.path());
+        let (_t, app) = app_with(true, sock, true);
+        let body = json!({"username": "karl", "password": "correct horse battery",
+                          "vault": "separate"});
+        let (s, v) = send(&app, "POST", "/api/setup", Some(body), true).await;
+        assert_eq!(s, StatusCode::OK, "{v}");
+        assert_eq!(v["vault"], "later");
+        assert!(v.get("recovery_key").is_none());
         let (_, v) = send(&app, "GET", "/api/vault", None, false).await;
         assert_eq!(v["state"], "uninitialized");
     }

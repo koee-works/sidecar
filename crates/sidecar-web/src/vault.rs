@@ -1,15 +1,18 @@
 //! The vault: Sidecar's encrypted storage for its own apps' data.
 //!
 //! - A random 256-bit data key encrypts every file (XChaCha20-Poly1305, random 192-bit nonce).
-//! - The data key is stored wrapped by a key derived from the user's vault passphrase with
-//!   Argon2id. Changing the passphrase later only re-wraps the data key.
+//! - The data key is stored wrapped twice, each time by a key derived with Argon2id: once from
+//!   the passphrase (by default the account password, chosen at setup) and once from a random
+//!   recovery key the owner saves. Changing the passphrase only re-wraps the data key, and the
+//!   recovery key can set a new passphrase after a forgotten password or an account reset.
 //! - Each file's relative path is authenticated as associated data, so files can't be swapped
 //!   or renamed without detection.
 //! - The data key lives only in memory while the vault is unlocked. Locking (by hand, after
 //!   idle time, or on restart) drops and zeroes it.
 //!
 //! On-disk layout under the data directory:
-//!   vault.json          KDF parameters, salt, wrapped data key
+//!   vault.json          KDF parameters, mode, and the passphrase and recovery slots
+//!                       (salt + wrapped data key each)
 //!   <app>/<name>.enc    "SCV1" || nonce(24) || ciphertext+tag
 
 use std::path::{Path, PathBuf};
@@ -29,6 +32,10 @@ const MAGIC: &[u8; 4] = b"SCV1";
 const NONCE_LEN: usize = 24;
 const KEY_LEN: usize = 32;
 const WRAP_AAD: &[u8] = b"sidecar-vault-key-v1";
+const RECOVERY_AAD: &[u8] = b"sidecar-vault-recovery-v1";
+/// Recovery keys: 160 random bits as 32 base32 characters, shown in groups of four.
+const RECOVERY_BYTES: usize = 20;
+const BASE32: &[u8; 32] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZ234567";
 pub const MIN_PASSPHRASE_CHARS: usize = 12;
 
 /// Argon2id cost. 64 MiB / 3 passes / 2 lanes takes well under a second on a Pi 4.
@@ -49,14 +56,96 @@ impl Default for KdfParams {
     }
 }
 
+/// What unlocks the vault day to day. Both work the same way (an Argon2id key wraps the data
+/// key); the mode only decides what the unlock screen asks for.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum VaultMode {
+    /// The same password the owner signs in with (chosen at first-boot setup).
+    Account,
+    /// A separate vault passphrase.
+    Separate,
+}
+
+/// One way to unwrap the data key: a salt and the wrapped key (nonce || ciphertext), base64.
+#[derive(Clone, Serialize, Deserialize)]
+struct Slot {
+    salt: String,
+    wrapped_key: String,
+}
+
+/// vault.json. Version 1 had a single passphrase slot inline (`salt`, `wrapped_key`);
+/// version 2 has a passphrase slot, an optional recovery-key slot and the mode.
 #[derive(Serialize, Deserialize)]
 struct VaultFile {
     version: u32,
     kdf: String,
     params: KdfParams,
-    salt: String,
-    /// nonce || wrapped data key, base64.
-    wrapped_key: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    mode: Option<VaultMode>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    passphrase: Option<Slot>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    recovery: Option<Slot>,
+    // Version 1 fields.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    salt: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    wrapped_key: Option<String>,
+}
+
+/// vault.json, whatever version it was written in.
+struct Header {
+    params: KdfParams,
+    mode: VaultMode,
+    passphrase: Slot,
+    recovery: Option<Slot>,
+}
+
+impl Header {
+    fn from_file(f: VaultFile) -> Result<Header> {
+        if f.kdf != "argon2id" {
+            bail!("unsupported vault key derivation {:?}", f.kdf);
+        }
+        match f.version {
+            1 => Ok(Header {
+                params: f.params,
+                mode: VaultMode::Separate,
+                passphrase: Slot {
+                    salt: f.salt.context("vault file has no salt")?,
+                    wrapped_key: f.wrapped_key.context("vault file has no key")?,
+                },
+                recovery: None,
+            }),
+            2 => Ok(Header {
+                params: f.params,
+                mode: f.mode.unwrap_or(VaultMode::Separate),
+                passphrase: f.passphrase.context("vault file has no passphrase slot")?,
+                recovery: f.recovery,
+            }),
+            v => bail!("unsupported vault format version {v}"),
+        }
+    }
+
+    fn to_file(&self) -> VaultFile {
+        VaultFile {
+            version: 2,
+            kdf: "argon2id".into(),
+            params: self.params,
+            mode: Some(self.mode),
+            passphrase: Some(self.passphrase.clone()),
+            recovery: self.recovery.clone(),
+            salt: None,
+            wrapped_key: None,
+        }
+    }
+}
+
+/// Facts about the vault that are safe to show before it's unlocked.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+pub struct VaultInfo {
+    pub mode: VaultMode,
+    pub has_recovery_key: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
@@ -70,6 +159,12 @@ pub enum VaultState {
 #[derive(Debug)]
 pub enum UnlockError {
     WrongPassphrase,
+    /// The recovery key is mistyped (wrong length or characters) or doesn't match.
+    WrongRecoveryKey,
+    /// The vault has no recovery key.
+    NoRecoveryKey,
+    /// The new passphrase isn't acceptable.
+    Invalid(String),
     /// Too many wrong attempts; try again after this long.
     Throttled(Duration),
     Other(anyhow::Error),
@@ -127,8 +222,31 @@ impl Vault {
         }
     }
 
-    /// Creates the vault with a new random data key and leaves it unlocked.
-    pub fn setup(&self, passphrase: &str) -> Result<()> {
+    fn load(&self) -> Result<Header> {
+        let raw = std::fs::read(self.vault_file()).context("reading the vault file")?;
+        let file: VaultFile = serde_json::from_slice(&raw).context("vault file is damaged")?;
+        Header::from_file(file)
+    }
+
+    fn save(&self, header: &Header) -> Result<()> {
+        write_atomic(
+            &self.vault_file(),
+            &serde_json::to_vec_pretty(&header.to_file())?,
+        )
+    }
+
+    /// Mode and recovery-key presence, or `None` before the vault exists.
+    pub fn info(&self) -> Option<VaultInfo> {
+        let h = self.load().ok()?;
+        Some(VaultInfo {
+            mode: h.mode,
+            has_recovery_key: h.recovery.is_some(),
+        })
+    }
+
+    /// Creates the vault with a new random data key and a recovery key, and leaves it
+    /// unlocked. Returns the recovery key, formatted for people; it is never stored.
+    pub fn setup(&self, passphrase: &str, mode: VaultMode) -> Result<String> {
         check_passphrase(passphrase)?;
         if self.vault_file().exists() {
             bail!("the vault already exists");
@@ -138,71 +256,113 @@ impl Vault {
 
         let mut data_key = Zeroizing::new([0u8; KEY_LEN]);
         random(&mut data_key[..])?;
-        let mut salt = [0u8; 16];
-        random(&mut salt)?;
-        let kek = derive_key(passphrase, &salt, self.params)?;
-        let wrapped = seal(&kek, &data_key[..], WRAP_AAD)?;
-
-        let file = VaultFile {
-            version: 1,
-            kdf: "argon2id".into(),
+        let recovery_key = new_recovery_key()?;
+        let header = Header {
             params: self.params,
-            salt: B64.encode(salt),
-            wrapped_key: B64.encode(wrapped),
+            mode,
+            passphrase: make_slot(passphrase, &data_key, WRAP_AAD, self.params)?,
+            recovery: Some(make_slot(
+                &normalize_recovery_key(&recovery_key).expect("own format"),
+                &data_key,
+                RECOVERY_AAD,
+                self.params,
+            )?),
         };
-        write_atomic(&self.vault_file(), &serde_json::to_vec_pretty(&file)?)?;
+        self.save(&header)?;
 
         let mut inner = self.inner.lock().unwrap();
         inner.key = Some(data_key);
         inner.last_used = Instant::now();
+        Ok(recovery_key)
+    }
+
+    fn check_throttle(&self) -> std::result::Result<(), UnlockError> {
+        let inner = self.inner.lock().unwrap();
+        if let Some(until) = inner.locked_out_until {
+            let now = Instant::now();
+            if now < until {
+                return Err(UnlockError::Throttled(until - now));
+            }
+        }
         Ok(())
     }
 
-    pub fn unlock(&self, passphrase: &str) -> std::result::Result<(), UnlockError> {
-        {
-            let inner = self.inner.lock().unwrap();
-            if let Some(until) = inner.locked_out_until {
-                let now = Instant::now();
-                if now < until {
-                    return Err(UnlockError::Throttled(until - now));
-                }
-            }
-        }
-        let raw = std::fs::read(self.vault_file())
-            .map_err(|e| UnlockError::Other(anyhow!("reading the vault file: {e}")))?;
-        let file: VaultFile = serde_json::from_slice(&raw)
-            .map_err(|e| UnlockError::Other(anyhow!("vault file is damaged: {e}")))?;
-        if file.version != 1 || file.kdf != "argon2id" {
-            return Err(UnlockError::Other(anyhow!("unsupported vault format")));
-        }
-        let salt = B64
-            .decode(&file.salt)
-            .map_err(|e| UnlockError::Other(e.into()))?;
-        let wrapped = B64
-            .decode(&file.wrapped_key)
-            .map_err(|e| UnlockError::Other(e.into()))?;
-        let kek = derive_key(passphrase, &salt, file.params).map_err(UnlockError::Other)?;
-
+    fn record_failure(&self) {
         let mut inner = self.inner.lock().unwrap();
-        match open(&kek, &wrapped, WRAP_AAD) {
-            Ok(plain) if plain.len() == KEY_LEN => {
-                let mut key = Zeroizing::new([0u8; KEY_LEN]);
-                key.copy_from_slice(&plain);
-                inner.key = Some(key);
-                inner.last_used = Instant::now();
-                inner.failures = 0;
-                inner.locked_out_until = None;
+        inner.failures += 1;
+        if inner.failures >= MAX_FAILURES {
+            inner.failures = 0;
+            inner.locked_out_until = Some(Instant::now() + LOCKOUT);
+        }
+    }
+
+    fn set_unlocked(&self, key: Zeroizing<[u8; KEY_LEN]>) {
+        let mut inner = self.inner.lock().unwrap();
+        inner.key = Some(key);
+        inner.last_used = Instant::now();
+        inner.failures = 0;
+        inner.locked_out_until = None;
+    }
+
+    pub fn unlock(&self, passphrase: &str) -> std::result::Result<(), UnlockError> {
+        self.check_throttle()?;
+        let header = self.load().map_err(UnlockError::Other)?;
+        match open_slot(&header.passphrase, passphrase, WRAP_AAD, header.params)
+            .map_err(UnlockError::Other)?
+        {
+            Some(key) => {
+                self.set_unlocked(key);
                 Ok(())
             }
-            _ => {
-                inner.failures += 1;
-                if inner.failures >= MAX_FAILURES {
-                    inner.failures = 0;
-                    inner.locked_out_until = Some(Instant::now() + LOCKOUT);
-                }
+            None => {
+                self.record_failure();
                 Err(UnlockError::WrongPassphrase)
             }
         }
+    }
+
+    /// Unlocks with the recovery key and replaces the passphrase with a new one, for when the
+    /// passphrase is forgotten or the account was reset. The recovery key stays the same.
+    pub fn recover(
+        &self,
+        recovery_key: &str,
+        new_passphrase: &str,
+    ) -> std::result::Result<(), UnlockError> {
+        self.check_throttle()?;
+        check_passphrase(new_passphrase).map_err(|e| UnlockError::Invalid(e.to_string()))?;
+        let mut header = self.load().map_err(UnlockError::Other)?;
+        let Some(slot) = header.recovery.clone() else {
+            return Err(UnlockError::NoRecoveryKey);
+        };
+        let Some(normalized) = normalize_recovery_key(recovery_key) else {
+            return Err(UnlockError::WrongRecoveryKey);
+        };
+        let Some(key) = open_slot(&slot, &normalized, RECOVERY_AAD, header.params)
+            .map_err(UnlockError::Other)?
+        else {
+            self.record_failure();
+            return Err(UnlockError::WrongRecoveryKey);
+        };
+        header.passphrase =
+            make_slot(new_passphrase, &key, WRAP_AAD, header.params).map_err(UnlockError::Other)?;
+        self.save(&header).map_err(UnlockError::Other)?;
+        self.set_unlocked(key);
+        Ok(())
+    }
+
+    /// Makes a new recovery key, replacing any old one. Needs the vault unlocked.
+    pub fn new_recovery_key(&self) -> Result<String, VaultError> {
+        let key = self.key()?;
+        let mut header = self.load()?;
+        let recovery_key = new_recovery_key()?;
+        header.recovery = Some(make_slot(
+            &normalize_recovery_key(&recovery_key).expect("own format"),
+            &key,
+            RECOVERY_AAD,
+            header.params,
+        )?);
+        self.save(&header)?;
+        Ok(recovery_key)
     }
 
     pub fn lock(&self) {
@@ -354,6 +514,77 @@ pub fn new_id() -> Result<String> {
     Ok(b.iter().map(|x| format!("{x:02x}")).collect())
 }
 
+fn make_slot(secret: &str, data_key: &[u8; KEY_LEN], aad: &[u8], p: KdfParams) -> Result<Slot> {
+    let mut salt = [0u8; 16];
+    random(&mut salt)?;
+    let kek = derive_key(secret, &salt, p)?;
+    Ok(Slot {
+        salt: B64.encode(salt),
+        wrapped_key: B64.encode(seal(&kek, data_key, aad)?),
+    })
+}
+
+/// `Ok(None)` when the secret is wrong.
+fn open_slot(
+    slot: &Slot,
+    secret: &str,
+    aad: &[u8],
+    p: KdfParams,
+) -> Result<Option<Zeroizing<[u8; KEY_LEN]>>> {
+    let salt = B64.decode(&slot.salt).context("vault salt")?;
+    let wrapped = B64.decode(&slot.wrapped_key).context("vault key")?;
+    let kek = derive_key(secret, &salt, p)?;
+    match open(&kek, &wrapped, aad) {
+        Ok(plain) if plain.len() == KEY_LEN => {
+            let mut key = Zeroizing::new([0u8; KEY_LEN]);
+            key.copy_from_slice(&plain);
+            Ok(Some(key))
+        }
+        _ => Ok(None),
+    }
+}
+
+/// A new recovery key like `ABCD-EFGH-…` (8 groups of 4).
+fn new_recovery_key() -> Result<String> {
+    let mut bytes = Zeroizing::new([0u8; RECOVERY_BYTES]);
+    random(&mut bytes[..])?;
+    let mut bits: u64 = 0;
+    let mut nbits = 0;
+    let mut chars = String::with_capacity(40);
+    for &b in bytes.iter() {
+        bits = (bits << 8) | u64::from(b);
+        nbits += 8;
+        while nbits >= 5 {
+            nbits -= 5;
+            if !chars.is_empty() && chars.len() % 5 == 4 {
+                chars.push('-');
+            }
+            chars.push(BASE32[((bits >> nbits) & 31) as usize] as char);
+        }
+    }
+    Ok(chars)
+}
+
+/// Accepts a recovery key the way people type it back: any case, with or without dashes
+/// and spaces, and with 0/1/8 for O/I/B. `None` if it can't be one.
+pub fn normalize_recovery_key(input: &str) -> Option<String> {
+    let mut out = String::with_capacity(32);
+    for c in input.chars() {
+        let c = match c.to_ascii_uppercase() {
+            '-' | ' ' | '\t' => continue,
+            '0' => 'O',
+            '1' => 'I',
+            '8' => 'B',
+            c => c,
+        };
+        if !c.is_ascii() || !BASE32.contains(&(c as u8)) {
+            return None;
+        }
+        out.push(c);
+    }
+    (out.len() == RECOVERY_BYTES * 8 / 5).then_some(out)
+}
+
 fn derive_key(passphrase: &str, salt: &[u8], p: KdfParams) -> Result<Zeroizing<[u8; KEY_LEN]>> {
     let params = Params::new(p.memory_kib, p.iterations, p.parallelism, Some(KEY_LEN))
         .map_err(|e| anyhow!("bad KDF parameters: {e}"))?;
@@ -446,8 +677,9 @@ mod tests {
         let tmp = tempfile::tempdir().unwrap();
         let v = vault(tmp.path());
         assert_eq!(v.state(), VaultState::Uninitialized);
-        assert!(v.setup("short").is_err());
-        v.setup("correct horse battery").unwrap();
+        assert!(v.setup("short", VaultMode::Separate).is_err());
+        v.setup("correct horse battery", VaultMode::Separate)
+            .unwrap();
         assert_eq!(v.state(), VaultState::Unlocked);
         v.write("notes", "abc", b"hello").unwrap();
         v.lock();
@@ -471,7 +703,8 @@ mod tests {
     fn files_are_encrypted_and_bound_to_their_name() {
         let tmp = tempfile::tempdir().unwrap();
         let v = vault(tmp.path());
-        v.setup("correct horse battery").unwrap();
+        v.setup("correct horse battery", VaultMode::Separate)
+            .unwrap();
         v.write("notes", "a", b"secret plans").unwrap();
         v.write("notes", "b", b"other").unwrap();
         let raw = std::fs::read(tmp.path().join("notes/a.enc")).unwrap();
@@ -496,7 +729,8 @@ mod tests {
     fn rejects_unsafe_names() {
         let tmp = tempfile::tempdir().unwrap();
         let v = vault(tmp.path());
-        v.setup("correct horse battery").unwrap();
+        v.setup("correct horse battery", VaultMode::Separate)
+            .unwrap();
         for bad in ["../x", "a/b", "", "A", "x.enc", &"a".repeat(65)] {
             assert!(v.write("notes", bad, b"x").is_err(), "{bad:?}");
         }
@@ -507,7 +741,8 @@ mod tests {
     fn locks_after_idle() {
         let tmp = tempfile::tempdir().unwrap();
         let v = Vault::new(tmp.path(), fast(), Duration::from_millis(50));
-        v.setup("correct horse battery").unwrap();
+        v.setup("correct horse battery", VaultMode::Separate)
+            .unwrap();
         std::thread::sleep(Duration::from_millis(80));
         assert_eq!(v.state(), VaultState::Locked);
     }
@@ -516,7 +751,8 @@ mod tests {
     fn throttles_after_repeated_failures() {
         let tmp = tempfile::tempdir().unwrap();
         let v = vault(tmp.path());
-        v.setup("correct horse battery").unwrap();
+        v.setup("correct horse battery", VaultMode::Separate)
+            .unwrap();
         v.lock();
         for _ in 0..MAX_FAILURES {
             assert!(matches!(
@@ -528,5 +764,116 @@ mod tests {
             v.unlock("correct horse battery"),
             Err(UnlockError::Throttled(_))
         ));
+    }
+
+    #[test]
+    fn recovery_key_sets_a_new_passphrase() {
+        let tmp = tempfile::tempdir().unwrap();
+        let v = vault(tmp.path());
+        let rk = v
+            .setup("correct horse battery", VaultMode::Account)
+            .unwrap();
+        assert_eq!(rk.len(), 39, "{rk}");
+        assert_eq!(rk.matches('-').count(), 7, "{rk}");
+        assert_eq!(
+            v.info(),
+            Some(VaultInfo {
+                mode: VaultMode::Account,
+                has_recovery_key: true
+            })
+        );
+        v.write("notes", "a", b"kept").unwrap();
+        v.lock();
+
+        assert!(matches!(
+            v.recover(
+                "AAAA-AAAA-AAAA-AAAA-AAAA-AAAA-AAAA-AAAA",
+                "new password here"
+            ),
+            Err(UnlockError::WrongRecoveryKey)
+        ));
+        assert!(matches!(
+            v.recover("not a key", "new password here"),
+            Err(UnlockError::WrongRecoveryKey)
+        ));
+        assert!(matches!(
+            v.recover(&rk, "short"),
+            Err(UnlockError::Invalid(_))
+        ));
+        // Typed back in lowercase without dashes still works.
+        let typed = rk.to_lowercase().replace('-', " ");
+        v.recover(&typed, "new password here").unwrap();
+        assert_eq!(&v.read("notes", "a").unwrap().unwrap()[..], b"kept");
+
+        let v = vault(tmp.path());
+        assert!(matches!(
+            v.unlock("correct horse battery"),
+            Err(UnlockError::WrongPassphrase)
+        ));
+        v.unlock("new password here").unwrap();
+
+        // A new recovery key replaces the old one.
+        let rk2 = v.new_recovery_key().unwrap();
+        assert_ne!(rk, rk2);
+        v.lock();
+        assert!(matches!(
+            v.recover(&rk, "another password"),
+            Err(UnlockError::WrongRecoveryKey)
+        ));
+        v.recover(&rk2, "another password").unwrap();
+    }
+
+    #[test]
+    fn opens_version_1_vaults() {
+        let tmp = tempfile::tempdir().unwrap();
+        let params = fast();
+        let mut data_key = Zeroizing::new([0u8; KEY_LEN]);
+        random(&mut data_key[..]).unwrap();
+        let slot = make_slot("correct horse battery", &data_key, WRAP_AAD, params).unwrap();
+        let v1 = serde_json::json!({
+            "version": 1, "kdf": "argon2id", "params": params,
+            "salt": slot.salt, "wrapped_key": slot.wrapped_key,
+        });
+        std::fs::write(tmp.path().join("vault.json"), v1.to_string()).unwrap();
+
+        let v = vault(tmp.path());
+        assert_eq!(
+            v.info(),
+            Some(VaultInfo {
+                mode: VaultMode::Separate,
+                has_recovery_key: false
+            })
+        );
+        assert!(matches!(
+            v.recover(
+                "AAAA-AAAA-AAAA-AAAA-AAAA-AAAA-AAAA-AAAA",
+                "new password here"
+            ),
+            Err(UnlockError::NoRecoveryKey)
+        ));
+        v.unlock("correct horse battery").unwrap();
+        // Adding a recovery key upgrades the file to version 2.
+        let rk = v.new_recovery_key().unwrap();
+        let raw: serde_json::Value =
+            serde_json::from_slice(&std::fs::read(tmp.path().join("vault.json")).unwrap()).unwrap();
+        assert_eq!(raw["version"], 2);
+        v.lock();
+        v.unlock("correct horse battery").unwrap();
+        v.lock();
+        v.recover(&rk, "new password here").unwrap();
+    }
+
+    #[test]
+    fn recovery_key_normalization() {
+        let k = new_recovery_key().unwrap();
+        let n = normalize_recovery_key(&k).unwrap();
+        assert_eq!(n.len(), 32);
+        assert_eq!(normalize_recovery_key(&k.to_lowercase()), Some(n.clone()));
+        assert_eq!(
+            normalize_recovery_key("0018 AAAA AAAA AAAA AAAA AAAA AAAA AAAA"),
+            Some("OOIBAAAAAAAAAAAAAAAAAAAAAAAAAAAA".into())
+        );
+        assert_eq!(normalize_recovery_key("AAAA"), None);
+        assert_eq!(normalize_recovery_key(&format!("{k}9")), None);
     }
 }

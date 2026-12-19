@@ -47,7 +47,7 @@ All under the Authelia-protected hostname. Writes need a same-origin request.
 
 | Route | Purpose |
 | :-- | :-- |
-| `GET /api/vault`, `POST /api/vault/{setup,unlock,lock}` | Vault state and passphrase |
+| `GET /api/vault`, `POST /api/vault/{setup,unlock,lock,recover,recovery-key}` | Vault state, unlock, recovery key |
 | `GET/POST /api/notes`, `GET/PUT/DELETE /api/notes/{id}` | Notes (423 when the vault is locked, 409 on an edit conflict) |
 | `POST /api/markdown` | Sanitised markdown preview |
 | `GET /api/network`, `GET /api/wifi`, `POST /api/wifi/connect` | Network status, Wi-Fi list, join |
