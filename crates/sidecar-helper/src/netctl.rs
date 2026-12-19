@@ -311,7 +311,11 @@ impl NetCtl {
                 .await
                 .map(Response::ChangePending),
             Request::VpnDelete { name } => self.vpn_delete(name).await.map(|()| Response::Done),
-            Request::WifiList { .. } | Request::TailscaleStatus => return None,
+            Request::WifiList { .. } | Request::TailscaleStatus => match &self.backend {
+                // Keep the mock's sample answers consistent with the simulated network.
+                Backend::Mock(m) => Ok(m.adjust(crate::mock::perform(req.clone()))),
+                Backend::Nm { .. } => return None,
+            },
         };
         Some(result.unwrap_or_else(|e| {
             tracing::warn!("network action failed: {e:#}");
@@ -780,6 +784,29 @@ mod tests {
             assert_eq!(s.tailscale.exit_node_ip, "");
             assert!(!s.tailscale.route_all);
         });
+    }
+
+    #[tokio::test]
+    async fn mock_wifi_list_and_tailscale_follow_state() {
+        let c = ctl(60);
+        pending(c.perform(&join("Cafe Guest", None)).await.unwrap());
+        let Some(Response::WifiList { networks }) =
+            c.perform(&Request::WifiList { rescan: false }).await
+        else {
+            panic!("expected a Wi-Fi list")
+        };
+        let in_use: Vec<_> = networks
+            .iter()
+            .filter(|n| n.in_use)
+            .map(|n| n.ssid.as_str())
+            .collect();
+        assert_eq!(in_use, vec!["Cafe Guest"]);
+
+        mock(&c).tailscale_patch(&tsctl::want_running_patch(false));
+        let Some(Response::TailscaleStatus(t)) = c.perform(&Request::TailscaleStatus).await else {
+            panic!("expected Tailscale status")
+        };
+        assert_eq!(t.backend_state, "Stopped");
     }
 
     #[test]

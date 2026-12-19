@@ -14,8 +14,8 @@ use sidecar_net::address::UsbObservation;
 use sidecar_net::uplink::LinkObservation;
 use sidecar_net::vpn::{TailscalePrefs, WireGuardConfig};
 use sidecar_proto::{
-    Connectivity, InterfaceKind, NetworkInterface, NetworkSummary, UplinkKind, VpnKind,
-    VpnProfileInfo,
+    Connectivity, InterfaceKind, NetworkInterface, NetworkSummary, Response, UplinkKind, VpnKind,
+    VpnProfileInfo, WifiNetwork, WifiSecurity,
 };
 
 #[derive(Debug, Clone)]
@@ -135,6 +135,48 @@ impl MockNet {
                 },
             );
             v
+        })
+    }
+
+    /// Makes the static sample answers (Wi-Fi list, Tailscale status) match this state.
+    pub fn adjust(&self, resp: Response) -> Response {
+        self.with(|s| match resp {
+            Response::WifiList { mut networks } => {
+                let current = s
+                    .links
+                    .iter()
+                    .find(|l| l.interface == "wlan0" && l.carrier)
+                    .and_then(|l| l.name.clone());
+                for n in &mut networks {
+                    n.in_use = Some(&n.ssid) == current.as_ref();
+                }
+                if let Some(ssid) = current {
+                    if !networks.iter().any(|n| n.ssid == ssid) {
+                        networks.insert(
+                            0,
+                            WifiNetwork {
+                                ssid,
+                                strength: 70,
+                                frequency_mhz: 2437,
+                                security: WifiSecurity::Wpa2,
+                                in_use: true,
+                                interface: "wlan0".into(),
+                            },
+                        );
+                    }
+                }
+                networks.sort_by_key(|n| std::cmp::Reverse((n.in_use, n.strength)));
+                Response::WifiList { networks }
+            }
+            Response::TailscaleStatus(mut t) => {
+                if !s.tailscale.want_running {
+                    t.backend_state = "Stopped".into();
+                } else if !s.tailscale_logged_in {
+                    t.backend_state = "NeedsLogin".into();
+                }
+                Response::TailscaleStatus(t)
+            }
+            other => other,
         })
     }
 
