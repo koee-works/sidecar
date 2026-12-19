@@ -33,6 +33,11 @@ pub const VPN_DAEMON_CGROUPS: &[&str] = &[
     "system.slice/zerotier-one.service",
 ];
 
+/// The Pi's address on its rescue hotspot, and the port sidecar-web serves the rescue page
+/// on there. Port 80 on that address is redirected to it.
+pub const RESCUE_ADDRESS: &str = "10.42.99.1";
+pub const RESCUE_PAGE_PORT: u16 = 8099;
+
 /// Interface name patterns of tunnels Sidecar can bring up.
 pub const TUNNEL_INTERFACES: &[&str] = &["tailscale0", "wg-*", "tun*", "zt*", "wt*"];
 
@@ -78,6 +83,11 @@ impl FirewallPlan {
         out.push_str(
             "  chain input {\n    type filter hook input priority filter; policy accept;\n",
         );
+        out.push_str(&format!(
+            "    # Rescue page: only on the rescue hotspot's address.\n    \
+             ip daddr != {RESCUE_ADDRESS} tcp dport {RESCUE_PAGE_PORT} drop\n    \
+             meta nfproto ipv6 tcp dport {RESCUE_PAGE_PORT} drop\n"
+        ));
         if self.dashboard_on_networks {
             out.push_str("    # Dashboard: answers on every network (the user opted in).\n");
         } else {
@@ -88,6 +98,11 @@ impl FirewallPlan {
             ));
         }
         out.push_str("  }\n");
+
+        out.push_str(&format!(
+            "  chain rescue_redirect {{\n    type nat hook prerouting priority dstnat; policy accept;\n    \
+             ip daddr {RESCUE_ADDRESS} tcp dport 80 redirect to :{RESCUE_PAGE_PORT}\n  }}\n"
+        ));
 
         if let Some(cgroups) = &self.kill_switch {
             out.push_str(
@@ -212,13 +227,16 @@ mod tests {
         assert!(!r.contains("chain output"));
         assert!(r.starts_with("# Written"));
         assert!(r.contains("delete table inet sidecar\n"));
+        // The rescue page answers only on the rescue hotspot, on port 80 there.
+        assert!(r.contains("ip daddr != 10.42.99.1 tcp dport 8099 drop"));
+        assert!(r.contains("ip daddr 10.42.99.1 tcp dport 80 redirect to :8099"));
 
         let open = FirewallPlan {
             dashboard_on_networks: true,
             ..p
         }
         .render();
-        assert!(!open.contains("drop"));
+        assert!(!open.contains("dport { 80, 443 } drop"));
     }
 
     #[test]

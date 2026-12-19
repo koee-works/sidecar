@@ -135,6 +135,169 @@ pub enum Request {
     Sleep,
     /// Leave low-power mode and put everything back as it was.
     Wake,
+    /// One command from the rescue remote (Bluetooth), the rescue hotspot page, or the
+    /// dashboard. A closed list, so a phone can never do more than these.
+    Rescue {
+        command: RescueCommand,
+        #[serde(default)]
+        via: RescueVia,
+    },
+    /// Rescue hotspot and Bluetooth remote state, for the dashboard.
+    RescueStatus,
+    /// Change rescue settings (fields left out stay as they are).
+    RescueSettings {
+        #[serde(default)]
+        auto_hotspot: Option<bool>,
+        #[serde(default)]
+        bluetooth: Option<bool>,
+    },
+    /// Let a new phone pair over Bluetooth for two minutes (or close that window).
+    BluetoothPairing { open: bool },
+    /// Remove a paired phone.
+    BluetoothForget { address: String },
+}
+
+/// Commands a phone may send. Nothing here reads or changes the user's data.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "cmd", rename_all = "snake_case")]
+pub enum RescueCommand {
+    /// Just report the state.
+    Status,
+    /// Rescan Wi-Fi and reconnect saved networks that are down or have no internet.
+    Refresh,
+    /// Undo the network change that is waiting for confirmation.
+    Undo,
+    /// Networks in range (names, strength, security only).
+    WifiList,
+    /// Join a Wi-Fi network. Kept if it reaches the internet within 45 s, else undone.
+    JoinWifi {
+        ssid: String,
+        #[serde(default)]
+        passphrase: Option<String>,
+    },
+    /// Start or stop the rescue Wi-Fi hotspot.
+    Hotspot {
+        on: bool,
+    },
+    /// Use (or stop using) a paired phone's internet over Bluetooth: the phone sending this
+    /// over Bluetooth, or from the dashboard the paired phone with `address`.
+    PhoneInternet {
+        on: bool,
+        #[serde(default)]
+        address: Option<String>,
+    },
+    Sleep,
+    Wake,
+    Restart,
+    Shutdown,
+}
+
+/// Where a rescue command came from.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum RescueVia {
+    #[default]
+    Dashboard,
+    Hotspot,
+    /// Over Bluetooth, from the paired phone with this address.
+    Bluetooth,
+}
+
+/// Answer to a rescue command: what happened, plus a short state summary small enough for
+/// one Bluetooth read.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct RescueReply {
+    pub ok: bool,
+    pub message: String,
+    pub state: RescueSnapshot,
+    /// Only for `wifi_list`.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub networks: Vec<RescueWifi>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RescueWifi {
+    pub ssid: String,
+    pub strength: u8,
+    pub secured: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub struct RescueSnapshot {
+    /// What carries the internet, such as "Wi-Fi Home" or "Computer (USB)". None: offline.
+    pub internet: Option<String>,
+    /// `full`, `limited`, `portal`, `none` or `unknown`.
+    pub connectivity: String,
+    pub sleeping: bool,
+    pub hotspot: bool,
+    pub phone_internet: bool,
+    /// A network change is waiting for confirmation (so `undo` would do something).
+    pub pending_change: bool,
+}
+
+/// Rescue state for the dashboard.
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub struct RescueSummary {
+    pub hotspot: HotspotInfo,
+    pub bluetooth: BluetoothInfo,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub struct HotspotInfo {
+    pub active: bool,
+    pub ssid: String,
+    pub password: String,
+    /// The rescue page's address while the hotspot is on.
+    pub url: String,
+    /// Start it by itself after two minutes without internet.
+    pub auto_start: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub struct BluetoothInfo {
+    /// The Pi has a working Bluetooth adapter.
+    pub available: bool,
+    /// The user wants the rescue remote on.
+    pub enabled: bool,
+    pub pairing_open: bool,
+    #[serde(default)]
+    pub pairing_secs_left: u64,
+    /// The code to type on the phone, while a phone is pairing.
+    #[serde(default)]
+    pub passkey: Option<String>,
+    pub devices: Vec<BluetoothDevice>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct BluetoothDevice {
+    pub address: String,
+    pub name: String,
+    pub connected: bool,
+    /// The phone offers internet sharing over Bluetooth.
+    pub can_share_internet: bool,
+    pub sharing_internet: bool,
+}
+
+/// `AA:BB:CC:DD:EE:FF`
+pub fn is_bluetooth_address(a: &str) -> bool {
+    a.len() == 17
+        && a.split(':').count() == 6
+        && a.split(':')
+            .all(|p| p.len() == 2 && p.bytes().all(|b| b.is_ascii_hexdigit()))
+}
+
+fn check_wifi_join(ssid: &str, passphrase: &Option<String>) -> Result<(), String> {
+    if ssid.is_empty() || ssid.len() > 32 {
+        return Err("a Wi-Fi network name is 1 to 32 bytes long".into());
+    }
+    if let Some(p) = passphrase {
+        let printable = p.bytes().all(|b| (0x20..0x7f).contains(&b));
+        let hex_key = p.len() == 64 && p.bytes().all(|b| b.is_ascii_hexdigit());
+        if !(hex_key || (printable && (8..=63).contains(&p.len()))) {
+            return Err("a Wi-Fi password is 8 to 63 printable characters".into());
+        }
+    }
+    Ok(())
 }
 
 /// What to do with Tailscale's exit node.
@@ -214,16 +377,22 @@ impl Request {
     /// Checks the arguments of an action before anything acts on them.
     pub fn validate(&self) -> Result<(), String> {
         match self {
-            Request::WifiConnect { ssid, passphrase } => {
-                if ssid.is_empty() || ssid.len() > 32 {
-                    return Err("a Wi-Fi network name is 1 to 32 bytes long".into());
-                }
-                if let Some(p) = passphrase {
-                    let printable = p.bytes().all(|b| (0x20..0x7f).contains(&b));
-                    let hex_key = p.len() == 64 && p.bytes().all(|b| b.is_ascii_hexdigit());
-                    if !(hex_key || (printable && (8..=63).contains(&p.len()))) {
-                        return Err("a Wi-Fi password is 8 to 63 printable characters".into());
-                    }
+            Request::WifiConnect { ssid, passphrase } => check_wifi_join(ssid, passphrase),
+            Request::Rescue {
+                command: RescueCommand::JoinWifi { ssid, passphrase },
+                ..
+            } => check_wifi_join(ssid, passphrase),
+            Request::Rescue {
+                command:
+                    RescueCommand::PhoneInternet {
+                        address: Some(address),
+                        ..
+                    },
+                ..
+            }
+            | Request::BluetoothForget { address } => {
+                if !is_bluetooth_address(address) {
+                    return Err("that isn't a Bluetooth address".into());
                 }
                 Ok(())
             }
@@ -404,6 +573,23 @@ impl std::fmt::Display for Request {
             Request::Reboot => write!(f, "reboot"),
             Request::Sleep => write!(f, "sleep"),
             Request::Wake => write!(f, "wake"),
+            // The Wi-Fi password must never reach the logs.
+            Request::Rescue { command, via } => match command {
+                RescueCommand::JoinWifi { ssid, .. } => {
+                    write!(f, "rescue(join_wifi {ssid:?}, via={via:?})")
+                }
+                other => write!(f, "rescue({other:?}, via={via:?})"),
+            },
+            Request::RescueStatus => write!(f, "rescue_status"),
+            Request::RescueSettings {
+                auto_hotspot,
+                bluetooth,
+            } => write!(
+                f,
+                "rescue_settings(auto_hotspot={auto_hotspot:?}, bluetooth={bluetooth:?})"
+            ),
+            Request::BluetoothPairing { open } => write!(f, "bluetooth_pairing(open={open})"),
+            Request::BluetoothForget { address } => write!(f, "bluetooth_forget({address})"),
             Request::NetSettingsSet {
                 dashboard_on_networks,
                 kill_switch,
@@ -454,6 +640,8 @@ pub enum Response {
     PowerStatus {
         sleeping: bool,
     },
+    RescueReply(RescueReply),
+    RescueStatus(RescueSummary),
     Error {
         message: String,
     },
@@ -722,6 +910,26 @@ mod tests {
         assert_eq!(r, Request::WifiList { rescan: true });
         let r: Request = serde_json::from_str(r#"{"action":"tailscale_status"}"#).unwrap();
         assert_eq!(r, Request::TailscaleStatus);
+    }
+
+    #[test]
+    fn rescue_wire_format_and_logging() {
+        let r: Request = serde_json::from_str(
+            r#"{"action":"rescue","command":{"cmd":"join_wifi","ssid":"Cafe","passphrase":"hunter2hunter2"}}"#,
+        )
+        .unwrap();
+        assert!(r.validate().is_ok());
+        let logged = r.to_string();
+        assert!(logged.contains("Cafe") && !logged.contains("hunter2"));
+        let bad: Request = serde_json::from_str(
+            r#"{"action":"rescue","command":{"cmd":"join_wifi","ssid":"","passphrase":null}}"#,
+        )
+        .unwrap();
+        assert!(bad.validate().is_err());
+        assert!(serde_json::from_str::<RescueCommand>(r#"{"cmd":"rm_rf"}"#).is_err());
+        assert!(is_bluetooth_address("AA:bb:01:23:45:67"));
+        assert!(!is_bluetooth_address("AA:bb:01:23:45"));
+        assert!(!is_bluetooth_address("AA:bb:01:23:45:6g"));
     }
 
     #[test]

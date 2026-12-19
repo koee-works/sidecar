@@ -1093,6 +1093,7 @@ dependencies = [
  "serde_json",
  "sidecar-hostlink",
  "sidecar-proto",
+ "socket2",
  "tempfile",
  "tokio",
  "tower",

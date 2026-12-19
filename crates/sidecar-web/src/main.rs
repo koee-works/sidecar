@@ -11,6 +11,7 @@ mod net_api;
 mod notes;
 mod power;
 mod prefs;
+mod rescue;
 mod security;
 mod setup;
 mod traffic;
@@ -114,6 +115,23 @@ async fn main() -> Result<()> {
             timer_state.vault.expire_if_idle();
         }
     });
+
+    // The rescue page on the rescue hotspot ("off" to leave it out, e.g. in development).
+    let rescue_listen = env_or(
+        "SIDECAR_RESCUE_LISTEN",
+        &format!("{}:{}", rescue::RESCUE_ADDRESS, rescue::RESCUE_PORT),
+    );
+    if rescue_listen != "off" {
+        let addr: SocketAddr = rescue_listen
+            .parse()
+            .context("SIDECAR_RESCUE_LISTEN must be host:port or off")?;
+        let rescue_state = state.clone();
+        tokio::spawn(async move {
+            if let Err(e) = rescue::serve_hotspot(rescue_state, addr).await {
+                tracing::warn!("rescue page not available: {e:#}");
+            }
+        });
+    }
 
     let listener = tokio::net::TcpListener::bind(listen)
         .await

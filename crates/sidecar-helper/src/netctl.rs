@@ -84,7 +84,7 @@ const KILL_SWITCH_FILE: &str = "killswitch";
 pub const FIREWALL_FILE: &str = "firewall.nft";
 
 /// Writes a root-only file in place (the path unit reacts to the write being closed).
-fn write_private(path: &std::path::Path, text: &str) -> Result<()> {
+pub(crate) fn write_private(path: &std::path::Path, text: &str) -> Result<()> {
     use std::io::Write;
     use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
     let mut f = std::fs::OpenOptions::new()
@@ -676,7 +676,12 @@ impl NetCtl {
             | Request::PowerOff
             | Request::Reboot
             | Request::Sleep
-            | Request::Wake => return None,
+            | Request::Wake
+            | Request::Rescue { .. }
+            | Request::RescueStatus
+            | Request::RescueSettings { .. }
+            | Request::BluetoothPairing { .. }
+            | Request::BluetoothForget { .. } => return None,
         };
         Some(result.unwrap_or_else(|e| {
             tracing::warn!("network action failed: {e:#}");
@@ -1872,7 +1877,7 @@ mod tests {
             .unwrap(),
         );
         assert!(p.description.contains("Wi-Fi"));
-        assert!(!firewall(&c).contains("drop"));
+        assert!(!firewall(&c).contains("tcp dport { 80, 443 } drop"));
         // Not confirmed: closed again.
         c.tick(Instant::now() + Duration::from_secs(61))
             .await

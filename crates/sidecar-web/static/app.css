@@ -302,3 +302,9 @@ input.mono { font-family: var(--sc-font-family-mono); letter-spacing: .02em; }
 .confirm { margin-top: var(--sc-space-3); padding: var(--sc-space-3); border-radius: var(--sc-radius-sm);
            background: var(--sc-color-surface-sunken); border: var(--sc-border-width-thin) solid var(--sc-color-border); }
 .confirm p { margin: var(--sc-space-1) 0 var(--sc-space-3); }
+
+/* ---- phone rescue ---- */
+.rescue h3 { display: flex; align-items: center; gap: var(--sc-space-1); margin: var(--sc-space-4) 0 var(--sc-space-2); }
+.rescue h3:first-child { margin-top: 0; }
+.rescue ul.list .row { margin-top: 0; }
+.banner.sleep-banner { margin: 0 0 var(--sc-space-3); }

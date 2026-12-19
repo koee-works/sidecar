@@ -776,6 +776,276 @@ pub async fn openvpn_add(
     Ok(())
 }
 
+// ------------------------------------------------------------------- rescue features
+
+/// NetworkManager profile of the rescue hotspot.
+pub const RESCUE_ID: &str = "sidecar-rescue";
+/// The Pi's address on the rescue hotspot (NetworkManager shared mode hands out the rest).
+pub const RESCUE_ADDRESS: &str = sidecar_net::firewall::RESCUE_ADDRESS;
+/// Profiles for using a phone's internet over Bluetooth: `sidecar-bt-<address without :>`.
+const BT_PREFIX: &str = "sidecar-bt-";
+
+const NM_DEVICE_TYPE_ETHERNET: u32 = 1;
+const NM_DEVICE_TYPE_WIFI: u32 = 2;
+// NMConnectivityState
+const NM_CONNECTIVITY_NONE: u32 = 1;
+const NM_CONNECTIVITY_LIMITED: u32 = 3;
+
+async fn active_id(conn: &Connection, ac: &OwnedObjectPath) -> Option<String> {
+    if is_null(ac) {
+        return None;
+    }
+    NmActiveProxy::builder(conn)
+        .path(ac.clone())
+        .ok()?
+        .build()
+        .await
+        .ok()?
+        .id()
+        .await
+        .ok()
+}
+
+/// "Refresh network": rescans Wi-Fi, then asks NetworkManager to bring up the best saved
+/// connection on each Wi-Fi and Ethernet device that is down, or up without internet. The
+/// USB link and the rescue hotspot are left alone. Returns how many devices it nudged.
+pub async fn refresh_uplinks() -> Result<usize> {
+    let conn = system().await?;
+    let nm = NmCoreProxy::new(&conn).await?;
+    let root = ObjectPath::try_from("/")?;
+    let mut nudged = 0;
+    for path in nm.get_devices().await? {
+        let dev = NmDeviceProxy::builder(&conn)
+            .path(path.clone())?
+            .build()
+            .await?;
+        let kind = dev.device_type().await.unwrap_or(0);
+        if kind != NM_DEVICE_TYPE_WIFI && kind != NM_DEVICE_TYPE_ETHERNET {
+            continue;
+        }
+        if dev.interface().await.ok().as_deref() == Some(USB_IFACE) {
+            continue;
+        }
+        let ac = dev.active_connection().await.unwrap_or_default();
+        if active_id(&conn, &ac).await.as_deref() == Some(RESCUE_ID) {
+            continue;
+        }
+        if kind == NM_DEVICE_TYPE_WIFI {
+            if let Ok(w) = crate::wifi::WirelessProxy::builder(&conn)
+                .path(path.clone())?
+                .build()
+                .await
+            {
+                let _ = w.request_scan(HashMap::new()).await;
+                tokio::time::sleep(Duration::from_secs(3)).await;
+            }
+        }
+        let up = dev.state().await.unwrap_or(0) == NM_DEVICE_STATE_ACTIVATED;
+        let c = dev.ip4_connectivity().await.unwrap_or(0);
+        if up && c != NM_CONNECTIVITY_NONE && c != NM_CONNECTIVITY_LIMITED {
+            continue;
+        }
+        // "/" as the connection: NetworkManager picks the best saved one for the device.
+        match nm.activate_connection(&root, &path.as_ref(), &root).await {
+            Ok(_) => nudged += 1,
+            Err(e) => tracing::info!("refresh: nothing to bring up on {}: {e}", path.as_str()),
+        }
+    }
+    Ok(nudged)
+}
+
+/// The first Wi-Fi device's interface name.
+async fn wifi_iface(conn: &Connection) -> Result<String> {
+    let nm = NmCoreProxy::new(conn).await?;
+    for path in nm.get_devices().await? {
+        let dev = NmDeviceProxy::builder(conn).path(path)?.build().await?;
+        if dev.device_type().await.unwrap_or(0) == NM_DEVICE_TYPE_WIFI {
+            return Ok(dev.interface().await?);
+        }
+    }
+    Err(anyhow!("this Sidecar has no Wi-Fi"))
+}
+
+async fn find_active(
+    conn: &Connection,
+    pred: impl Fn(&str) -> bool,
+) -> Result<Vec<(OwnedObjectPath, String)>> {
+    let nm = NmCoreProxy::new(conn).await?;
+    let mut out = Vec::new();
+    for ac in nm.active_connections().await? {
+        if let Some(id) = active_id(conn, &ac).await {
+            if pred(&id) {
+                out.push((ac, id));
+            }
+        }
+    }
+    Ok(out)
+}
+
+pub async fn rescue_hotspot_active() -> Result<bool> {
+    let conn = system().await?;
+    Ok(!find_active(&conn, |id| id == RESCUE_ID).await?.is_empty())
+}
+
+/// Starts the rescue hotspot (writing its profile fresh, so a changed name or password
+/// applies) or stops it.
+pub async fn rescue_hotspot_set(on: bool, ssid: &str, psk: &str) -> Result<()> {
+    let conn = system().await?;
+    let nm = NmCoreProxy::new(&conn).await?;
+    if !on {
+        for (ac, _) in find_active(&conn, |id| id == RESCUE_ID).await? {
+            nm.deactivate_connection(&ac.as_ref()).await?;
+        }
+        return Ok(());
+    }
+    if let Ok(old) = find_connection(&conn, RESCUE_ID).await {
+        let _ = NmSettingsConnectionProxy::builder(&conn)
+            .path(old)?
+            .build()
+            .await?
+            .delete()
+            .await;
+    }
+    let iface = wifi_iface(&conn).await?;
+    let mut connection: HashMap<&str, Value> = HashMap::new();
+    connection.insert("id", Value::from(RESCUE_ID));
+    connection.insert("type", Value::from("802-11-wireless"));
+    connection.insert("interface-name", Value::from(iface.clone()));
+    connection.insert("autoconnect", Value::from(false));
+    let mut wifi: HashMap<&str, Value> = HashMap::new();
+    wifi.insert("ssid", Value::from(ssid.as_bytes().to_vec()));
+    wifi.insert("mode", Value::from("ap"));
+    wifi.insert("band", Value::from("bg"));
+    let mut sec: HashMap<&str, Value> = HashMap::new();
+    sec.insert("key-mgmt", Value::from("wpa-psk"));
+    sec.insert("psk", Value::from(psk));
+    sec.insert("proto", Value::from(vec!["rsn"]));
+    sec.insert("pairwise", Value::from(vec!["ccmp"]));
+    sec.insert("group", Value::from(vec!["ccmp"]));
+    let mut addr: HashMap<String, Value> = HashMap::new();
+    addr.insert("address".into(), Value::from(RESCUE_ADDRESS));
+    addr.insert("prefix".into(), Value::U32(24));
+    let mut v4: HashMap<&str, Value> = HashMap::new();
+    v4.insert("method", Value::from("shared"));
+    v4.insert("address-data", Value::from(vec![addr]));
+    let mut v6: HashMap<&str, Value> = HashMap::new();
+    v6.insert("method", Value::from("ignore"));
+    let mut settings = HashMap::new();
+    settings.insert("connection", connection);
+    settings.insert("802-11-wireless", wifi);
+    settings.insert("802-11-wireless-security", sec);
+    settings.insert("ipv4", v4);
+    settings.insert("ipv6", v6);
+    let path = NmSettingsProxy::new(&conn)
+        .await?
+        .add_connection(settings)
+        .await
+        .map_err(|e| anyhow!("NetworkManager refused the rescue hotspot: {e}"))?;
+    let dev = device_by_iface(&conn, &iface).await?;
+    let root = ObjectPath::try_from("/")?;
+    nm.activate_connection(&path.as_ref(), dev.inner().path(), &root)
+        .await
+        .map_err(|e| anyhow!("could not start the rescue hotspot: {e}"))?;
+    Ok(())
+}
+
+fn bt_id(address: &str) -> String {
+    format!(
+        "{BT_PREFIX}{}",
+        address.replace(':', "").to_ascii_lowercase()
+    )
+}
+
+/// The phone whose internet is in use over Bluetooth, if any (as `sidecar-bt-…` ids).
+pub async fn bt_pan_active() -> Result<Vec<String>> {
+    let conn = system().await?;
+    Ok(find_active(&conn, |id| id.starts_with(BT_PREFIX))
+        .await?
+        .into_iter()
+        .map(|(_, id)| id)
+        .collect())
+}
+
+pub fn bt_pan_matches(active_ids: &[String], address: &str) -> bool {
+    active_ids.iter().any(|id| *id == bt_id(address))
+}
+
+/// Uses a paired phone's internet over Bluetooth (PAN), or stops using any.
+pub async fn bt_pan_set(address: Option<&str>) -> Result<()> {
+    let conn = system().await?;
+    let nm = NmCoreProxy::new(&conn).await?;
+    for (ac, _) in find_active(&conn, |id| id.starts_with(BT_PREFIX)).await? {
+        nm.deactivate_connection(&ac.as_ref()).await?;
+    }
+    let Some(address) = address else {
+        return Ok(());
+    };
+    let id = bt_id(address);
+    let path = match find_connection(&conn, &id).await {
+        Ok(p) => p,
+        Err(_) => {
+            let bdaddr: Vec<u8> = address
+                .split(':')
+                .map(|h| u8::from_str_radix(h, 16))
+                .collect::<Result<_, _>>()
+                .map_err(|_| anyhow!("bad Bluetooth address"))?;
+            let mut connection: HashMap<&str, Value> = HashMap::new();
+            connection.insert("id", Value::from(id.clone()));
+            connection.insert("type", Value::from("bluetooth"));
+            connection.insert("autoconnect", Value::from(false));
+            let mut bt: HashMap<&str, Value> = HashMap::new();
+            bt.insert("bdaddr", Value::from(bdaddr));
+            bt.insert("type", Value::from("panu"));
+            let mut v4: HashMap<&str, Value> = HashMap::new();
+            v4.insert("method", Value::from("auto"));
+            let mut v6: HashMap<&str, Value> = HashMap::new();
+            v6.insert("method", Value::from("auto"));
+            let mut settings = HashMap::new();
+            settings.insert("connection", connection);
+            settings.insert("bluetooth", bt);
+            settings.insert("ipv4", v4);
+            settings.insert("ipv6", v6);
+            NmSettingsProxy::new(&conn)
+                .await?
+                .add_connection(settings)
+                .await
+                .map_err(|e| anyhow!("NetworkManager refused the Bluetooth profile: {e}"))?
+        }
+    };
+    let root = ObjectPath::try_from("/")?;
+    let ac = nm
+        .activate_connection(&path.as_ref(), &root, &root)
+        .await
+        .map_err(|e| anyhow!("the phone didn't share its internet: {e}"))?;
+    let ac = NmActiveProxy::builder(&conn).path(ac)?.build().await?;
+    for _ in 0..80 {
+        match ac.state().await {
+            Ok(2) => return Ok(()),
+            Ok(4) | Err(_) => {
+                return Err(anyhow!(
+                    "the phone didn't share its internet. Turn on Bluetooth tethering on the phone."
+                ))
+            }
+            _ => tokio::time::sleep(Duration::from_millis(250)).await,
+        }
+    }
+    Err(anyhow!("the phone didn't answer within 20 seconds"))
+}
+
+/// Deletes the saved Bluetooth internet profile of a phone that was forgotten.
+pub async fn bt_pan_forget(address: &str) -> Result<()> {
+    let conn = system().await?;
+    if let Ok(path) = find_connection(&conn, &bt_id(address)).await {
+        NmSettingsConnectionProxy::builder(&conn)
+            .path(path)?
+            .build()
+            .await?
+            .delete()
+            .await?;
+    }
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
