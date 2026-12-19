@@ -1,0 +1,12 @@
+[Unit]
+Description=Sidecar boot checks (status LED, reset file, Linux user lock)
+After=local-fs.target systemd-sysusers.service
+Before=NetworkManager.service tailscaled.service ssh.service authelia.service caddy.service sidecar-helper.service sidecar-web.service sidecar-firstboot.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/lib/sidecar/sidecar-boot
+RemainAfterExit=yes
+
+[Install]
+WantedBy=multi-user.target
