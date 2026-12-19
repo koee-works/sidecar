@@ -40,6 +40,8 @@ pub fn router(state: Arc<AppState>) -> Router {
         .route("/assets/app.js", get(app_js))
         .route("/assets/app.css", get(app_css))
         .route("/api/me", get(me))
+        // Cheap liveness check: the dashboard hides vault content when this stops answering.
+        .route("/api/alive", get(|| async { StatusCode::NO_CONTENT }))
         .route("/api/vault", get(vault_status))
         .route("/api/vault/setup", post(vault_setup))
         .route("/api/vault/unlock", post(vault_unlock))
