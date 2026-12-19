@@ -619,18 +619,27 @@ function renderNetwork(main) {
   function renderVpn(list) {
     vpnCard.hidden = false;
     const rows = list.map((v) => {
-      const name = h("span", { class: "name" }, v.name, h("span", { class: "meta" }, `  ${v.kind === "wireguard" ? "WireGuard" : "Tailscale"}`));
+      const kindLabel = { wireguard: "WireGuard", openvpn: "OpenVPN", netbird: "NetBird", tailscale: "Tailscale", zerotier: "ZeroTier" }[v.kind] || v.kind;
+      const name = h("span", { class: "name" }, v.name, h("span", { class: "meta" }, `  ${kindLabel}`));
+      if (v.detail) name.append(h("div", { class: "meta detail" }, v.detail));
       if (v.active) name.append(h("span", { class: "tag ok" }, v.full_tunnel ? "On · all traffic" : "On"));
-      const toggle = h("button", { type: "button", class: "ghost small" }, v.active ? "Turn off" : "Turn on");
+      const toggle = h("button", { type: "button", class: "ghost small" },
+        v.kind === "zerotier" ? "Leave" : v.active ? "Turn off" : "Turn on");
       toggle.addEventListener("click", async () => {
         toggle.disabled = true;
         try {
-          await runChange(() => api("POST", `/api/net/vpn/${encodeURIComponent(v.name)}/${v.active ? "down" : "up"}`));
+          const dir = v.kind === "zerotier" || v.active ? "down" : "up";
+          await runChange(() => api("POST", `/api/net/vpn/${encodeURIComponent(v.name)}/${dir}`));
         } catch (e) { if (e.message !== "Undone.") toast(e.message); }
         refreshAll();
       });
       const actions = h("span", { class: "row" }, toggle);
-      if (v.kind === "wireguard") {
+      if (v.kind === "netbird" && !v.active) {
+        const setup = h("button", { type: "button", class: "ghost small" }, "Sign in");
+        setup.addEventListener("click", () => netbirdSignIn(setup));
+        actions.prepend(setup);
+      }
+      if (v.kind === "wireguard" || v.kind === "openvpn") {
         const del = h("button", { type: "button", class: "danger small" }, "Remove");
         del.addEventListener("click", async () => {
           if (del.dataset.armed !== "1") {
@@ -648,32 +657,107 @@ function renderNetwork(main) {
     });
     vpnBox.replaceChildren(
       rows.length ? h("ul", { class: "list" }, rows) : h("p", { class: "empty" }, "No VPN profiles yet."),
-      wireguardForm());
+      importForm(), zerotierForm());
   }
 
-  function wireguardForm() {
-    const details = h("details", { class: "wg" }, h("summary", {}, "Add a WireGuard profile"));
-    const nameIn = h("input", { type: "text", id: "wg-name", maxlength: "15", autocomplete: "off", spellcheck: "false" });
-    const conf = h("textarea", { id: "wg-conf", rows: "8", spellcheck: "false", class: "mono" });
+  function zerotierForm() {
+    const details = h("details", { class: "wg" }, h("summary", {}, "Join a ZeroTier network"));
+    const id = h("input", { type: "text", id: "zt-id", maxlength: "16", autocomplete: "off", spellcheck: "false", class: "mono" });
+    const allowDefault = h("input", { type: "checkbox", id: "zt-default" });
+    const err = h("div", { class: "error-text", role: "alert" });
+    const go = h("button", { type: "submit", class: "small" }, "Join");
+    details.append(h("form", { onsubmit: async (ev) => {
+      ev.preventDefault();
+      err.textContent = "";
+      const nid = id.value.trim().toLowerCase();
+      if (!/^[0-9a-f]{16}$/.test(nid)) { err.textContent = "A ZeroTier network ID is 16 characters, 0-9 and a-f."; id.focus(); return; }
+      go.disabled = true;
+      try {
+        await runChange(() => api("POST", "/api/net/zerotier/join", { network_id: nid, allow_default: allowDefault.checked }));
+        toast("Joined. If the network needs approval, authorize this device in ZeroTier Central.");
+        loadConns();
+      } catch (e) { if (e.message !== "Undone.") err.textContent = e.message; go.disabled = false; }
+    } },
+      h("div", { class: "field" }, h("label", { for: "zt-id" }, "Network ID"), id,
+        h("div", { class: "hint" }, "From ZeroTier Central or your network's admin.")),
+      h("div", { class: "field row" }, allowDefault,
+        h("label", { for: "zt-default", class: "inline" }, "Send all internet traffic through this network")),
+      err, h("div", { class: "row" }, go)));
+    return details;
+  }
+
+  // NetBird: sign in with a browser link and code, or a setup key from the NetBird admin.
+  function netbirdSignIn(btn) {
+    const box = h("div", { class: "join" });
+    const key = h("input", { type: "password", id: "nb-key", autocomplete: "off" });
+    const err = h("div", { class: "error-text", role: "alert" });
+    const go = h("button", { type: "submit", class: "small" }, "Connect NetBird");
+    box.append(h("form", { onsubmit: async (ev) => {
+      ev.preventDefault();
+      err.textContent = ""; go.disabled = true;
+      try {
+        const r = await api("POST", "/api/net/netbird/up", key.value ? { setup_key: key.value } : {});
+        if (r.auth_url && /^https:\/\//.test(r.auth_url)) {
+          box.replaceChildren(
+            h("p", {}, "Open this link, sign in, and enter the code if asked. The Sidecar finishes by itself."),
+            h("p", {}, h("a", { href: r.auth_url, target: "_blank", rel: "noopener noreferrer" }, "Sign in to NetBird")),
+            r.user_code ? h("p", {}, "Code: ", h("strong", {}, r.user_code)) : null);
+        } else {
+          toast(`NetBird: ${r.status || "connected"}`);
+          loadConns();
+        }
+      } catch (e) { err.textContent = e.message; go.disabled = false; }
+    } },
+      h("div", { class: "field" }, h("label", { for: "nb-key" }, "Setup key (optional)"), key,
+        h("div", { class: "hint" }, "Leave empty to sign in with your NetBird account in the browser.")),
+      err, h("div", { class: "row" }, go)));
+    btn.closest("li").after(h("li", { class: "has-join" }, box));
+    btn.disabled = true;
+    key.focus();
+  }
+
+  function importForm() {
+    const details = h("details", { class: "wg" }, h("summary", {}, "Add a VPN profile"));
+    const kind = h("select", { id: "vpn-kind" },
+      h("option", { value: "wireguard" }, "WireGuard (.conf)"),
+      h("option", { value: "openvpn" }, "OpenVPN (.ovpn)"));
+    const nameIn = h("input", { type: "text", id: "vpn-name", maxlength: "15", autocomplete: "off", spellcheck: "false" });
+    const conf = h("textarea", { id: "vpn-conf", rows: "8", spellcheck: "false", class: "mono" });
+    const user = h("input", { type: "text", id: "vpn-user", autocomplete: "off", spellcheck: "false" });
+    const pass = h("input", { type: "password", id: "vpn-pass", autocomplete: "off" });
+    const creds = h("div", { hidden: true },
+      h("div", { class: "field" }, h("label", { for: "vpn-user" }, "VPN user name"), user),
+      h("div", { class: "field" }, h("label", { for: "vpn-pass" }, "VPN password"), pass,
+        h("div", { class: "hint" }, "From your VPN provider, often different from your account password.")));
+    kind.addEventListener("change", () => { creds.hidden = kind.value !== "openvpn"; });
     const err = h("div", { class: "error-text", role: "alert" });
     const save = h("button", { type: "submit", class: "small" }, "Add profile");
     details.append(h("form", { onsubmit: async (ev) => {
       ev.preventDefault();
       err.textContent = "";
-      if (!/^[a-z0-9_-]{1,15}$/.test(nameIn.value)) { err.textContent = "Use 1 to 15 lowercase letters, digits, - or _."; nameIn.focus(); return; }
-      if (!conf.value.includes("[Interface]")) { err.textContent = "Paste the whole .conf file, starting with [Interface]."; conf.focus(); return; }
+      const name = nameIn.value.trim();
+      if (!/^[a-z0-9_-]{1,15}$/.test(name)) { err.textContent = "Use 1 to 15 lowercase letters, digits, - or _."; nameIn.focus(); return; }
+      if (name === "tailscale" || name === "netbird") { err.textContent = "That name is taken by a built-in VPN."; nameIn.focus(); return; }
+      if (kind.value === "wireguard" && !conf.value.includes("[Interface]")) { err.textContent = "Paste the whole .conf file, starting with [Interface]."; conf.focus(); return; }
+      if (kind.value === "openvpn" && !/^\s*remote\s/m.test(conf.value)) { err.textContent = "Paste the whole .ovpn file. It should have a \"remote\" line."; conf.focus(); return; }
       save.disabled = true;
       try {
-        await api("POST", "/api/net/wireguard", { name: nameIn.value, config: conf.value });
-        conf.value = "";
-        toast(`Added ${nameIn.value}. Turn it on when you need it.`);
+        if (kind.value === "wireguard") {
+          await api("POST", "/api/net/wireguard", { name, config: conf.value });
+        } else {
+          await api("POST", "/api/net/openvpn", { name, config: conf.value, username: user.value || null, password: pass.value || null });
+        }
+        conf.value = ""; pass.value = "";
+        toast(`Added ${name}. Turn it on when you need it.`);
         loadConns();
       } catch (e) { err.textContent = e.message; save.disabled = false; }
     } },
-      h("div", { class: "field" }, h("label", { for: "wg-name" }, "Name"), nameIn,
+      h("div", { class: "field" }, h("label", { for: "vpn-kind" }, "Type"), kind),
+      h("div", { class: "field" }, h("label", { for: "vpn-name" }, "Name"), nameIn,
         h("div", { class: "hint" }, "Short, like home or office.")),
-      h("div", { class: "field" }, h("label", { for: "wg-conf" }, "Configuration file"), conf,
-        h("div", { class: "hint" }, "From your WireGuard server or VPN provider. It's stored on the Sidecar only.")),
+      h("div", { class: "field" }, h("label", { for: "vpn-conf" }, "Configuration file"), conf,
+        h("div", { class: "hint" }, "From your VPN server or provider. It's stored on the Sidecar only.")),
+      creds,
       err, h("div", { class: "row" }, save)));
     return details;
   }
@@ -746,14 +830,17 @@ function renderNetwork(main) {
   }
 
   // ---- Tailscale
+  let lastAuthUrl = null;
   async function loadTs() {
     tsBtn.disabled = true;
     try {
       const s = await api("GET", "/api/tailscale");
       const [label, cls] = TS_STATE[s.backend_state] || [s.backend_state || "Unknown", "warn"];
       const parts = [h("p", { class: cls }, label)];
-      if (s.auth_url && s.auth_url.startsWith("https://login.tailscale.com/")) {
-        parts.push(h("p", {}, h("a", { href: s.auth_url, target: "_blank", rel: "noopener noreferrer" }, "Sign in to Tailscale")));
+      // A sign-in link from the status, or from the last "connect" or server switch.
+      const authUrl = s.auth_url || (s.backend_state === "NeedsLogin" ? lastAuthUrl : null);
+      if (authUrl && /^https:\/\//.test(authUrl)) {
+        parts.push(h("p", {}, h("a", { href: authUrl, target: "_blank", rel: "noopener noreferrer" }, "Sign in to finish connecting")));
       }
       const dl = h("dl", { class: "facts" });
       if (s.tailnet) dl.append(h("dt", {}, "Tailnet"), h("dd", {}, s.tailnet));
@@ -785,9 +872,7 @@ function renderNetwork(main) {
           await runChange(() => api("POST", "/api/net/tailscale/down"));
         } else {
           const r = await api("POST", "/api/net/tailscale/up");
-          if (r && r.auth_url && r.auth_url.startsWith("https://login.tailscale.com/")) {
-            toast("Open the sign-in link to finish connecting.");
-          }
+          if (r && r.auth_url) { lastAuthUrl = r.auth_url; toast("Open the sign-in link to finish connecting."); }
         }
       } catch (e) {
         if (e.status === 404 || e.status === 405) toast("This Sidecar can't change Tailscale from here yet.");
@@ -797,7 +882,49 @@ function renderNetwork(main) {
     });
     const row = h("div", { class: "row" }, btn);
     row.style.margin = "12px 0 4px";
-    return row;
+    return h("div", {}, row, headscaleForm());
+  }
+
+  // Tailscale's client can sign in to a self-hosted Headscale server instead.
+  function headscaleForm() {
+    const details = h("details", { class: "wg" }, h("summary", {}, "Use your own server (Headscale)"));
+    const server = h("input", { type: "text", id: "hs-url", placeholder: "https://headscale.example.com", autocomplete: "off", spellcheck: "false" });
+    const key = h("input", { type: "password", id: "hs-key", autocomplete: "off" });
+    const err = h("div", { class: "error-text", role: "alert" });
+    const go = h("button", { type: "submit", class: "small" }, "Switch server");
+    const back = h("button", { type: "button", class: "ghost small" }, "Back to Tailscale's servers");
+    async function switchTo(loginServer, authKey, button) {
+      // Switching signs out of the current server; ask once by arming the button.
+      if (button.dataset.armed !== "1") {
+        button.dataset.armed = "1";
+        const label = button.textContent;
+        button.textContent = "This signs out of the current server. Click again";
+        setTimeout(() => { button.dataset.armed = ""; button.textContent = label; }, 5000);
+        return;
+      }
+      button.dataset.armed = "";
+      button.disabled = true;
+      err.textContent = "";
+      try {
+        const r = await api("POST", "/api/net/tailscale/up", authKey ? { login_server: loginServer, auth_key: authKey } : { login_server: loginServer });
+        key.value = "";
+        lastAuthUrl = r.auth_url || null;
+        toast(r.auth_url ? "Open the sign-in link to finish connecting." : `Tailscale: ${r.backend_state}`);
+        loadTs(); loadConns();
+      } catch (e) { err.textContent = e.message; button.disabled = false; }
+    }
+    back.addEventListener("click", () => switchTo("https://controlplane.tailscale.com", null, back));
+    details.append(h("form", { onsubmit: (ev) => {
+      ev.preventDefault();
+      const url = server.value.trim();
+      if (!/^https:\/\/[^\s/]+/.test(url)) { err.textContent = "Enter the server's https:// address."; server.focus(); return; }
+      switchTo(url, key.value, go);
+    } },
+      h("div", { class: "field" }, h("label", { for: "hs-url" }, "Server address"), server),
+      h("div", { class: "field" }, h("label", { for: "hs-key" }, "Pre-auth key (optional)"), key,
+        h("div", { class: "hint" }, "Without a key, you get a sign-in link.")),
+      err, h("div", { class: "row" }, go, back)));
+    return details;
   }
 
   scanBtn.addEventListener("click", () => loadWifi(true));

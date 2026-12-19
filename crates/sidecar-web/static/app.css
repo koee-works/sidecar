@@ -98,7 +98,7 @@ button.small { padding: 4px 10px; font-size: 13px; }
 button[disabled] { opacity: .55; cursor: progress; }
 
 label { display: block; font-size: 14px; font-weight: 600; margin-bottom: 4px; }
-input[type="text"], input[type="password"], input[type="search"], textarea {
+input[type="text"], input[type="password"], input[type="search"], textarea, select {
   font: inherit; color: var(--text); background: var(--surface); width: 100%;
   border: 1px solid var(--border); border-radius: 6px; padding: 8px 10px;
 }
@@ -214,3 +214,7 @@ textarea.mono { font: 13px/1.5 var(--mono); resize: vertical; }
 
 /* ---- first-boot setup page ---- */
 .setup-brand { justify-content: center; margin: 0 0 16px; }
+.meta.detail { white-space: normal; margin-top: 2px; }
+.name:has(.detail) { white-space: normal; }
+label.inline { display: inline; font-weight: 500; margin: 0; }
+input[type="checkbox"] { width: 16px; height: 16px; accent-color: var(--accent); }
