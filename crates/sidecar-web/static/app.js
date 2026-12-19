@@ -865,4 +865,7 @@ document.addEventListener("DOMContentLoaded", () => {
   vault.refresh().catch(() => {});
   window.addEventListener("hashchange", navigate);
   navigate();
+  // Lets the browser offer "Install app" (taskbar icon, own window). Needs a trusted HTTPS
+  // certificate; with the prototype's local certificate the browser just skips it.
+  if ("serviceWorker" in navigator) navigator.serviceWorker.register("/sw.js").catch(() => {});
 });

@@ -244,6 +244,7 @@ mod tests {
             helper_socket: socket,
             logout_url: None,
             require_remote_user: true,
+            setup_any_address: false,
             vault: Vault::new(
                 tmp.join("vault"),
                 KdfParams {

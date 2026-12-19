@@ -11,6 +11,7 @@ mod netctl;
 mod netmock;
 mod network;
 mod nm;
+mod setup;
 mod tailscale;
 mod tsctl;
 mod wifi;
@@ -29,21 +30,26 @@ use tokio::sync::Semaphore;
 struct Config {
     socket: PathBuf,
     tailscale_socket: PathBuf,
+    authelia_users: PathBuf,
     mock: bool,
     /// Seconds a risky network change waits for the browser to confirm it.
     confirm_secs: u64,
     netbird_socket: PathBuf,
     state_dir: PathBuf,
+    /// Mock mode only: whether setup has created a user.
+    mock_user: std::sync::atomic::AtomicBool,
 }
 
 fn parse_args() -> Result<Config> {
     let mut cfg = Config {
         socket: DEFAULT_SOCKET_PATH.into(),
         tailscale_socket: tailscale::DEFAULT_SOCKET.into(),
+        authelia_users: "/etc/authelia/users.yml".into(),
         mock: false,
         confirm_secs: sidecar_net::change::DEFAULT_CONFIRM_WINDOW.as_secs(),
         netbird_socket: netbird::DEFAULT_SOCKET.into(),
         state_dir: "/var/lib/sidecar-helper".into(),
+        mock_user: Default::default(),
     };
     let mut args = std::env::args().skip(1);
     while let Some(a) = args.next() {
@@ -54,6 +60,9 @@ fn parse_args() -> Result<Config> {
                     .next()
                     .context("--tailscale-socket needs a path")?
                     .into()
+            }
+            "--authelia-users" => {
+                cfg.authelia_users = args.next().context("--authelia-users needs a path")?.into()
             }
             "--mock" => cfg.mock = true,
             "--netbird-socket" => {
@@ -72,7 +81,7 @@ fn parse_args() -> Result<Config> {
             "-h" | "--help" => {
                 println!(
                     "usage: sidecar-helper [--socket PATH] [--tailscale-socket PATH] [--netbird-socket PATH]\n\
-                     [--state-dir DIR] [--confirm-seconds N] [--mock]\n\n\
+                     [--authelia-users PATH] [--state-dir DIR] [--confirm-seconds N] [--mock]\n\n\
                      --mock             simulate the system instead of touching it (for development)\n\
                      --confirm-seconds  how long a network change waits for confirmation (default 60)"
                 );
@@ -188,7 +197,20 @@ async fn perform(req: Request, (cfg, net): &(Config, Arc<netctl::NetCtl>)) -> Re
         return r;
     }
     if cfg.mock {
-        return mock::perform(req);
+        use std::sync::atomic::Ordering;
+        return match req {
+            Request::SetupStatus => Response::SetupStatus {
+                users_exist: cfg.mock_user.load(Ordering::SeqCst),
+            },
+            Request::SetInitialUser { username, .. } => {
+                if cfg.mock_user.swap(true, Ordering::SeqCst) {
+                    Response::error("setup is already done: a sign-in user exists")
+                } else {
+                    Response::InitialUserCreated { username }
+                }
+            }
+            other => mock::perform(other),
+        };
     }
     let result = match req {
         Request::WifiList { rescan } => wifi::list_networks(rescan)
@@ -197,6 +219,20 @@ async fn perform(req: Request, (cfg, net): &(Config, Arc<netctl::NetCtl>)) -> Re
         Request::TailscaleStatus => tailscale::status(&cfg.tailscale_socket)
             .await
             .map(Response::TailscaleStatus),
+        Request::SetupStatus => Ok(Response::SetupStatus {
+            users_exist: setup::users_exist(&cfg.authelia_users),
+        }),
+        Request::SetInitialUser {
+            username,
+            password_hash,
+        } => setup::create_initial_user(
+            &cfg.authelia_users,
+            "authelia.service",
+            &username,
+            &password_hash,
+        )
+        .await
+        .map(|()| Response::InitialUserCreated { username }),
         other => Err(anyhow::anyhow!("unhandled action {other}")),
     };
     result.unwrap_or_else(|e| {

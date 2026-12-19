@@ -88,6 +88,14 @@ pub enum Request {
     VpnDeactivate { name: String },
     /// Remove a saved WireGuard profile.
     VpnDelete { name: String },
+    /// First-boot setup: has a sign-in user been created yet?
+    SetupStatus,
+    /// First-boot setup: create the first sign-in user. Refused once any user exists.
+    SetInitialUser {
+        username: String,
+        /// Authelia-compatible argon2id PHC string, computed by the web app.
+        password_hash: String,
+    },
 }
 
 /// What to do with Tailscale's exit node.
@@ -121,6 +129,23 @@ fn check_profile_name(name: &str) -> Result<(), String> {
     } else {
         Err("a VPN profile name is 1 to 32 letters, digits, '-' or '_'".into())
     }
+}
+
+/// `[a-z][a-z0-9_-]{0,31}`
+pub fn is_valid_username(u: &str) -> bool {
+    let mut b = u.bytes();
+    matches!(b.next(), Some(c) if c.is_ascii_lowercase())
+        && u.len() <= 32
+        && b.all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == b'-' || c == b'_')
+}
+
+/// An argon2id PHC string with only the characters PHC allows, so it can go into YAML
+/// between single quotes.
+pub fn is_valid_password_hash(h: &str) -> bool {
+    h.starts_with("$argon2id$v=19$")
+        && h.len() < 256
+        && h.bytes()
+            .all(|c| c.is_ascii_alphanumeric() || b"$=,+/.-".contains(&c))
 }
 
 impl Request {
@@ -197,6 +222,18 @@ impl Request {
                 }
                 check_profile_name(name)
             }
+            Request::SetInitialUser {
+                username,
+                password_hash,
+            } => {
+                if !is_valid_username(username) {
+                    return Err("a user name is 1 to 32 lowercase letters, digits, - or _, starting with a letter".into());
+                }
+                if !is_valid_password_hash(password_hash) {
+                    return Err("malformed password hash".into());
+                }
+                Ok(())
+            }
             _ => Ok(()),
         }
     }
@@ -209,6 +246,10 @@ impl std::fmt::Display for Request {
             Request::WifiList { rescan } => write!(f, "wifi_list(rescan={rescan})"),
             Request::TailscaleStatus => write!(f, "tailscale_status"),
             Request::NetworkStatus => write!(f, "network_status"),
+            Request::SetupStatus => write!(f, "setup_status"),
+            Request::SetInitialUser { username, .. } => {
+                write!(f, "set_initial_user(username={username:?})")
+            }
             Request::WifiConnect { ssid, passphrase } => write!(
                 f,
                 "wifi_connect(ssid={ssid:?}, passphrase={})",
@@ -298,6 +339,12 @@ pub enum Response {
     },
     /// Done; nothing else to report.
     Done,
+    SetupStatus {
+        users_exist: bool,
+    },
+    InitialUserCreated {
+        username: String,
+    },
     Error {
         message: String,
     },
@@ -549,6 +596,24 @@ mod tests {
             "64 hex digits is a raw key"
         );
         assert!(ok("Home", Some(&"z".repeat(64))).is_err());
+    }
+
+    #[test]
+    fn setup_validation() {
+        let req = |u: &str, h: &str| Request::SetInitialUser {
+            username: u.into(),
+            password_hash: h.into(),
+        };
+        let good = "$argon2id$v=19$m=65536,t=3,p=2$c2FsdHNhbHQ$aGFzaGhhc2g";
+        assert!(req("karl", good).validate().is_ok());
+        assert!(req("Karl", good).validate().is_err());
+        assert!(req("1karl", good).validate().is_err());
+        assert!(req("", good).validate().is_err());
+        assert!(req("karl", "$2y$10$bcrypt").validate().is_err());
+        assert!(req("karl", "$argon2id$v=19$m=1'\nadmin: x")
+            .validate()
+            .is_err());
+        assert!(!req("karl", good).to_string().contains("argon2"));
     }
 
     #[test]

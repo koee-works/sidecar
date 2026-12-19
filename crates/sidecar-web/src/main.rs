@@ -10,6 +10,7 @@ mod helper;
 mod net_api;
 mod notes;
 mod security;
+mod setup;
 mod vault;
 
 use std::net::SocketAddr;
@@ -25,6 +26,8 @@ pub struct AppState {
     pub helper_socket: PathBuf,
     pub logout_url: Option<String>,
     pub require_remote_user: bool,
+    /// Development only: allow first-boot setup from any address, not just the USB link.
+    pub setup_any_address: bool,
     pub vault: Vault,
 }
 
@@ -51,6 +54,7 @@ async fn main() -> Result<()> {
             .ok()
             .filter(|s| !s.is_empty()),
         require_remote_user: env_or("SIDECAR_REQUIRE_REMOTE_USER", "1") != "0",
+        setup_any_address: env_or("SIDECAR_SETUP_ANY_ADDRESS", "0") == "1",
         vault: Vault::new(
             data_dir.join("vault"),
             KdfParams::default(),

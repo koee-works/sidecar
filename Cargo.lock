@@ -877,6 +877,7 @@ dependencies = [
  "serde_json",
  "sidecar-net",
  "sidecar-proto",
+ "tempfile",
  "tokio",
  "tracing",
  "tracing-subscriber",

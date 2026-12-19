@@ -69,6 +69,12 @@ impl IntoResponse for CallResult {
             }) => Json(json!({ "status": status, "auth_url": auth_url, "user_code": user_code }))
                 .into_response(),
             CallResult::Ok(HelperResponse::Done) => Json(json!({ "ok": true })).into_response(),
+            CallResult::Ok(HelperResponse::SetupStatus { users_exist }) => {
+                Json(json!({ "users_exist": users_exist })).into_response()
+            }
+            CallResult::Ok(HelperResponse::InitialUserCreated { username }) => {
+                Json(json!({ "username": username })).into_response()
+            }
             CallResult::Ok(HelperResponse::Error { message })
             | CallResult::ActionFailed(message) => {
                 (StatusCode::BAD_GATEWAY, Json(json!({ "error": message }))).into_response()
