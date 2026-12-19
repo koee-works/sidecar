@@ -93,6 +93,10 @@ EOF_DNSMASQ
 install -m 0644 "$SHARE/systemd/sidecar-firewall.service" /etc/systemd/system/
 install -m 0644 "$SHARE/systemd/sidecar-firewall.path" /etc/systemd/system/
 
+# Addresses for the SIDECAR USB drive's start and help pages (deploy/gadget/build-drive.sh).
+# Derived from the flags above, so always rewritten.
+printf 'SIDECAR_DOMAIN=%s\nSIDECAR_PI_IP=%s\n' "$DOMAIN" "$PI_IP" > /etc/sidecar/host.env
+
 # Boot checks (status LED, reset file) and the LED helper the services call.
 install -d -m 0755 /usr/local/lib/sidecar
 install -m 0755 "$SHARE/boot/sidecar-boot" "$SHARE/boot/sidecar-led" /usr/local/lib/sidecar/

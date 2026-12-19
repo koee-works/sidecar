@@ -75,6 +75,9 @@ impl IntoResponse for CallResult {
             CallResult::Ok(HelperResponse::InitialUserCreated { username }) => {
                 Json(json!({ "username": username })).into_response()
             }
+            CallResult::Ok(HelperResponse::SignInSessionsEnded) => {
+                Json(json!({ "sessions_ended": true })).into_response()
+            }
             CallResult::Ok(HelperResponse::Error { message })
             | CallResult::ActionFailed(message) => {
                 (StatusCode::BAD_GATEWAY, Json(json!({ "error": message }))).into_response()

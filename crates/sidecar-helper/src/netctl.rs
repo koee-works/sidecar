@@ -669,7 +669,9 @@ impl NetCtl {
                 Backend::Nm { .. } => return None,
             },
             // Not networking: main.rs handles these.
-            Request::SetupStatus | Request::SetInitialUser { .. } => return None,
+            Request::SetupStatus | Request::SetInitialUser { .. } | Request::EndSignInSessions => {
+                return None
+            }
         };
         Some(result.unwrap_or_else(|e| {
             tracing::warn!("network action failed: {e:#}");

@@ -12,6 +12,8 @@
 #   --user NAME         Sidecar sign-in name to create (default: your Linux user name)
 #   --with-tailscale    also install Tailscale from its official package repository
 #   --skip-gadget       don't install or enable USB gadget networking
+#   --gadget KIND       stock (default): rpi-usb-gadget's g_ether, Windows needs Raspberry Pi's
+#                       driver. sidecar: driver-free NCM gadget, see docs/host-connection.md
 set -euo pipefail
 
 # shellcheck source=deploy/versions.env
@@ -22,6 +24,7 @@ PI_IP="10.12.194.1"
 SIGNIN_USER="${SUDO_USER:-}"
 WITH_TAILSCALE=0
 SKIP_GADGET=0
+GADGET_KIND=stock
 
 while [[ $# -gt 0 ]]; do
   case "$1" in
@@ -30,7 +33,8 @@ while [[ $# -gt 0 ]]; do
     --user) SIGNIN_USER="$2"; shift 2 ;;
     --with-tailscale) WITH_TAILSCALE=1; shift ;;
     --skip-gadget) SKIP_GADGET=1; shift ;;
-    -h|--help) sed -n '2,17p' "$0"; exit 0 ;;
+    --gadget) GADGET_KIND="$2"; shift 2 ;;
+    -h|--help) sed -n '2,19p' "$0"; exit 0 ;;
     *) echo "Unknown option: $1" >&2; exit 2 ;;
   esac
 done
@@ -59,6 +63,32 @@ if [[ $SKIP_GADGET -eq 0 ]]; then
     NEED_REBOOT=1
   fi
   rpi-usb-gadget on
+fi
+
+# Driver-free gadget (opt-in until tested on hardware). rpi-usb-gadget stays installed for its
+# NetworkManager profiles and ICS watcher; only its g_ether module is replaced.
+if [[ $SKIP_GADGET -eq 0 && "$GADGET_KIND" == sidecar ]]; then
+  step "Installing the driver-free Sidecar USB gadget"
+  apt-get install -y -q dosfstools mtools
+  install -m 0755 "$DEPLOY/gadget/sidecar-gadget.sh" /usr/local/sbin/sidecar-gadget
+  install -d -m 0755 /usr/local/share/sidecar/gadget/drive
+  install -m 0755 "$DEPLOY/gadget/build-drive.sh" /usr/local/share/sidecar/gadget/
+  install -m 0644 "$DEPLOY/gadget/drive/"* /usr/local/share/sidecar/gadget/drive/
+  install -m 0644 "$DEPLOY/gadget/sidecar-gadget.service" "$DEPLOY/gadget/sidecar-gadget-drive.service" \
+    "$DEPLOY/gadget/sidecar-gadget-drive.path" /etc/systemd/system/
+  install -d -m 0755 /etc/sidecar
+  [[ -f /etc/sidecar/gadget.env ]] || echo "SIDECAR_GADGET_FUNCTION=ncm" > /etc/sidecar/gadget.env
+  echo "install g_ether /bin/true" > /etc/modprobe.d/sidecar-gadget.conf
+  systemctl daemon-reload
+  systemctl enable sidecar-gadget sidecar-gadget-drive.path
+  NEED_REBOOT=1
+elif [[ "$GADGET_KIND" == stock && -f /etc/systemd/system/sidecar-gadget.service ]]; then
+  step "Switching back to the stock rpi-usb-gadget"
+  systemctl disable sidecar-gadget sidecar-gadget-drive.path || true
+  rm -f /etc/modprobe.d/sidecar-gadget.conf
+  NEED_REBOOT=1
+elif [[ "$GADGET_KIND" != stock && "$GADGET_KIND" != sidecar ]]; then
+  die "--gadget must be stock or sidecar"
 fi
 
 if [[ $WITH_TAILSCALE -eq 1 ]] && ! command -v tailscale >/dev/null; then

@@ -81,6 +81,19 @@ pub async fn create_initial_user(
     Ok(())
 }
 
+/// Restart Authelia. Its sessions are kept in memory, so this signs every browser out.
+pub async fn end_sign_in_sessions(unit: &str) -> Result<()> {
+    let conn = Connection::system()
+        .await
+        .context("could not reach the system D-Bus")?;
+    SystemdManagerProxy::new(&conn)
+        .await?
+        .restart_unit(unit, "replace")
+        .await
+        .with_context(|| format!("restarting {unit}"))?;
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

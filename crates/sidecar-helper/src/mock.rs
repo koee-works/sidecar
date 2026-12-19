@@ -16,6 +16,7 @@ pub fn perform(req: Request) -> Response {
         },
         // Setup keeps state, so main.rs answers it in mock mode.
         Request::SetupStatus | Request::SetInitialUser { .. } => Response::error("not mocked here"),
+        Request::EndSignInSessions => Response::SignInSessionsEnded,
         Request::TailscaleStatus => Response::TailscaleStatus(TailscaleSummary {
             backend_state: "Running".into(),
             auth_url: None,

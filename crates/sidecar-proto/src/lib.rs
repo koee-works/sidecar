@@ -121,6 +121,9 @@ pub enum Request {
         /// Authelia-compatible argon2id PHC string, computed by the web app.
         password_hash: String,
     },
+    /// Sign everyone out by restarting Authelia, whose sessions live in memory. Used when the
+    /// USB cable is unplugged, so a borrowed computer keeps no live session.
+    EndSignInSessions,
 }
 
 /// What to do with Tailscale's exit node.
@@ -306,6 +309,7 @@ impl std::fmt::Display for Request {
             Request::TailscaleStatus => write!(f, "tailscale_status"),
             Request::NetworkStatus => write!(f, "network_status"),
             Request::SetupStatus => write!(f, "setup_status"),
+            Request::EndSignInSessions => write!(f, "end_sign_in_sessions"),
             Request::SetInitialUser { username, .. } => {
                 write!(f, "set_initial_user(username={username:?})")
             }
@@ -430,6 +434,7 @@ pub enum Response {
     InitialUserCreated {
         username: String,
     },
+    SignInSessionsEnded,
     Error {
         message: String,
     },

@@ -216,6 +216,7 @@ async fn perform(req: Request, (cfg, net): &(Config, Arc<netctl::NetCtl>)) -> Re
                     Response::InitialUserCreated { username }
                 }
             }
+            Request::EndSignInSessions => Response::SignInSessionsEnded,
             other => mock::perform(other),
         };
     }
@@ -240,6 +241,9 @@ async fn perform(req: Request, (cfg, net): &(Config, Arc<netctl::NetCtl>)) -> Re
         )
         .await
         .map(|()| Response::InitialUserCreated { username }),
+        Request::EndSignInSessions => setup::end_sign_in_sessions("authelia.service")
+            .await
+            .map(|()| Response::SignInSessionsEnded),
         other => Err(anyhow::anyhow!("unhandled action {other}")),
     };
     result.unwrap_or_else(|e| {

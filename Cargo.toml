@@ -5,6 +5,7 @@ members = [
     "crates/sidecar-net",
     "crates/sidecar-helper",
     "crates/sidecar-web",
+    "crates/sidecar-hostlink",
 ]
 
 [workspace.package]
@@ -22,6 +23,7 @@ tracing-subscriber = { version = "0.3", features = ["env-filter"] }
 anyhow = "1"
 sidecar-proto = { path = "crates/sidecar-proto" }
 sidecar-net = { path = "crates/sidecar-net" }
+sidecar-hostlink = { path = "crates/sidecar-hostlink" }
 
 [profile.release]
 lto = "thin"

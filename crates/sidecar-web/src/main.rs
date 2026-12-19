@@ -33,6 +33,8 @@ pub struct AppState {
     pub setup_any_address: bool,
     pub vault: Vault,
     pub prefs: PrefsStore,
+    /// Connection to the host computer: transfer area, clipboard shelf, links to open.
+    pub hostlink: sidecar_hostlink::HostLink,
 }
 
 #[tokio::main]
@@ -52,6 +54,12 @@ async fn main() -> Result<()> {
         .context("SIDECAR_VAULT_IDLE_MINUTES must be a number")?;
     let data_dir = PathBuf::from(env_or("SIDECAR_DATA_DIR", "/var/lib/sidecar"));
 
+    let hostlink = sidecar_hostlink::HostLink::from_env(&data_dir)?;
+    hostlink
+        .prepare()
+        .await
+        .with_context(|| format!("preparing {}", hostlink.store.dir().display()))?;
+
     let state = Arc::new(AppState {
         helper_socket: env_or("SIDECAR_HELPER_SOCKET", sidecar_proto::DEFAULT_SOCKET_PATH).into(),
         logout_url: std::env::var("SIDECAR_LOGOUT_URL")
@@ -65,10 +73,36 @@ async fn main() -> Result<()> {
             Duration::from_secs(idle_minutes.max(1) * 60),
         ),
         prefs: PrefsStore::new(data_dir.join("prefs.json")),
+        hostlink,
     });
     if !state.require_remote_user {
         tracing::warn!("SIDECAR_REQUIRE_REMOTE_USER=0: requests without a signed-in user are allowed (development only)");
     }
+
+    // Unplugging the host locks the vault and signs everyone out (lock on unplug).
+    let mut host_events = state.hostlink.shelf.subscribe();
+    let unplug_state = state.clone();
+    tokio::spawn(async move {
+        use tokio::sync::broadcast::error::RecvError;
+        loop {
+            match host_events.recv().await {
+                Ok(sidecar_hostlink::HostEvent::Unplugged) => {
+                    unplug_state.vault.lock();
+                    tracing::info!("host unplugged: vault locked");
+                    let req = sidecar_proto::Request::EndSignInSessions;
+                    if let helper::CallResult::Ok(_) =
+                        helper::call(&unplug_state.helper_socket, &req).await
+                    {
+                        tracing::info!("host unplugged: sign-in sessions ended");
+                    } else {
+                        tracing::warn!("host unplugged: could not end sign-in sessions");
+                    }
+                }
+                Ok(_) | Err(RecvError::Lagged(_)) => {}
+                Err(RecvError::Closed) => break,
+            }
+        }
+    });
 
     // Lock the vault when it has been idle, even if nobody makes a request.
     let timer_state = state.clone();

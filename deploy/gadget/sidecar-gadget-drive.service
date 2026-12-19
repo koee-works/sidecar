@@ -1,0 +1,9 @@
+[Unit]
+Description=Rebuild the SIDECAR drive and swap it in
+After=sidecar-gadget.service caddy.service
+Requisite=sidecar-gadget.service
+
+[Service]
+Type=oneshot
+EnvironmentFile=-/etc/sidecar/gadget.env
+ExecStart=/usr/local/sbin/sidecar-gadget refresh-drive

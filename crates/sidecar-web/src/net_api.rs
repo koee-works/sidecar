@@ -360,6 +360,10 @@ mod tests {
                 Duration::from_secs(600),
             ),
             prefs: crate::prefs::PrefsStore::new(tmp.join("prefs.json")),
+            hostlink: sidecar_hostlink::HostLink::new(
+                sidecar_hostlink::TransferStore::new(tmp.join("transfer"), 1_000, 10_000),
+                sidecar_hostlink::LinkSources::for_interface("usb-test"),
+            ),
         });
         crate::api::router(state)
     }
