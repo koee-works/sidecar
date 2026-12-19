@@ -76,6 +76,7 @@ pub fn router(state: Arc<AppState>) -> Router {
         .route("/api/wifi", get(wifi))
         .route("/api/wifi/connect", post(wifi_connect))
         .route("/api/tailscale", get(tailscale))
+        .merge(crate::net_api::routes())
         .layer(middleware::from_fn_with_state(state.clone(), require_user));
     // Static files the browser fetches without cookies when installing the app. They hold
     // nothing private; Caddy lets the same paths through without sign-in.

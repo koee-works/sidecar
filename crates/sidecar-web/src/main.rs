@@ -7,6 +7,7 @@
 
 mod api;
 mod helper;
+mod net_api;
 mod notes;
 mod prefs;
 mod security;

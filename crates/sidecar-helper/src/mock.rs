@@ -1,8 +1,7 @@
 //! Sample answers for `--mock`, so the web app can be developed off the Pi.
 
 use sidecar_proto::{
-    InterfaceKind, NetworkInterface, NetworkSummary, Request, Response, TailscaleDevice,
-    TailscaleSummary, WifiNetwork, WifiSecurity,
+    Request, Response, TailscaleDevice, TailscaleSummary, WifiNetwork, WifiSecurity,
 };
 
 pub fn perform(req: Request) -> Response {
@@ -15,46 +14,6 @@ pub fn perform(req: Request) -> Response {
                 net("Neighbour 2.4", 23, 2462, WifiSecurity::Wpa2, false),
             ],
         },
-        Request::NetworkStatus => Response::NetworkStatus(NetworkSummary {
-            interfaces: vec![
-                iface(
-                    "usb0",
-                    InterfaceKind::UsbHost,
-                    "connected",
-                    Some("USB Gadget (shared)"),
-                    &["10.12.194.1/28"],
-                    None,
-                ),
-                iface(
-                    "wlan0",
-                    InterfaceKind::Wifi,
-                    "connected",
-                    Some("Home"),
-                    &["192.168.1.42/24"],
-                    Some("192.168.1.1"),
-                ),
-                iface(
-                    "eth0",
-                    InterfaceKind::Ethernet,
-                    "unavailable",
-                    None,
-                    &[],
-                    None,
-                ),
-            ],
-            primary: Some("wlan0".into()),
-            connectivity: "full".into(),
-        }),
-        Request::WifiConnect { ssid, passphrase } => {
-            // Lets the UI exercise both outcomes: "wrongpassword" fails.
-            if passphrase.as_deref() == Some("wrongpassword") {
-                Response::error(format!(
-                    "could not join \"{ssid}\": wrong password, or the network refused the Pi"
-                ))
-            } else {
-                Response::WifiConnected { ssid }
-            }
-        }
         // Setup keeps state, so main.rs answers it in mock mode.
         Request::SetupStatus | Request::SetInitialUser { .. } => Response::error("not mocked here"),
         Request::TailscaleStatus => Response::TailscaleStatus(TailscaleSummary {
@@ -67,6 +26,8 @@ pub fn perform(req: Request) -> Response {
                 dev("desktop", "windows", false, "100.64.0.3"),
             ],
         }),
+        // Networking actions are simulated by netmock through the controller.
+        other => Response::error(format!("{other} is handled by the network controller")),
     }
 }
 
@@ -88,23 +49,5 @@ fn dev(name: &str, os: &str, online: bool, ip: &str) -> TailscaleDevice {
         os: os.into(),
         online,
         ips: vec![ip.into()],
-    }
-}
-
-fn iface(
-    name: &str,
-    kind: InterfaceKind,
-    state: &str,
-    connection: Option<&str>,
-    ipv4: &[&str],
-    gateway: Option<&str>,
-) -> NetworkInterface {
-    NetworkInterface {
-        name: name.into(),
-        kind,
-        state: state.into(),
-        connection: connection.map(Into::into),
-        ipv4: ipv4.iter().map(|s| s.to_string()).collect(),
-        gateway: gateway.map(Into::into),
     }
 }
