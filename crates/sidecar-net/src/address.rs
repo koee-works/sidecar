@@ -168,6 +168,18 @@ pub fn plan(obs: &UsbObservation) -> AddressPlan {
 }
 
 /// The line for `/etc/NetworkManager/dnsmasq-shared.d/sidecar.conf`.
+/// The USB link's shared profile must not advertise IPv6 routes to the host. Returns the
+/// IPv6 method to switch to, if it needs changing.
+pub fn usb_ipv6_fix(interface: &str, ipv4_method: &str, ipv6_method: &str) -> Option<&'static str> {
+    (interface == "usb0" && ipv4_method == "shared" && ipv6_method == "shared")
+        .then_some("link-local")
+}
+
+/// dnsmasq options for NetworkManager's shared mode on the USB link
+/// (`/etc/NetworkManager/dnsmasq-shared.d/`): hand the host an address, but no default
+/// route and no DNS server, so its own internet and name lookups stay its own.
+pub const DNSMASQ_NO_ROUTE_NO_DNS: &str = "dhcp-option=3\ndhcp-option=6\n";
+
 pub fn dnsmasq_line(domain: &str, addr: Ipv4Addr) -> String {
     format!("address=/{domain}/{addr}\n")
 }
@@ -199,6 +211,15 @@ mod tests {
             gateway: gw.map(ip),
             shared_method: None,
         }
+    }
+
+    #[test]
+    fn usb_never_routes_the_host() {
+        assert_eq!(usb_ipv6_fix("usb0", "shared", "shared"), Some("link-local"));
+        assert_eq!(usb_ipv6_fix("usb0", "shared", "link-local"), None);
+        assert_eq!(usb_ipv6_fix("usb0", "auto", "shared"), None);
+        assert_eq!(usb_ipv6_fix("wlan0", "shared", "shared"), None);
+        assert_eq!(DNSMASQ_NO_ROUTE_NO_DNS.lines().count(), 2);
     }
 
     #[test]

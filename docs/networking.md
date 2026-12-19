@@ -153,6 +153,37 @@ Pi an address: Windows ICS `192.168.137.x`, macOS `192.168.2.x`, Linux NM `10.42
 With the temporary `sslip.io` names the address is part of the name, so it can't be stable
 across modes until the domain is bought.
 
+## 5. Keeping the host and the Pi apart
+
+Decided with the UX flows (2026-12-19).
+
+- **The USB link never becomes the host's way out.** In shared mode NetworkManager's dnsmasq
+  gives the host an address but, through `/etc/NetworkManager/dnsmasq-shared.d/sidecar.conf`
+  (`dhcp-option=3`, `dhcp-option=6`), no router and no DNS server. The helper also turns a
+  shared USB profile's IPv6 from `shared` (which would advertise a route) to `link-local` at
+  startup. The host keeps its own internet and DNS. Consequence: the host only finds the
+  dashboard's name through public DNS (or the real domain later); offline, use the address.
+- **The dashboard listens on Wi-Fi only when opted in.** By default TCP 80/443 and UDP 443
+  answer on loopback, the USB link and `tailscale0` only. `net_settings_set
+  {dashboard_on_networks: true}` opens them on every network. Changing it is a pending change.
+- **Kill switch for full-tunnel VPNs** (on by default; `net_settings_set {kill_switch}`).
+  While the user has a full-tunnel VPN on (WireGuard or OpenVPN default route, Tailscale exit
+  node, ZeroTier `allow_default`), the Pi's own traffic may leave only through a tunnel.
+  Still allowed: loopback, the USB link, tunnel interfaces, the VPN daemons' own traffic
+  (WireGuard's fwmark `0x5c1de` set on import, tailscaled's and NetBird's marks, and the
+  NetworkManager and ZeroTier cgroups), DHCP, IPv6 link-local, and the local network except
+  its DNS. A tunnel that drops by itself keeps the switch holding: status shows
+  `kill_switch {armed_for, blocking: true}` and the Pi has no internet until the tunnel is
+  back or the user turns the VPN off. The armed list survives reboots
+  (`/var/lib/sidecar-helper/killswitch`).
+
+How it is applied: the helper renders Sidecar's own `inet sidecar` nftables table (in
+`sidecar-net/src/firewall.rs`) to the root-only `/var/lib/sidecar-helper/firewall.nft`. The
+helper still runs no programs: `sidecar-firewall.path` sees the file change and
+`sidecar-firewall.service` loads it with `nft -f`, also at boot. The file replaces only that
+table. Daemon cgroups that don't exist are left out, because `nft` refuses the whole file
+otherwise; a restarted daemon gets a new cgroup, and the next tick reloads the rules.
+
 ## Developing without a Pi
 
 ```sh
@@ -186,3 +217,11 @@ starting with `Dead` joins without internet.
     network shows *waiting for approval* with the right device address; after approval the
     routes appear and the dashboard stays reachable; a network with `allowDefault` keeps the
     USB link on-link.
+12. USB link: Windows, macOS and Linux hosts get no default route and no DNS server from
+    the Pi in shared mode (check `ipconfig /all` / `route print`), and IPv6 gives no route.
+    Check NetworkManager doesn't pass its own router option to dnsmasq over ours.
+13. Firewall: `sidecar-firewall.service` loads the rules (`nft list table inet sidecar`);
+    the dashboard doesn't answer on Wi-Fi until opted in, but SSH still does.
+14. Kill switch: with a WireGuard full tunnel on, stop the tunnel's server; the Pi's traffic
+    stops (no leak on wlan0), the dashboard still works over USB, and the tunnel reconnects
+    by itself. Same for a Tailscale exit node and an OpenVPN provider.

@@ -43,6 +43,7 @@ commands, paths or URLs from the caller.
 | OpenVPN | `openvpn_import {name, config, username, password}`, then the same activate/deactivate/delete | NetworkManager `openvpn` connections named `sidecar-ovpn-<name>` |
 | NetBird | `netbird_up {setup_key, management_url}`, `vpn_activate`/`vpn_deactivate {name: "netbird"}` | NetBird daemon JSON socket `/var/run/netbird-http.sock` |
 | ZeroTier | `zerotier_join {network_id, allow_default}`, `zerotier_leave {network_id}`, or activate/deactivate with the network id | ZeroTier One local API on `127.0.0.1:9993`, token from `/var/lib/zerotier-one/authtoken.secret` |
+| Settings | `net_settings_set {dashboard_on_networks, kill_switch}` | Writes `/var/lib/sidecar-helper/firewall.nft`, loaded by `sidecar-firewall.path` with `nft -f` |
 
 Everything that can cut the browser off answers with a pending change and rolls back unless
 confirmed. See [networking.md](networking.md).
@@ -62,6 +63,7 @@ All under the Authelia-protected hostname. Writes need a same-origin request.
 | `POST /api/net/wireguard`, `POST /api/net/openvpn`, `POST /api/net/vpn/{name}/{up,down}`, `DELETE /api/net/vpn/{name}` | WireGuard and OpenVPN profiles |
 | `POST /api/net/netbird/up` | NetBird login (setup key or sign-in link) |
 | `POST /api/net/zerotier/join {network_id, allow_default?}`, `POST /api/net/zerotier/leave {network_id}` | Join or leave a ZeroTier network (pending changes) |
+| `POST /api/net/settings {dashboard_on_networks?, kill_switch?}` | Dashboard on Wi-Fi (opt-in) and the VPN kill switch (pending change) |
 | `GET /api/tailscale` | Tailscale summary |
 
 See [security.md](security.md) for the threat model.

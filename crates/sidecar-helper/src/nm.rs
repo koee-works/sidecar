@@ -137,6 +137,7 @@ trait NmSettings {
 )]
 trait NmSettingsConnection {
     fn get_settings(&self) -> zbus::Result<Settings>;
+    fn update(&self, properties: Settings) -> zbus::Result<()>;
     fn delete(&self) -> zbus::Result<()>;
 }
 
@@ -354,6 +355,44 @@ async fn find_connection(conn: &Connection, id: &str) -> Result<OwnedObjectPath>
     ))
 }
 
+/// The USB link must never become the host's way out: in shared mode, IPv6 "shared" would
+/// send router advertisements (a default route for the host), so it is turned down to
+/// link-local. (DHCP's router and DNS options are suppressed in dnsmasq's config, written
+/// by `sidecar-configure`.) Takes effect the next time the host plugs in.
+pub async fn harden_usb_shared() -> Result<usize> {
+    let conn = system().await?;
+    let settings = NmSettingsProxy::new(&conn).await?;
+    let mut fixed = 0;
+    for path in settings.list_connections().await? {
+        let c = NmSettingsConnectionProxy::builder(&conn)
+            .path(path)?
+            .build()
+            .await?;
+        let Ok(mut s) = c.get_settings().await else {
+            continue;
+        };
+        let iface = setting_str(&s, "connection", "interface-name").unwrap_or_default();
+        let v4 = setting_str(&s, "ipv4", "method").unwrap_or_default();
+        let v6 = setting_str(&s, "ipv6", "method").unwrap_or_default();
+        let Some(method) = sidecar_net::address::usb_ipv6_fix(&iface, &v4, &v6) else {
+            continue;
+        };
+        let id = setting_str(&s, "connection", "id").unwrap_or_default();
+        if let Some(sec) = s.get_mut("ipv6") {
+            sec.insert("method".into(), owned(Value::from(method))?);
+        }
+        c.update(s)
+            .await
+            .map_err(|e| anyhow!("could not update {id}: {e}"))?;
+        tracing::info!(
+            profile = id,
+            "USB link: IPv6 set to {method} so the host gets no route"
+        );
+        fixed += 1;
+    }
+    Ok(fixed)
+}
+
 /// The NM connection id of an imported profile, whichever kind it is.
 async fn profile_id(conn: &Connection, name: &str) -> Result<String> {
     for id in [nm_connection_id(name), openvpn::nm_connection_id(name)] {
@@ -508,6 +547,11 @@ pub async fn wireguard_add(name: &str, cfg: &WireGuardConfig) -> Result<()> {
     let mut wg: HashMap<&str, Value> = HashMap::new();
     wg.insert("private-key", Value::from(cfg.private_key.clone()));
     wg.insert("private-key-flags", Value::U32(0));
+    // Lets the kill switch tell the tunnel's own encrypted packets apart.
+    wg.insert(
+        "fwmark",
+        Value::U32(sidecar_net::firewall::WIREGUARD_FWMARK),
+    );
     if let Some(p) = cfg.listen_port {
         wg.insert("listen-port", Value::U32(p as u32));
     }

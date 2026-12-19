@@ -106,6 +106,13 @@ pub enum Request {
     VpnDeactivate { name: String },
     /// Remove a saved WireGuard profile.
     VpnDelete { name: String },
+    /// Change network settings (fields left out stay as they are). Pending change.
+    NetSettingsSet {
+        #[serde(default)]
+        dashboard_on_networks: Option<bool>,
+        #[serde(default)]
+        kill_switch: Option<bool>,
+    },
     /// First-boot setup: has a sign-in user been created yet?
     SetupStatus,
     /// First-boot setup: create the first sign-in user. Refused once any user exists.
@@ -377,6 +384,13 @@ impl std::fmt::Display for Request {
             Request::VpnActivate { name } => write!(f, "vpn_activate({name:?})"),
             Request::VpnDeactivate { name } => write!(f, "vpn_deactivate({name:?})"),
             Request::VpnDelete { name } => write!(f, "vpn_delete({name:?})"),
+            Request::NetSettingsSet {
+                dashboard_on_networks,
+                kill_switch,
+            } => write!(
+                f,
+                "net_settings_set(dashboard_on_networks={dashboard_on_networks:?}, kill_switch={kill_switch:?})"
+            ),
         }
     }
 }
@@ -524,6 +538,45 @@ pub struct NetworkSummary {
     /// A change waiting for confirmation (without its token).
     #[serde(default)]
     pub pending_change: Option<PendingChange>,
+    #[serde(default)]
+    pub settings: Option<NetSettings>,
+    /// The VPN kill switch, when it is holding.
+    #[serde(default)]
+    pub kill_switch: Option<KillSwitchState>,
+}
+
+/// User network settings, kept by the helper.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct NetSettings {
+    /// The dashboard also answers on Wi-Fi, Ethernet and VPNs other than Tailscale. Off:
+    /// only the USB link and Tailscale.
+    #[serde(default)]
+    pub dashboard_on_networks: bool,
+    /// Block the Pi's own internet traffic outside the tunnel while a full-tunnel VPN is on.
+    #[serde(default = "default_true")]
+    pub kill_switch: bool,
+}
+
+fn default_true() -> bool {
+    true
+}
+
+impl Default for NetSettings {
+    fn default() -> Self {
+        NetSettings {
+            dashboard_on_networks: false,
+            kill_switch: true,
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct KillSwitchState {
+    /// Full-tunnel VPNs the user has on.
+    pub armed_for: Vec<String>,
+    /// None of them is connected, so the Pi has no internet until one reconnects or the
+    /// user turns it off.
+    pub blocking: bool,
 }
 
 // ---- Networking types ----

@@ -35,6 +35,7 @@ pub fn routes() -> Router<Arc<AppState>> {
         .route("/api/net/wireguard", post(wireguard_import))
         .route("/api/net/openvpn", post(openvpn_import))
         .route("/api/net/netbird/up", post(netbird_up))
+        .route("/api/net/settings", post(net_settings))
         .route("/api/net/zerotier/join", post(zerotier_join))
         .route("/api/net/zerotier/leave", post(zerotier_leave))
         .route("/api/net/vpn/{name}/up", post(vpn_up))
@@ -112,6 +113,26 @@ async fn tailscale_up(State(state): State<Arc<AppState>>, body: axum::body::Byte
         HelperRequest::TailscaleUp {
             login_server: b.login_server.filter(|s| !s.trim().is_empty()),
             auth_key: b.auth_key.filter(|s| !s.trim().is_empty()),
+        },
+    )
+    .await
+}
+
+#[derive(Deserialize)]
+struct SettingsIn {
+    #[serde(default)]
+    dashboard_on_networks: Option<bool>,
+    #[serde(default)]
+    kill_switch: Option<bool>,
+}
+
+/// Network settings; answers a pending change.
+async fn net_settings(State(state): State<Arc<AppState>>, Json(b): Json<SettingsIn>) -> Response {
+    call(
+        &state,
+        HelperRequest::NetSettingsSet {
+            dashboard_on_networks: b.dashboard_on_networks,
+            kill_switch: b.kill_switch,
         },
     )
     .await
@@ -510,6 +531,18 @@ mod tests {
         )
         .await;
         assert_eq!((s, v["id"].as_u64()), (StatusCode::OK, Some(7)));
+
+        let (s, v) = post(
+            &app,
+            "/api/net/settings",
+            json!({"dashboard_on_networks": true}),
+        )
+        .await;
+        assert_eq!(s, StatusCode::OK, "{v}");
+        assert!(v["description"]
+            .as_str()
+            .unwrap()
+            .contains("net_settings_set"));
     }
 
     #[tokio::test]

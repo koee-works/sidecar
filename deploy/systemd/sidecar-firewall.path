@@ -1,0 +1,9 @@
+[Unit]
+Description=Reload Sidecar's firewall rules when sidecar-helper changes them
+
+[Path]
+PathChanged=/var/lib/sidecar-helper/firewall.nft
+Unit=sidecar-firewall.service
+
+[Install]
+WantedBy=multi-user.target

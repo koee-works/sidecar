@@ -50,7 +50,7 @@ die() { echo "Error: $*" >&2; exit 1; }
 # ---------------------------------------------------------------------------
 step "Installing packages"
 apt-get update -q
-apt-get install -y -q caddy curl ca-certificates build-essential pkg-config network-manager network-manager-openvpn
+apt-get install -y -q caddy curl ca-certificates build-essential pkg-config network-manager network-manager-openvpn nftables
 
 if [[ $SKIP_GADGET -eq 0 ]]; then
   step "Enabling USB gadget networking (rpi-usb-gadget)"
@@ -129,6 +129,7 @@ sudo -u authelia env \
 # ---------------------------------------------------------------------------
 step "Starting services"
 systemctl restart sidecar-helper sidecar-web authelia caddy
+systemctl start sidecar-firewall.path
 sleep 2
 for s in sidecar-helper sidecar-web authelia caddy; do
   printf '  %-16s %s\n' "$s" "$(systemctl is-active "$s")"

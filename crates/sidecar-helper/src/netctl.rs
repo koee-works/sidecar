@@ -13,13 +13,14 @@ use serde_json::Value;
 use sidecar_net::address::{self, AddressPlan, UsbObservation};
 use sidecar_net::change::{token_from_bytes, ChangeManager, BACKSTOP_MARGIN};
 use sidecar_net::cidr::Cidr;
+use sidecar_net::firewall::{FirewallPlan, KillSwitch, VPN_DAEMON_CGROUPS};
 use sidecar_net::openvpn::{self, OpenVpnConfig};
 use sidecar_net::uplink::{Decision, LinkObservation, Policy, Supervisor};
 use sidecar_net::vpn;
 use sidecar_net::zerotier::ZtNetwork;
 use sidecar_proto::{
-    ExitNodeChoice, NetworkSummary, PendingChange, Request, Response, UsbLink, VpnKind,
-    VpnProfileInfo,
+    ExitNodeChoice, KillSwitchState, NetSettings, NetworkSummary, PendingChange, Request, Response,
+    UsbLink, VpnKind, VpnProfileInfo,
 };
 use zbus::zvariant::OwnedObjectPath;
 
@@ -54,6 +55,8 @@ pub enum Snapshot {
         id: String,
         before: Option<bool>,
     },
+    /// The network settings before the change.
+    Settings(NetSettings),
     Mock(Box<MockState>),
 }
 
@@ -62,6 +65,54 @@ struct Observed {
     decision: Option<Decision>,
     plan: Option<AddressPlan>,
     vpn: Vec<VpnProfileInfo>,
+    usb_interface: Option<String>,
+}
+
+/// User settings and the kill switch, persisted in the state directory.
+#[derive(Default)]
+struct Persistent {
+    settings: NetSettings,
+    kill: KillSwitch,
+    /// What was last handed to `nft` (ruleset plus the daemons' cgroup identities).
+    firewall_key: Option<String>,
+    firewall: String,
+}
+
+const SETTINGS_FILE: &str = "net-settings.json";
+const KILL_SWITCH_FILE: &str = "killswitch";
+/// Loaded by sidecar-firewall.path / .service with `nft -f`.
+pub const FIREWALL_FILE: &str = "firewall.nft";
+
+/// Writes a root-only file in place (the path unit reacts to the write being closed).
+fn write_private(path: &std::path::Path, text: &str) -> Result<()> {
+    use std::io::Write;
+    use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
+    let mut f = std::fs::OpenOptions::new()
+        .write(true)
+        .create(true)
+        .truncate(true)
+        .mode(0o600)
+        .open(path)
+        .with_context(|| format!("could not write {}", path.display()))?;
+    f.set_permissions(std::fs::Permissions::from_mode(0o600))?;
+    f.write_all(text.as_bytes())?;
+    f.sync_all()?;
+    Ok(())
+}
+
+/// The VPN daemons running now, with their cgroup's inode so a restarted daemon (new
+/// cgroup, same path) makes the ruleset load again.
+fn daemon_cgroups() -> (Vec<String>, String) {
+    use std::os::unix::fs::MetadataExt;
+    let mut names = Vec::new();
+    let mut key = String::new();
+    for c in VPN_DAEMON_CGROUPS {
+        if let Ok(m) = std::fs::metadata(std::path::Path::new("/sys/fs/cgroup").join(c)) {
+            names.push(c.to_string());
+            key.push_str(&format!("{c}={};", m.ino()));
+        }
+    }
+    (names, key)
 }
 
 pub struct NetCtl {
@@ -70,6 +121,7 @@ pub struct NetCtl {
     changes: tokio::sync::Mutex<ChangeManager<Snapshot>>,
     supervisor: Mutex<Supervisor>,
     observed: Mutex<Observed>,
+    persistent: Mutex<Persistent>,
 }
 
 /// Errors worth showing the user verbatim.
@@ -124,12 +176,33 @@ impl NetCtl {
             changes: tokio::sync::Mutex::new(ChangeManager::new(confirm_window)),
             supervisor: Mutex::new(Supervisor::new(Policy::default(), Instant::now())),
             observed: Mutex::new(Observed::default()),
+            persistent: Mutex::new(Persistent::default()),
         })
     }
 
     /// Startup: an unconfirmed change from a previous run must not survive.
     pub async fn startup(&self) {
+        if let Backend::Nm { state_dir, .. } = &self.backend {
+            let mut p = self.persistent.lock().unwrap();
+            if let Ok(t) = std::fs::read_to_string(state_dir.join(SETTINGS_FILE)) {
+                match serde_json::from_str(&t) {
+                    Ok(s) => p.settings = s,
+                    Err(e) => tracing::warn!("ignoring unreadable network settings: {e}"),
+                }
+            }
+            if let Ok(t) = std::fs::read_to_string(state_dir.join(KILL_SWITCH_FILE)) {
+                p.kill = KillSwitch::from_lines(&t);
+                if p.kill.holding() {
+                    tracing::info!(armed = ?p.kill.armed, "VPN kill switch holding from before");
+                }
+            }
+        }
+        self.apply_firewall();
         if let Backend::Nm { .. } = self.backend {
+            match nm::harden_usb_shared().await {
+                Ok(_) => {}
+                Err(e) => tracing::warn!("could not check the USB link's IPv6 setting: {e:#}"),
+            }
             match nm::rollback_stale_checkpoints().await {
                 Ok(0) => {}
                 Ok(n) => {
@@ -163,6 +236,10 @@ impl NetCtl {
                 self.supervisor.lock().unwrap().reset_metrics();
             }
         }
+        if self.persistent.lock().unwrap().kill.observe(&vpn) {
+            tracing::info!("VPN kill switch armed for a full-tunnel VPN");
+            self.save_kill_switch();
+        }
         let plan = address::plan(&usb);
         if let Some((addr, prefix)) = plan.add_alias {
             tracing::info!(%addr, "adding stable dashboard address to {}", usb.interface);
@@ -170,11 +247,73 @@ impl NetCtl {
                 tracing::warn!("could not add {addr} to {}: {e:#}", usb.interface);
             }
         }
-        let mut o = self.observed.lock().unwrap();
-        o.decision = Some(decision);
-        o.plan = Some(plan);
-        o.vpn = vpn;
+        {
+            let mut o = self.observed.lock().unwrap();
+            o.decision = Some(decision);
+            o.plan = Some(plan);
+            o.vpn = vpn;
+            o.usb_interface = Some(usb.interface.clone());
+        }
+        self.apply_firewall();
         Ok(())
+    }
+
+    fn save_kill_switch(&self) {
+        if let Backend::Nm { state_dir, .. } = &self.backend {
+            let text = self.persistent.lock().unwrap().kill.to_lines();
+            if let Err(e) = write_private(&state_dir.join(KILL_SWITCH_FILE), &text) {
+                tracing::error!("could not save the kill switch state: {e:#}");
+            }
+        }
+    }
+
+    fn save_settings(&self) -> Result<()> {
+        if let Backend::Nm { state_dir, .. } = &self.backend {
+            let text = serde_json::to_string(&self.persistent.lock().unwrap().settings)?;
+            write_private(&state_dir.join(SETTINGS_FILE), &text)?;
+        }
+        Ok(())
+    }
+
+    /// Renders the firewall and hands it to `nft` (through the path unit) if it changed.
+    fn apply_firewall(&self) {
+        let usb_interface = self
+            .observed
+            .lock()
+            .unwrap()
+            .usb_interface
+            .clone()
+            .unwrap_or_else(|| nm::USB_IFACE.into());
+        let mut p = self.persistent.lock().unwrap();
+        let holding = p.settings.kill_switch && p.kill.holding();
+        let (cgroups, cg_key) = match (&self.backend, holding) {
+            (Backend::Nm { .. }, true) => daemon_cgroups(),
+            (Backend::Mock(_), true) => (vec![VPN_DAEMON_CGROUPS[0].to_string()], String::new()),
+            (_, false) => (Vec::new(), String::new()),
+        };
+        let plan = FirewallPlan {
+            usb_interface,
+            dashboard_on_networks: p.settings.dashboard_on_networks,
+            kill_switch: holding.then_some(cgroups),
+        };
+        let text = plan.render();
+        let key = format!("{cg_key}\n{text}");
+        if p.firewall_key.as_deref() == Some(key.as_str()) {
+            return;
+        }
+        if let Backend::Nm { state_dir, .. } = &self.backend {
+            if let Err(e) = write_private(&state_dir.join(FIREWALL_FILE), &text) {
+                tracing::error!("could not write the firewall rules: {e:#}");
+                return;
+            }
+            tracing::info!(
+                kill_switch = holding,
+                dashboard_on_networks = plan.dashboard_on_networks,
+                "firewall rules updated"
+            );
+        }
+        p.firewall_key = Some(key);
+        p.firewall = text;
     }
 
     async fn expire(&self, now: Instant) {
@@ -319,6 +458,12 @@ impl NetCtl {
                     netbird::down(netbird_socket).await
                 }
             }
+            (Snapshot::Settings(prev), _) => {
+                self.persistent.lock().unwrap().settings = prev;
+                let saved = self.save_settings();
+                self.apply_firewall();
+                saved
+            }
             (Snapshot::Zerotier { id, before }, Backend::Nm { zerotier_home, .. }) => {
                 match before {
                     Some(allow_default) => zerotier::join(zerotier_home, &id, allow_default).await,
@@ -335,6 +480,7 @@ impl NetCtl {
             Snapshot::Tailscale(_)
             | Snapshot::Netbird(_)
             | Snapshot::Zerotier { .. }
+            | Snapshot::Settings(_)
             | Snapshot::Mock(_) => Ok(()),
         }
     }
@@ -393,12 +539,46 @@ impl NetCtl {
                 | Request::ZerotierLeave { .. }
                 | Request::TailscaleDown
                 | Request::TailscaleSetPrefs { .. }
+                | Request::NetSettingsSet { .. }
                 | Request::ConfirmChange { .. }
                 | Request::RollbackChange { .. }
         );
+        let disarm: Option<&str> = match req {
+            Request::VpnDeactivate { name } | Request::VpnDelete { name } => Some(name),
+            Request::TailscaleDown => Some("tailscale"),
+            Request::TailscaleSetPrefs {
+                exit_node: ExitNodeChoice::Clear,
+                ..
+            } => Some("tailscale"),
+            Request::ZerotierLeave { network_id }
+            | Request::ZerotierJoin {
+                network_id,
+                allow_default: false,
+            } => Some(network_id),
+            _ => None,
+        };
         let response = self.perform_inner(req).await;
+        if let (Some(name), Some(r)) = (disarm, &response) {
+            if !matches!(r, Response::Error { .. })
+                && self.persistent.lock().unwrap().kill.disarm(name)
+            {
+                tracing::info!(
+                    name,
+                    "VPN kill switch released: the user turned the VPN off"
+                );
+                self.save_kill_switch();
+            }
+        }
         if changes_vpn {
             self.refresh_vpn().await;
+            // A rollback can bring a full-tunnel VPN back; arm for it at once.
+            let vpn = self.observed.lock().unwrap().vpn.clone();
+            if self.persistent.lock().unwrap().kill.observe(&vpn) {
+                self.save_kill_switch();
+            }
+        }
+        if disarm.is_some() || changes_vpn || matches!(req, Request::NetSettingsSet { .. }) {
+            self.apply_firewall();
         }
         response
     }
@@ -427,6 +607,13 @@ impl NetCtl {
                 allow_default,
             } => self
                 .zerotier_join(network_id, *allow_default)
+                .await
+                .map(Response::ChangePending),
+            Request::NetSettingsSet {
+                dashboard_on_networks,
+                kill_switch,
+            } => self
+                .net_settings_set(*dashboard_on_networks, *kill_switch)
                 .await
                 .map(Response::ChangePending),
             Request::ZerotierLeave { network_id } => self
@@ -523,6 +710,14 @@ impl NetCtl {
             });
         }
         summary.vpn = o.vpn.clone();
+        let p = self.persistent.lock().unwrap();
+        summary.settings = Some(p.settings.clone());
+        if p.settings.kill_switch && p.kill.holding() {
+            summary.kill_switch = Some(KillSwitchState {
+                armed_for: p.kill.armed.iter().cloned().collect(),
+                blocking: p.kill.blocking(&o.vpn),
+            });
+        }
         Ok(summary)
     }
 
@@ -758,6 +953,44 @@ impl NetCtl {
                 added
             }
         }
+    }
+
+    async fn net_settings_set(
+        &self,
+        dashboard_on_networks: Option<bool>,
+        kill_switch: Option<bool>,
+    ) -> Result<PendingChange> {
+        let mut changes = self.changes.lock().await;
+        changes.check_free().map_err(user_error)?;
+        let before = self.persistent.lock().unwrap().settings.clone();
+        let mut after = before.clone();
+        let mut parts = Vec::new();
+        if let Some(v) = dashboard_on_networks.filter(|v| *v != before.dashboard_on_networks) {
+            after.dashboard_on_networks = v;
+            parts.push(if v {
+                "dashboard also answers on Wi-Fi and other networks"
+            } else {
+                "dashboard answers only over USB and Tailscale"
+            });
+        }
+        if let Some(v) = kill_switch.filter(|v| *v != before.kill_switch) {
+            after.kill_switch = v;
+            parts.push(if v {
+                "VPN kill switch on"
+            } else {
+                "VPN kill switch off"
+            });
+        }
+        if parts.is_empty() {
+            return Err(anyhow!("nothing to change"));
+        }
+        self.persistent.lock().unwrap().settings = after;
+        let applied = self.save_settings();
+        self.apply_firewall();
+        let mut desc = parts.join(", ");
+        desc[..1].make_ascii_uppercase();
+        self.finish(&mut changes, desc, Snapshot::Settings(before), applied)
+            .await
     }
 
     fn is_zerotier(&self, name: &str) -> bool {
@@ -1531,6 +1764,129 @@ mod tests {
         assert!(auth_url
             .unwrap()
             .starts_with("https://login.tailscale.com/"));
+    }
+
+    fn firewall(c: &NetCtl) -> String {
+        c.persistent.lock().unwrap().firewall.clone()
+    }
+
+    #[tokio::test]
+    async fn kill_switch_holds_until_user_turns_vpn_off() {
+        let c = ctl(60);
+        c.startup().await;
+        assert!(firewall(&c).contains("tcp dport { 80, 443 } drop"));
+        assert!(!firewall(&c).contains("chain output"));
+
+        mock(&c)
+            .profile_add("home", VpnKind::Wireguard, true)
+            .unwrap();
+        let p = pending(
+            c.perform(&Request::VpnActivate {
+                name: "home".into(),
+            })
+            .await
+            .unwrap(),
+        );
+        c.perform(&Request::ConfirmChange {
+            id: p.id,
+            token: p.token.unwrap(),
+        })
+        .await
+        .unwrap();
+        assert!(firewall(&c).contains("chain output"), "armed at once");
+        let ks = c.status().await.unwrap().kill_switch.unwrap();
+        assert_eq!(ks.armed_for, vec!["home".to_string()]);
+        assert!(!ks.blocking);
+
+        // The tunnel drops by itself: still holding, now blocking.
+        mock(&c).with(|s| s.profiles.iter_mut().for_each(|p| p.2 = false));
+        c.tick(Instant::now()).await.unwrap();
+        assert!(firewall(&c).contains("counter reject"));
+        assert!(c.status().await.unwrap().kill_switch.unwrap().blocking);
+
+        // The user turns it off: released.
+        c.perform(&Request::VpnDeactivate {
+            name: "home".into(),
+        })
+        .await
+        .unwrap();
+        assert!(!firewall(&c).contains("chain output"));
+        assert!(c.status().await.unwrap().kill_switch.is_none());
+    }
+
+    #[tokio::test]
+    async fn kill_switch_can_be_turned_off_and_split_tunnels_never_arm() {
+        let c = ctl(60);
+        c.startup().await;
+        mock(&c)
+            .profile_add("split", VpnKind::Wireguard, false)
+            .unwrap();
+        c.perform(&Request::VpnActivate {
+            name: "split".into(),
+        })
+        .await
+        .unwrap();
+        c.perform(&Request::RollbackChange { id: 1 }).await.unwrap();
+        mock(&c).profile_set_active("split", true).unwrap();
+        c.tick(Instant::now()).await.unwrap();
+        assert!(!firewall(&c).contains("chain output"));
+
+        mock(&c)
+            .profile_add("full", VpnKind::Openvpn, true)
+            .unwrap();
+        mock(&c).profile_set_active("full", true).unwrap();
+        c.tick(Instant::now()).await.unwrap();
+        assert!(firewall(&c).contains("chain output"));
+        let p = pending(
+            c.perform(&Request::NetSettingsSet {
+                dashboard_on_networks: None,
+                kill_switch: Some(false),
+            })
+            .await
+            .unwrap(),
+        );
+        assert_eq!(p.description, "VPN kill switch off");
+        assert!(!firewall(&c).contains("chain output"));
+        assert!(c.status().await.unwrap().kill_switch.is_none());
+    }
+
+    #[tokio::test]
+    async fn dashboard_on_wifi_is_opt_in_and_rolls_back() {
+        let c = ctl(60);
+        c.startup().await;
+        let s = c.status().await.unwrap().settings.unwrap();
+        assert!(!s.dashboard_on_networks && s.kill_switch);
+        let p = pending(
+            c.perform(&Request::NetSettingsSet {
+                dashboard_on_networks: Some(true),
+                kill_switch: None,
+            })
+            .await
+            .unwrap(),
+        );
+        assert!(p.description.contains("Wi-Fi"));
+        assert!(!firewall(&c).contains("drop"));
+        // Not confirmed: closed again.
+        c.tick(Instant::now() + Duration::from_secs(61))
+            .await
+            .unwrap();
+        assert!(firewall(&c).contains("tcp dport { 80, 443 } drop"));
+        assert!(
+            !c.status()
+                .await
+                .unwrap()
+                .settings
+                .unwrap()
+                .dashboard_on_networks
+        );
+        let r = c
+            .perform(&Request::NetSettingsSet {
+                dashboard_on_networks: Some(false),
+                kill_switch: None,
+            })
+            .await
+            .unwrap();
+        assert!(matches!(r, Response::Error { .. }), "nothing to change");
     }
 
     #[tokio::test]
