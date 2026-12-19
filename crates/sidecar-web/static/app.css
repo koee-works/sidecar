@@ -214,3 +214,7 @@ textarea.mono { font: 13px/1.5 var(--mono); resize: vertical; }
 
 /* ---- first-boot setup page ---- */
 .setup-brand { justify-content: center; margin: 0 0 16px; }
+.meta.detail { white-space: normal; margin-top: 2px; }
+.name:has(.detail) { white-space: normal; }
+label.inline { display: inline; font-weight: 500; margin: 0; }
+input[type="checkbox"] { width: 16px; height: 16px; accent-color: var(--accent); }
