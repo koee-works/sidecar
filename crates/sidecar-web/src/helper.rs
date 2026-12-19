@@ -62,6 +62,12 @@ impl IntoResponse for CallResult {
                 auth_url,
             }) => Json(json!({ "backend_state": backend_state, "auth_url": auth_url }))
                 .into_response(),
+            CallResult::Ok(HelperResponse::NetbirdLogin {
+                status,
+                auth_url,
+                user_code,
+            }) => Json(json!({ "status": status, "auth_url": auth_url, "user_code": user_code }))
+                .into_response(),
             CallResult::Ok(HelperResponse::Done) => Json(json!({ "ok": true })).into_response(),
             CallResult::Ok(HelperResponse::Error { message })
             | CallResult::ActionFailed(message) => {

@@ -12,10 +12,16 @@ pub const DEFAULT_SOCKET_PATH: &str = "/run/sidecar/helper.sock";
 
 /// Largest request the helper will read, in bytes. Big enough for a WireGuard config with a
 /// handful of peers.
-pub const MAX_REQUEST_BYTES: usize = 16 * 1024;
+pub const MAX_REQUEST_BYTES: usize = 64 * 1024;
 
 /// Largest WireGuard config accepted, in bytes.
 pub const MAX_WIREGUARD_CONFIG_BYTES: usize = 8 * 1024;
+
+/// Largest OpenVPN config accepted, in bytes (inline certificates make them big).
+pub const MAX_OPENVPN_CONFIG_BYTES: usize = 48 * 1024;
+
+/// Names that belong to built-in VPNs rather than imported profiles.
+pub const BUILTIN_VPN_NAMES: &[&str] = &["tailscale", "netbird"];
 
 /// Every action the helper can perform.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -58,6 +64,24 @@ pub enum Request {
     },
     /// Validate a wg-quick style config and save it as a WireGuard profile (not activated).
     WireguardImport { name: String, config: String },
+    /// Validate an `.ovpn` client config and save it as an OpenVPN profile (not activated).
+    OpenvpnImport {
+        name: String,
+        config: String,
+        /// For configs with `auth-user-pass`.
+        #[serde(default)]
+        username: Option<String>,
+        #[serde(default)]
+        password: Option<String>,
+    },
+    /// Log NetBird in (setup key, or browser sign-in when none is given) and connect.
+    NetbirdUp {
+        #[serde(default)]
+        setup_key: Option<String>,
+        /// Self-hosted management server; the NetBird cloud when left out.
+        #[serde(default)]
+        management_url: Option<String>,
+    },
     /// Bring a saved VPN profile up. Pending change.
     VpnActivate { name: String },
     /// Take a VPN profile down. Pending change.
@@ -77,6 +101,13 @@ pub enum ExitNodeChoice {
     Use {
         ip: String,
     },
+}
+
+fn check_import_name(name: &str) -> Result<(), String> {
+    if BUILTIN_VPN_NAMES.contains(&name) {
+        return Err(format!("\"{name}\" is reserved for the built-in VPN"));
+    }
+    check_profile_name(name)
 }
 
 fn check_profile_name(name: &str) -> Result<(), String> {
@@ -116,16 +147,52 @@ impl Request {
                 Ok(())
             }
             Request::WireguardImport { name, config } => {
-                check_profile_name(name)?;
+                check_import_name(name)?;
                 if config.len() > MAX_WIREGUARD_CONFIG_BYTES {
                     return Err("that WireGuard config is too large".into());
+                }
+                Ok(())
+            }
+            Request::OpenvpnImport {
+                name,
+                config,
+                username,
+                password,
+            } => {
+                check_import_name(name)?;
+                if config.len() > MAX_OPENVPN_CONFIG_BYTES {
+                    return Err("that OpenVPN config is too large".into());
+                }
+                for v in [username, password].into_iter().flatten() {
+                    if v.is_empty() || v.len() > 256 || v.chars().any(char::is_control) {
+                        return Err("the VPN username or password is invalid".into());
+                    }
+                }
+                Ok(())
+            }
+            Request::NetbirdUp {
+                setup_key,
+                management_url,
+            } => {
+                if let Some(k) = setup_key {
+                    if k.is_empty() || k.len() > 128 || !k.bytes().all(|b| b.is_ascii_graphic()) {
+                        return Err("that NetBird setup key doesn't look right".into());
+                    }
+                }
+                if let Some(u) = management_url {
+                    if !u.starts_with("https://")
+                        || u.len() > 256
+                        || u.chars().any(|c| c.is_control() || c.is_whitespace())
+                    {
+                        return Err("the NetBird management URL must start with https://".into());
+                    }
                 }
                 Ok(())
             }
             Request::VpnActivate { name }
             | Request::VpnDeactivate { name }
             | Request::VpnDelete { name } => {
-                if name == "tailscale" {
+                if BUILTIN_VPN_NAMES.contains(&name.as_str()) {
                     return Ok(());
                 }
                 check_profile_name(name)
@@ -168,6 +235,33 @@ impl std::fmt::Display for Request {
                 "wireguard_import(name={name:?}, config=<{} bytes>)",
                 config.len()
             ),
+            Request::OpenvpnImport {
+                name,
+                config,
+                username,
+                ..
+            } => write!(
+                f,
+                "openvpn_import(name={name:?}, config=<{} bytes>, username={})",
+                config.len(),
+                if username.is_some() {
+                    "<set>"
+                } else {
+                    "<none>"
+                }
+            ),
+            Request::NetbirdUp {
+                setup_key,
+                management_url,
+            } => write!(
+                f,
+                "netbird_up(setup_key={}, management_url={management_url:?})",
+                if setup_key.is_some() {
+                    "<set>"
+                } else {
+                    "<none>"
+                }
+            ),
             Request::VpnActivate { name } => write!(f, "vpn_activate({name:?})"),
             Request::VpnDeactivate { name } => write!(f, "vpn_deactivate({name:?})"),
             Request::VpnDelete { name } => write!(f, "vpn_delete({name:?})"),
@@ -194,6 +288,13 @@ pub enum Response {
     TailscaleLogin {
         backend_state: String,
         auth_url: Option<String>,
+    },
+    /// NetBird login: connected, or waiting for the user to sign in at `auth_url`.
+    NetbirdLogin {
+        status: String,
+        auth_url: Option<String>,
+        /// Code to check on the sign-in page.
+        user_code: Option<String>,
     },
     /// Done; nothing else to report.
     Done,
@@ -386,6 +487,8 @@ pub struct UsbLink {
 pub enum VpnKind {
     Tailscale,
     Wireguard,
+    Openvpn,
+    Netbird,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -515,6 +618,43 @@ mod tests {
         }
         .validate()
         .is_err());
+    }
+
+    #[test]
+    fn openvpn_and_netbird_validation() {
+        let ovpn = |name: &str, pw: Option<&str>| Request::OpenvpnImport {
+            name: name.into(),
+            config: "client".into(),
+            username: Some("alice".into()),
+            password: pw.map(Into::into),
+        };
+        assert!(ovpn("work", Some("pw")).validate().is_ok());
+        assert!(ovpn("netbird", Some("pw")).validate().is_err(), "reserved");
+        assert!(ovpn("work", Some("a\nb")).validate().is_err());
+        let shown = ovpn("work", Some("hunter2")).to_string();
+        assert!(
+            !shown.contains("hunter2") && !shown.contains("alice"),
+            "{shown}"
+        );
+
+        let nb = |k: Option<&str>, u: Option<&str>| Request::NetbirdUp {
+            setup_key: k.map(Into::into),
+            management_url: u.map(Into::into),
+        };
+        assert!(nb(None, None).validate().is_ok());
+        assert!(nb(Some("A1B2-C3"), Some("https://nb.example.net"))
+            .validate()
+            .is_ok());
+        assert!(nb(Some("has space"), None).validate().is_err());
+        assert!(nb(None, Some("http://insecure")).validate().is_err());
+        assert!(!nb(Some("SECRETKEY"), None)
+            .to_string()
+            .contains("SECRETKEY"));
+        assert!(Request::VpnActivate {
+            name: "netbird".into()
+        }
+        .validate()
+        .is_ok());
     }
 
     #[test]

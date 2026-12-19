@@ -12,7 +12,7 @@ use std::sync::Mutex;
 use anyhow::{bail, Result};
 use sidecar_net::address::UsbObservation;
 use sidecar_net::uplink::LinkObservation;
-use sidecar_net::vpn::{TailscalePrefs, WireGuardConfig};
+use sidecar_net::vpn::TailscalePrefs;
 use sidecar_proto::{
     Connectivity, InterfaceKind, NetworkInterface, NetworkSummary, Response, UplinkKind, VpnKind,
     VpnProfileInfo, WifiNetwork, WifiSecurity,
@@ -22,8 +22,10 @@ use sidecar_proto::{
 pub struct MockState {
     pub links: Vec<LinkObservation>,
     pub usb: UsbObservation,
-    /// (name, active, full tunnel)
-    pub wireguard: Vec<(String, bool, bool)>,
+    /// Imported WireGuard and OpenVPN profiles: (name, kind, active, full tunnel).
+    pub profiles: Vec<(String, VpnKind, bool, bool)>,
+    pub netbird_logged_in: bool,
+    pub netbird_up: bool,
     pub tailscale: TailscalePrefs,
     pub tailscale_logged_in: bool,
     pub metrics: Vec<(String, u32)>,
@@ -65,7 +67,9 @@ impl Default for MockState {
                 gateway: None,
                 shared_method: Some(true),
             },
-            wireguard: Vec::new(),
+            profiles: Vec::new(),
+            netbird_logged_in: false,
+            netbird_up: false,
             tailscale: TailscalePrefs {
                 want_running: true,
                 ..Default::default()
@@ -115,15 +119,24 @@ impl MockNet {
     pub fn vpn_profiles(&self) -> Vec<VpnProfileInfo> {
         self.with(|s| {
             let mut v: Vec<_> = s
-                .wireguard
+                .profiles
                 .iter()
-                .map(|(n, a, f)| VpnProfileInfo {
+                .map(|(n, k, a, f)| VpnProfileInfo {
                     name: n.clone(),
-                    kind: VpnKind::Wireguard,
+                    kind: *k,
                     active: *a,
                     full_tunnel: *f,
                 })
                 .collect();
+            v.insert(
+                0,
+                VpnProfileInfo {
+                    name: "netbird".into(),
+                    kind: VpnKind::Netbird,
+                    active: s.netbird_up,
+                    full_tunnel: false,
+                },
+            );
             v.insert(
                 0,
                 VpnProfileInfo {
@@ -202,35 +215,60 @@ impl MockNet {
         Ok(())
     }
 
-    pub fn wireguard_add(&self, name: &str, cfg: &WireGuardConfig) -> Result<()> {
+    pub fn profile_add(&self, name: &str, kind: VpnKind, full_tunnel: bool) -> Result<()> {
         self.with(|s| {
-            if s.wireguard.iter().any(|(n, _, _)| n == name) {
+            if s.profiles.iter().any(|p| p.0 == name) {
                 bail!("a VPN profile named {name} already exists");
             }
-            s.wireguard.push((name.into(), false, cfg.full_tunnel()));
+            s.profiles.push((name.into(), kind, false, full_tunnel));
             Ok(())
         })
     }
 
-    pub fn wireguard_set_active(&self, name: &str, up: bool) -> Result<()> {
-        self.with(
-            |s| match s.wireguard.iter_mut().find(|(n, _, _)| n == name) {
-                Some(p) => {
-                    p.1 = up;
-                    Ok(())
-                }
-                None => bail!("no VPN profile named {name}"),
-            },
-        )
+    pub fn profile_set_active(&self, name: &str, up: bool) -> Result<()> {
+        self.with(|s| match s.profiles.iter_mut().find(|p| p.0 == name) {
+            Some(p) => {
+                p.2 = up;
+                Ok(())
+            }
+            None => bail!("no VPN profile named {name}"),
+        })
     }
 
-    pub fn wireguard_delete(&self, name: &str) -> Result<()> {
+    pub fn profile_delete(&self, name: &str) -> Result<()> {
         self.with(|s| {
-            let before = s.wireguard.len();
-            s.wireguard.retain(|(n, _, _)| n != name);
-            if s.wireguard.len() == before {
+            let before = s.profiles.len();
+            s.profiles.retain(|p| p.0 != name);
+            if s.profiles.len() == before {
                 bail!("no VPN profile named {name}");
             }
+            Ok(())
+        })
+    }
+
+    /// With a setup key: logs in and connects. Without: answers with a sign-in link, and the
+    /// "browser sign-in" completes at once.
+    pub fn netbird_login(&self, setup_key: Option<&str>) -> (bool, Option<String>, Option<String>) {
+        self.with(|s| {
+            s.netbird_logged_in = true;
+            s.netbird_up = true;
+            match setup_key {
+                Some(_) => (false, None, None),
+                None => (
+                    true,
+                    Some("https://login.netbird.io/activate?user_code=MOCK-CODE".into()),
+                    Some("MOCK-CODE".into()),
+                ),
+            }
+        })
+    }
+
+    pub fn netbird_set_up(&self, up: bool) -> Result<()> {
+        self.with(|s| {
+            if up && !s.netbird_logged_in {
+                bail!("NetBird isn't logged in yet: connect it with a setup key or sign-in first");
+            }
+            s.netbird_up = up;
             Ok(())
         })
     }

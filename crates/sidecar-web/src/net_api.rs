@@ -32,6 +32,8 @@ pub fn routes() -> Router<Arc<AppState>> {
         .route("/api/net/tailscale/down", post(tailscale_down))
         .route("/api/net/tailscale/prefs", post(tailscale_prefs))
         .route("/api/net/wireguard", post(wireguard_import))
+        .route("/api/net/openvpn", post(openvpn_import))
+        .route("/api/net/netbird/up", post(netbird_up))
         .route("/api/net/vpn/{name}/up", post(vpn_up))
         .route("/api/net/vpn/{name}/down", post(vpn_down))
         .route("/api/net/vpn/{name}", delete(vpn_delete))
@@ -123,6 +125,48 @@ async fn wireguard_import(
     .await
 }
 
+#[derive(Deserialize)]
+struct OpenvpnIn {
+    name: String,
+    config: String,
+    #[serde(default)]
+    username: Option<String>,
+    #[serde(default)]
+    password: Option<String>,
+}
+
+async fn openvpn_import(State(state): State<Arc<AppState>>, Json(b): Json<OpenvpnIn>) -> Response {
+    call(
+        &state,
+        HelperRequest::OpenvpnImport {
+            name: b.name,
+            config: b.config,
+            username: b.username.filter(|s| !s.is_empty()),
+            password: b.password.filter(|s| !s.is_empty()),
+        },
+    )
+    .await
+}
+
+#[derive(Deserialize, Default)]
+struct NetbirdIn {
+    #[serde(default)]
+    setup_key: Option<String>,
+    #[serde(default)]
+    management_url: Option<String>,
+}
+
+async fn netbird_up(State(state): State<Arc<AppState>>, Json(b): Json<NetbirdIn>) -> Response {
+    call(
+        &state,
+        HelperRequest::NetbirdUp {
+            setup_key: b.setup_key.filter(|s| !s.is_empty()),
+            management_url: b.management_url.filter(|s| !s.is_empty()),
+        },
+    )
+    .await
+}
+
 async fn vpn_up(State(state): State<Arc<AppState>>, Path(name): Path<String>) -> Response {
     call(&state, HelperRequest::VpnActivate { name }).await
 }
@@ -170,9 +214,16 @@ mod tests {
                         backend_state: "NeedsLogin".into(),
                         auth_url: Some("https://login.tailscale.com/a/x".into()),
                     },
-                    HelperRequest::WireguardImport { .. } | HelperRequest::VpnDelete { .. } => {
-                        HelperResponse::Done
-                    }
+                    HelperRequest::WireguardImport { .. }
+                    | HelperRequest::OpenvpnImport { .. }
+                    | HelperRequest::VpnDelete { .. } => HelperResponse::Done,
+                    HelperRequest::NetbirdUp {
+                        setup_key: None, ..
+                    } => HelperResponse::NetbirdLogin {
+                        status: "NeedsLogin".into(),
+                        auth_url: Some("https://login.netbird.io/activate?user_code=X".into()),
+                        user_code: Some("X".into()),
+                    },
                     other => HelperResponse::ChangePending(PendingChange {
                         id: 7,
                         token: Some("good".into()),
@@ -288,6 +339,38 @@ mod tests {
         assert_eq!(v["id"], 7);
         let (s, _) = post(&app, "/api/net/vpn/..%2Fetc/up", json!({})).await;
         assert_eq!(s, StatusCode::BAD_REQUEST);
+
+        let (s, v) = post(
+            &app,
+            "/api/net/openvpn",
+            json!({"name": "work", "config": "client", "username": "me", "password": "pw"}),
+        )
+        .await;
+        assert_eq!((s, v["ok"].as_bool()), (StatusCode::OK, Some(true)));
+        let (s, _) = post(
+            &app,
+            "/api/net/openvpn",
+            json!({"name": "tailscale", "config": "client"}),
+        )
+        .await;
+        assert_eq!(s, StatusCode::BAD_REQUEST, "reserved name");
+
+        let (s, v) = post(&app, "/api/net/netbird/up", json!({})).await;
+        assert_eq!(s, StatusCode::OK);
+        assert_eq!(v["user_code"], "X");
+        assert!(v["auth_url"].as_str().unwrap().starts_with("https://"));
+        let (s, v) = post(&app, "/api/net/netbird/up", json!({"setup_key": "KEY-1"})).await;
+        assert_eq!(s, StatusCode::OK);
+        assert!(v["description"].is_string());
+        let (s, _) = post(
+            &app,
+            "/api/net/netbird/up",
+            json!({"management_url": "http://plain"}),
+        )
+        .await;
+        assert_eq!(s, StatusCode::BAD_REQUEST);
+        let (s, v) = post(&app, "/api/net/vpn/netbird/down", json!({})).await;
+        assert_eq!((s, v["id"].as_u64()), (StatusCode::OK, Some(7)));
     }
 
     #[tokio::test]

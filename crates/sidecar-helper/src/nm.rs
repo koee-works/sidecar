@@ -10,6 +10,7 @@ use std::time::Duration;
 
 use anyhow::{anyhow, Context, Result};
 use sidecar_net::address::UsbObservation;
+use sidecar_net::openvpn::{self, OpenVpnConfig};
 use sidecar_net::uplink::{classify, DeviceFacts, LinkObservation};
 use sidecar_net::vpn::{nm_connection_id, WireGuardConfig};
 use sidecar_proto::{Connectivity, VpnKind, VpnProfileInfo};
@@ -260,7 +261,16 @@ pub async fn observe() -> Result<Observation> {
     Ok(Observation { links, usb, vpn })
 }
 
-/// Sidecar's WireGuard profiles (connections whose id starts with `sidecar-wg-`).
+const WG_PREFIX: &str = "sidecar-wg-";
+const OVPN_PREFIX: &str = "sidecar-ovpn-";
+
+fn setting_str(s: &Settings, section: &str, key: &str) -> Option<String> {
+    s.get(section)
+        .and_then(|c| c.get(key))
+        .and_then(|v| String::try_from(v.clone()).ok())
+}
+
+/// Sidecar's WireGuard and OpenVPN profiles (connection ids `sidecar-wg-*`, `sidecar-ovpn-*`).
 async fn wireguard_profiles(conn: &Connection) -> Result<Vec<VpnProfileInfo>> {
     let nm = NmCoreProxy::new(conn).await?;
     let mut active_ids = Vec::new();
@@ -272,16 +282,27 @@ async fn wireguard_profiles(conn: &Connection) -> Result<Vec<VpnProfileInfo>> {
     }
     let mut out = Vec::new();
     for (id, settings) in sidecar_connections(conn).await? {
-        let name = id.trim_start_matches("sidecar-wg-").to_string();
-        let full_tunnel = settings
-            .get("wireguard")
-            .and_then(|w| w.get("peers"))
-            .map(|p| format!("{p:?}"))
-            .is_some_and(|s| s.contains("0.0.0.0/0") || s.contains("::/0"));
+        let (name, kind, full_tunnel) = if let Some(n) = id.strip_prefix(WG_PREFIX) {
+            let full = settings
+                .get("wireguard")
+                .and_then(|w| w.get("peers"))
+                .map(|p| format!("{p:?}"))
+                .is_some_and(|s| s.contains("0.0.0.0/0") || s.contains("::/0"));
+            (n.to_string(), VpnKind::Wireguard, full)
+        } else {
+            let n = id.trim_start_matches(OVPN_PREFIX).to_string();
+            // Recorded at import time in the connection's user data.
+            let full = settings
+                .get("user")
+                .and_then(|u| u.get("data"))
+                .map(|d| format!("{d:?}"))
+                .is_some_and(|d| d.contains("sidecar.full-tunnel") && d.contains("yes"));
+            (n, VpnKind::Openvpn, full)
+        };
         out.push(VpnProfileInfo {
             active: active_ids.contains(&id),
             name,
-            kind: VpnKind::Wireguard,
+            kind,
             full_tunnel,
         });
     }
@@ -300,12 +321,8 @@ async fn sidecar_connections(conn: &Connection) -> Result<Vec<(String, Settings)
         let Ok(s) = c.get_settings().await else {
             continue;
         };
-        let id = s
-            .get("connection")
-            .and_then(|c| c.get("id"))
-            .and_then(|v| String::try_from(v.clone()).ok())
-            .unwrap_or_default();
-        if id.starts_with("sidecar-wg-") {
+        let id = setting_str(&s, "connection", "id").unwrap_or_default();
+        if id.starts_with(WG_PREFIX) || id.starts_with(OVPN_PREFIX) {
             out.push((id, s));
         }
     }
@@ -331,8 +348,27 @@ async fn find_connection(conn: &Connection, id: &str) -> Result<OwnedObjectPath>
     }
     Err(anyhow!(
         "no VPN profile named {}",
-        id.trim_start_matches("sidecar-wg-")
+        id.trim_start_matches(WG_PREFIX)
+            .trim_start_matches(OVPN_PREFIX)
     ))
+}
+
+/// The NM connection id of an imported profile, whichever kind it is.
+async fn profile_id(conn: &Connection, name: &str) -> Result<String> {
+    for id in [nm_connection_id(name), openvpn::nm_connection_id(name)] {
+        if find_connection(conn, &id).await.is_ok() {
+            return Ok(id);
+        }
+    }
+    Err(anyhow!("no VPN profile named {name}"))
+}
+
+/// Refuses a name already used by any imported profile.
+async fn check_name_free(conn: &Connection, name: &str) -> Result<()> {
+    if profile_id(conn, name).await.is_ok() {
+        return Err(anyhow!("a VPN profile named {name} already exists"));
+    }
+    Ok(())
 }
 
 // ------------------------------------------------------------------------- checkpoints
@@ -447,12 +483,10 @@ pub fn wg_interface_name(name: &str) -> String {
 
 pub async fn wireguard_add(name: &str, cfg: &WireGuardConfig) -> Result<()> {
     let conn = system().await?;
+    check_name_free(&conn, name).await?;
     let id = nm_connection_id(name);
     let iface = wg_interface_name(name);
-    for (other, s) in sidecar_connections(&conn).await? {
-        if other == id {
-            return Err(anyhow!("a VPN profile named {name} already exists"));
-        }
+    for (_, s) in sidecar_connections(&conn).await? {
         let other_iface = s
             .get("connection")
             .and_then(|c| c.get("interface-name"))
@@ -554,10 +588,11 @@ pub async fn wireguard_add(name: &str, cfg: &WireGuardConfig) -> Result<()> {
     Ok(())
 }
 
-pub async fn wireguard_set_active(name: &str, up: bool) -> Result<()> {
+/// Starts or stops an imported profile (WireGuard or OpenVPN).
+pub async fn profile_set_active(name: &str, up: bool) -> Result<()> {
     let conn = system().await?;
     let nm = NmCoreProxy::new(&conn).await?;
-    let id = nm_connection_id(name);
+    let id = profile_id(&conn, name).await?;
     if up {
         let path = find_connection(&conn, &id).await?;
         let root = ObjectPath::try_from("/")?;
@@ -567,14 +602,15 @@ pub async fn wireguard_set_active(name: &str, up: bool) -> Result<()> {
             .map_err(|e| anyhow!("could not start {name}: {e}"))?;
         // Wait for activation (2 = activated, 4 = deactivated).
         let ac = NmActiveProxy::builder(&conn).path(ac)?.build().await?;
-        for _ in 0..40 {
+        // OpenVPN can take a while to negotiate.
+        for _ in 0..120 {
             match ac.state().await {
                 Ok(2) => return Ok(()),
                 Ok(4) | Err(_) => return Err(anyhow!("{name} failed to start")),
                 _ => tokio::time::sleep(Duration::from_millis(250)).await,
             }
         }
-        Err(anyhow!("{name} did not come up within 10 seconds"))
+        Err(anyhow!("{name} did not come up within 30 seconds"))
     } else {
         for ac_path in nm.active_connections().await? {
             let ac = NmActiveProxy::builder(&conn)
@@ -590,15 +626,108 @@ pub async fn wireguard_set_active(name: &str, up: bool) -> Result<()> {
     }
 }
 
-pub async fn wireguard_delete(name: &str) -> Result<()> {
+/// Deletes an imported profile. Returns true when it was an OpenVPN one (its certificate
+/// files are then the caller's to remove).
+pub async fn profile_delete(name: &str) -> Result<bool> {
     let conn = system().await?;
-    let path = find_connection(&conn, &nm_connection_id(name)).await?;
+    let id = profile_id(&conn, name).await?;
+    let path = find_connection(&conn, &id).await?;
     NmSettingsConnectionProxy::builder(&conn)
         .path(path)?
         .build()
         .await?
         .delete()
         .await?;
+    Ok(id.starts_with(OVPN_PREFIX))
+}
+
+// ------------------------------------------------------------------------- OpenVPN
+
+/// Saves an OpenVPN profile. `files` maps each `vpn.data` key to the root-only file the
+/// caller already wrote for the inline certificate or key.
+pub async fn openvpn_add(
+    name: &str,
+    cfg: &OpenVpnConfig,
+    files: &[(&str, String)],
+    username: Option<&str>,
+    password: Option<&str>,
+) -> Result<()> {
+    let conn = system().await?;
+    check_name_free(&conn, name).await?;
+
+    let mut data: HashMap<String, String> = cfg
+        .data
+        .iter()
+        .map(|(k, v)| (k.clone(), v.clone()))
+        .collect();
+    for (key, path) in files {
+        data.insert((*key).to_string(), path.clone());
+    }
+    if let Some(u) = username {
+        data.insert("username".into(), u.to_string());
+    }
+    let mut secrets: HashMap<String, String> = HashMap::new();
+    if let Some(p) = password {
+        secrets.insert("password".into(), p.to_string());
+    }
+
+    let mut connection: HashMap<&str, Value> = HashMap::new();
+    connection.insert("id", Value::from(openvpn::nm_connection_id(name)));
+    connection.insert("type", Value::from("vpn"));
+    connection.insert("autoconnect", Value::from(false));
+
+    let mut vpn: HashMap<&str, Value> = HashMap::new();
+    vpn.insert("service-type", Value::from(openvpn::NM_SERVICE_TYPE));
+    vpn.insert("data", Value::from(data));
+    if !secrets.is_empty() {
+        vpn.insert("secrets", Value::from(secrets));
+    }
+
+    let mut ipv4: HashMap<&str, Value> = HashMap::new();
+    ipv4.insert("method", Value::from("auto"));
+    if cfg.ignore_pushed_routes {
+        ipv4.insert("ignore-auto-routes", Value::from(true));
+    }
+    if !cfg.routes.is_empty() {
+        let routes: Vec<HashMap<String, Value>> = cfg
+            .routes
+            .iter()
+            .map(|r| {
+                let mut m: HashMap<String, Value> = HashMap::new();
+                m.insert("dest".into(), Value::from(r.addr().to_string()));
+                m.insert("prefix".into(), Value::U32(r.prefix() as u32));
+                m
+            })
+            .collect();
+        ipv4.insert("route-data", Value::from(routes));
+    }
+    let mut ipv6: HashMap<&str, Value> = HashMap::new();
+    ipv6.insert("method", Value::from("auto"));
+
+    let mut user_data: HashMap<String, String> = HashMap::new();
+    user_data.insert(
+        "sidecar.full-tunnel".into(),
+        if cfg.full_tunnel { "yes" } else { "no" }.into(),
+    );
+    let mut user: HashMap<&str, Value> = HashMap::new();
+    user.insert("data", Value::from(user_data));
+
+    let mut settings = HashMap::new();
+    settings.insert("connection", connection);
+    settings.insert("vpn", vpn);
+    settings.insert("ipv4", ipv4);
+    settings.insert("ipv6", ipv6);
+    settings.insert("user", user);
+
+    NmSettingsProxy::new(&conn)
+        .await?
+        .add_connection(settings)
+        .await
+        .map_err(|e| {
+            anyhow!(
+                "NetworkManager refused the OpenVPN profile (is network-manager-openvpn installed?): {e}"
+            )
+        })?;
     Ok(())
 }
 

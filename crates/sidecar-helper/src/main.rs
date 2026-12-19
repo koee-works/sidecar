@@ -6,6 +6,7 @@
 //! systemd with `Group=sidecar` so the socket gets that group.
 
 mod mock;
+mod netbird;
 mod netctl;
 mod netmock;
 mod network;
@@ -31,6 +32,8 @@ struct Config {
     mock: bool,
     /// Seconds a risky network change waits for the browser to confirm it.
     confirm_secs: u64,
+    netbird_socket: PathBuf,
+    state_dir: PathBuf,
 }
 
 fn parse_args() -> Result<Config> {
@@ -39,6 +42,8 @@ fn parse_args() -> Result<Config> {
         tailscale_socket: tailscale::DEFAULT_SOCKET.into(),
         mock: false,
         confirm_secs: sidecar_net::change::DEFAULT_CONFIRM_WINDOW.as_secs(),
+        netbird_socket: netbird::DEFAULT_SOCKET.into(),
+        state_dir: "/var/lib/sidecar-helper".into(),
     };
     let mut args = std::env::args().skip(1);
     while let Some(a) = args.next() {
@@ -51,6 +56,12 @@ fn parse_args() -> Result<Config> {
                     .into()
             }
             "--mock" => cfg.mock = true,
+            "--netbird-socket" => {
+                cfg.netbird_socket = args.next().context("--netbird-socket needs a path")?.into()
+            }
+            "--state-dir" => {
+                cfg.state_dir = args.next().context("--state-dir needs a path")?.into()
+            }
             "--confirm-seconds" => {
                 cfg.confirm_secs = args
                     .next()
@@ -60,7 +71,8 @@ fn parse_args() -> Result<Config> {
             }
             "-h" | "--help" => {
                 println!(
-                    "usage: sidecar-helper [--socket PATH] [--tailscale-socket PATH] [--confirm-seconds N] [--mock]\n\n\
+                    "usage: sidecar-helper [--socket PATH] [--tailscale-socket PATH] [--netbird-socket PATH]\n\
+                     [--state-dir DIR] [--confirm-seconds N] [--mock]\n\n\
                      --mock             simulate the system instead of touching it (for development)\n\
                      --confirm-seconds  how long a network change waits for confirmation (default 60)"
                 );
@@ -86,6 +98,8 @@ async fn main() -> Result<()> {
     } else {
         netctl::Backend::Nm {
             tailscale_socket: cfg.tailscale_socket.clone(),
+            netbird_socket: cfg.netbird_socket.clone(),
+            state_dir: cfg.state_dir.clone(),
         }
     };
     let net = netctl::NetCtl::new(backend, Duration::from_secs(cfg.confirm_secs));

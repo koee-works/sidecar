@@ -13,6 +13,7 @@ use serde_json::Value;
 use sidecar_net::address::{self, AddressPlan, UsbObservation};
 use sidecar_net::change::{token_from_bytes, ChangeManager, BACKSTOP_MARGIN};
 use sidecar_net::cidr::Cidr;
+use sidecar_net::openvpn::{self, OpenVpnConfig};
 use sidecar_net::uplink::{Decision, LinkObservation, Policy, Supervisor};
 use sidecar_net::vpn;
 use sidecar_proto::{
@@ -22,13 +23,18 @@ use sidecar_proto::{
 use zbus::zvariant::OwnedObjectPath;
 
 use crate::netmock::{MockNet, MockState};
-use crate::{network, nm, tsctl};
+use crate::{netbird, network, nm, tsctl};
 
 /// How often the supervisor looks at the links.
 pub const TICK: Duration = Duration::from_secs(3);
 
 pub enum Backend {
-    Nm { tailscale_socket: PathBuf },
+    Nm {
+        tailscale_socket: PathBuf,
+        netbird_socket: PathBuf,
+        /// Root-only directory for imported certificates and keys.
+        state_dir: PathBuf,
+    },
     Mock(MockNet),
 }
 
@@ -38,6 +44,8 @@ pub enum Snapshot {
     Nm(OwnedObjectPath),
     /// The LocalAPI patch that undoes the change.
     Tailscale(Value),
+    /// Whether NetBird was connected before.
+    Netbird(bool),
     Mock(Box<MockState>),
 }
 
@@ -59,6 +67,37 @@ pub struct NetCtl {
 /// Errors worth showing the user verbatim.
 fn user_error(e: impl std::fmt::Display) -> anyhow::Error {
     anyhow!("{e}")
+}
+
+fn openvpn_dir(state_dir: &std::path::Path, name: &str) -> PathBuf {
+    state_dir.join("openvpn").join(name)
+}
+
+/// Writes the inline certificates and keys to root-only files. Returns (vpn.data key, path).
+fn write_blobs(dir: &std::path::Path, cfg: &OpenVpnConfig) -> Result<Vec<(&'static str, String)>> {
+    use std::io::Write;
+    use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
+    if dir.exists() {
+        std::fs::remove_dir_all(dir).with_context(|| format!("clearing {}", dir.display()))?;
+    }
+    std::fs::DirBuilder::new()
+        .recursive(true)
+        .mode(0o700)
+        .create(dir)
+        .with_context(|| format!("creating {}", dir.display()))?;
+    let mut out = Vec::new();
+    for b in &cfg.blobs {
+        let path = dir.join(&b.file_name);
+        let mut f = std::fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .mode(0o600)
+            .open(&path)
+            .with_context(|| format!("writing {}", path.display()))?;
+        f.write_all(b.contents.as_bytes())?;
+        out.push((b.data_key, path.to_string_lossy().into_owned()));
+    }
+    Ok(out)
 }
 
 pub fn random_token() -> Result<String> {
@@ -148,9 +187,24 @@ impl NetCtl {
                 let s = m.snapshot();
                 Ok((s.links, s.usb, m.vpn_profiles()))
             }
-            Backend::Nm { tailscale_socket } => {
+            Backend::Nm {
+                tailscale_socket,
+                netbird_socket,
+                ..
+            } => {
                 let o = nm::observe().await?;
                 let mut vpn = o.vpn;
+                if let Ok(st) = netbird::status(netbird_socket).await {
+                    vpn.insert(
+                        0,
+                        VpnProfileInfo {
+                            name: "netbird".into(),
+                            kind: VpnKind::Netbird,
+                            active: netbird::is_up(&st),
+                            full_tunnel: false,
+                        },
+                    );
+                }
                 if let Ok(p) = tsctl::prefs(tailscale_socket).await {
                     vpn.insert(
                         0,
@@ -208,7 +262,9 @@ impl NetCtl {
     async fn snapshot_tailscale(&self, patch: &Value) -> Result<Snapshot> {
         match &self.backend {
             Backend::Mock(m) => Ok(Snapshot::Mock(Box::new(m.snapshot()))),
-            Backend::Nm { tailscale_socket } => {
+            Backend::Nm {
+                tailscale_socket, ..
+            } => {
                 let before = tsctl::prefs(tailscale_socket).await?;
                 Ok(Snapshot::Tailscale(vpn::tailscale_prefs_undo(
                     &before, patch,
@@ -224,8 +280,18 @@ impl NetCtl {
                 Ok(())
             }
             (Snapshot::Nm(cp), Backend::Nm { .. }) => nm::checkpoint_rollback(&cp).await,
-            (Snapshot::Tailscale(undo), Backend::Nm { tailscale_socket }) => {
-                tsctl::patch_prefs(tailscale_socket, &undo).await
+            (
+                Snapshot::Tailscale(undo),
+                Backend::Nm {
+                    tailscale_socket, ..
+                },
+            ) => tsctl::patch_prefs(tailscale_socket, &undo).await,
+            (Snapshot::Netbird(was_up), Backend::Nm { netbird_socket, .. }) => {
+                if was_up {
+                    netbird::up(netbird_socket).await
+                } else {
+                    netbird::down(netbird_socket).await
+                }
             }
             _ => Err(anyhow!("snapshot does not match the backend")),
         }
@@ -234,7 +300,7 @@ impl NetCtl {
     async fn commit(&self, snap: Snapshot) -> Result<()> {
         match snap {
             Snapshot::Nm(cp) => nm::checkpoint_destroy(&cp).await,
-            Snapshot::Tailscale(_) | Snapshot::Mock(_) => Ok(()),
+            Snapshot::Tailscale(_) | Snapshot::Netbird(_) | Snapshot::Mock(_) => Ok(()),
         }
     }
 
@@ -311,6 +377,22 @@ impl NetCtl {
                 .await
                 .map(Response::ChangePending),
             Request::VpnDelete { name } => self.vpn_delete(name).await.map(|()| Response::Done),
+            Request::OpenvpnImport {
+                name,
+                config,
+                username,
+                password,
+            } => self
+                .openvpn_import(name, config, username.as_deref(), password.as_deref())
+                .await
+                .map(|()| Response::Done),
+            Request::NetbirdUp {
+                setup_key,
+                management_url,
+            } => {
+                self.netbird_up(setup_key.as_deref(), management_url.as_deref())
+                    .await
+            }
             Request::WifiList { .. } | Request::TailscaleStatus => match &self.backend {
                 // Keep the mock's sample answers consistent with the simulated network.
                 Backend::Mock(m) => Ok(m.adjust(crate::mock::perform(req.clone()))),
@@ -404,7 +486,9 @@ impl NetCtl {
                     auth_url: (!logged_in).then(|| "https://login.tailscale.com/a/mock".into()),
                 })
             }
-            Backend::Nm { tailscale_socket } => {
+            Backend::Nm {
+                tailscale_socket, ..
+            } => {
                 let (backend_state, auth_url) = tsctl::up(tailscale_socket).await?;
                 Ok(Response::TailscaleLogin {
                     backend_state,
@@ -435,7 +519,9 @@ impl NetCtl {
                 m.tailscale_patch(&patch);
                 Ok(())
             }
-            Backend::Nm { tailscale_socket } => tsctl::patch_prefs(tailscale_socket, &patch).await,
+            Backend::Nm {
+                tailscale_socket, ..
+            } => tsctl::patch_prefs(tailscale_socket, &patch).await,
         };
         self.finish(&mut changes, description, snap, applied).await
     }
@@ -466,12 +552,15 @@ impl NetCtl {
         vpn::check_profile_name(name).map_err(user_error)?;
         let cfg = vpn::parse_wireguard(config, &self.protected_prefixes()).map_err(user_error)?;
         match &self.backend {
-            Backend::Mock(m) => m.wireguard_add(name, &cfg),
+            Backend::Mock(m) => m.profile_add(name, VpnKind::Wireguard, cfg.full_tunnel()),
             Backend::Nm { .. } => nm::wireguard_add(name, &cfg).await,
         }
     }
 
     async fn vpn_set_active(&self, name: &str, up: bool) -> Result<PendingChange> {
+        if name == "netbird" {
+            return self.netbird_change(up).await;
+        }
         if name == "tailscale" {
             if up {
                 // Turning on is a pending change too: the user may have an exit node set.
@@ -490,8 +579,8 @@ impl NetCtl {
         changes.check_free().map_err(user_error)?;
         let snap = self.snapshot_network(changes.window()).await?;
         let applied = match &self.backend {
-            Backend::Mock(m) => m.wireguard_set_active(name, up),
-            Backend::Nm { .. } => nm::wireguard_set_active(name, up).await,
+            Backend::Mock(m) => m.profile_set_active(name, up),
+            Backend::Nm { .. } => nm::profile_set_active(name, up).await,
         };
         let verb = if up { "Start" } else { "Stop" };
         self.finish(
@@ -504,10 +593,8 @@ impl NetCtl {
     }
 
     async fn vpn_delete(&self, name: &str) -> Result<()> {
-        if name == "tailscale" {
-            return Err(anyhow!(
-                "Tailscale can't be deleted here; turn it off instead"
-            ));
+        if sidecar_proto::BUILTIN_VPN_NAMES.contains(&name) {
+            return Err(anyhow!("{name} can't be deleted here; turn it off instead"));
         }
         let active = self
             .observed
@@ -520,9 +607,118 @@ impl NetCtl {
             return Err(anyhow!("stop \"{name}\" before deleting it"));
         }
         match &self.backend {
-            Backend::Mock(m) => m.wireguard_delete(name),
-            Backend::Nm { .. } => nm::wireguard_delete(name).await,
+            Backend::Mock(m) => m.profile_delete(name),
+            Backend::Nm { state_dir, .. } => {
+                if nm::profile_delete(name).await? {
+                    let dir = openvpn_dir(state_dir, name);
+                    if let Err(e) = std::fs::remove_dir_all(&dir) {
+                        tracing::warn!("could not remove {}: {e}", dir.display());
+                    }
+                }
+                Ok(())
+            }
         }
+    }
+
+    async fn openvpn_import(
+        &self,
+        name: &str,
+        config: &str,
+        username: Option<&str>,
+        password: Option<&str>,
+    ) -> Result<()> {
+        if sidecar_proto::BUILTIN_VPN_NAMES.contains(&name) {
+            return Err(anyhow!("that name is reserved"));
+        }
+        vpn::check_profile_name(name).map_err(user_error)?;
+        let cfg = openvpn::parse_openvpn(config, &self.protected_prefixes()).map_err(user_error)?;
+        if cfg.needs_password && (username.is_none() || password.is_none()) {
+            return Err(anyhow!(
+                "this VPN signs in with a username and password; enter both"
+            ));
+        }
+        if !cfg.ignored.is_empty() {
+            tracing::info!(name, ignored = ?cfg.ignored, "skipped OpenVPN options NetworkManager has no equivalent for");
+        }
+        match &self.backend {
+            Backend::Mock(m) => m.profile_add(name, VpnKind::Openvpn, cfg.full_tunnel),
+            Backend::Nm { state_dir, .. } => {
+                let dir = openvpn_dir(state_dir, name);
+                let files = write_blobs(&dir, &cfg)?;
+                let added = nm::openvpn_add(name, &cfg, &files, username, password).await;
+                if added.is_err() {
+                    let _ = std::fs::remove_dir_all(&dir);
+                }
+                added
+            }
+        }
+    }
+
+    async fn netbird_up(
+        &self,
+        setup_key: Option<&str>,
+        management_url: Option<&str>,
+    ) -> Result<Response> {
+        match &self.backend {
+            Backend::Mock(m) => {
+                let (browser, url, code) = m.netbird_login(setup_key);
+                Ok(Response::NetbirdLogin {
+                    status: if browser { "NeedsLogin" } else { "Connected" }.into(),
+                    auth_url: url,
+                    user_code: code,
+                })
+            }
+            Backend::Nm { netbird_socket, .. } => {
+                let outcome = netbird::login(netbird_socket, setup_key, management_url).await?;
+                if outcome.needs_browser {
+                    let Some(code) = outcome.user_code.clone() else {
+                        return Err(anyhow!("NetBird asked for a sign-in but sent no code"));
+                    };
+                    // Finish in the background once the user has signed in.
+                    let socket = netbird_socket.clone();
+                    tokio::spawn(async move {
+                        match netbird::finish_browser_login(&socket, &code).await {
+                            Ok(()) => tracing::info!("NetBird sign-in finished, connecting"),
+                            Err(e) => tracing::warn!("NetBird sign-in did not finish: {e:#}"),
+                        }
+                    });
+                    return Ok(Response::NetbirdLogin {
+                        status: "NeedsLogin".into(),
+                        auth_url: outcome.auth_url,
+                        user_code: outcome.user_code,
+                    });
+                }
+                netbird::up(netbird_socket).await?;
+                Ok(Response::NetbirdLogin {
+                    status: netbird::status(netbird_socket)
+                        .await
+                        .unwrap_or_else(|_| "Connecting".into()),
+                    auth_url: None,
+                    user_code: None,
+                })
+            }
+        }
+    }
+
+    /// Connects or disconnects NetBird as a pending change.
+    async fn netbird_change(&self, up: bool) -> Result<PendingChange> {
+        let mut changes = self.changes.lock().await;
+        changes.check_free().map_err(user_error)?;
+        let (snap, applied) = match &self.backend {
+            Backend::Mock(m) => (Snapshot::Mock(Box::new(m.snapshot())), m.netbird_set_up(up)),
+            Backend::Nm { netbird_socket, .. } => {
+                let was_up = netbird::is_up(&netbird::status(netbird_socket).await?);
+                let applied = if up {
+                    netbird::up(netbird_socket).await
+                } else {
+                    netbird::down(netbird_socket).await
+                };
+                (Snapshot::Netbird(was_up), applied)
+            }
+        };
+        let verb = if up { "connect" } else { "disconnect" };
+        self.finish(&mut changes, format!("NetBird: {verb}"), snap, applied)
+            .await
     }
 }
 
@@ -807,6 +1003,137 @@ mod tests {
             panic!("expected Tailscale status")
         };
         assert_eq!(t.backend_state, "Stopped");
+    }
+
+    #[tokio::test]
+    async fn openvpn_import_and_rollback() {
+        let c = ctl(60);
+        let conf =
+            "client\ndev tun\nremote vpn.example.net 1194\nauth-user-pass\n<ca>\nCERT\n</ca>\n";
+        let r = c
+            .perform(&Request::OpenvpnImport {
+                name: "work".into(),
+                config: conf.into(),
+                username: None,
+                password: None,
+            })
+            .await
+            .unwrap();
+        assert!(matches!(r, Response::Error { ref message } if message.contains("username")));
+        let r = c
+            .perform(&Request::OpenvpnImport {
+                name: "work".into(),
+                config: conf.into(),
+                username: Some("me".into()),
+                password: Some("pw".into()),
+            })
+            .await
+            .unwrap();
+        assert_eq!(r, Response::Done);
+        let bad = c
+            .perform(&Request::OpenvpnImport {
+                name: "evil".into(),
+                config: format!("{conf}up /tmp/x.sh\n"),
+                username: Some("me".into()),
+                password: Some("pw".into()),
+            })
+            .await
+            .unwrap();
+        assert!(matches!(bad, Response::Error { ref message } if message.contains("not allowed")));
+
+        pending(
+            c.perform(&Request::VpnActivate {
+                name: "work".into(),
+            })
+            .await
+            .unwrap(),
+        );
+        c.tick(Instant::now()).await.unwrap();
+        let active = |c: &NetCtl| {
+            mock(c)
+                .vpn_profiles()
+                .iter()
+                .any(|v| v.name == "work" && v.kind == VpnKind::Openvpn && v.active)
+        };
+        assert!(active(&c));
+        c.tick(Instant::now() + Duration::from_secs(61))
+            .await
+            .unwrap();
+        assert!(!active(&c));
+    }
+
+    #[tokio::test]
+    async fn netbird_login_and_disconnect() {
+        let c = ctl(60);
+        // Can't connect before logging in.
+        let r = c
+            .perform(&Request::VpnActivate {
+                name: "netbird".into(),
+            })
+            .await
+            .unwrap();
+        assert!(matches!(r, Response::Error { .. }));
+
+        let r = c
+            .perform(&Request::NetbirdUp {
+                setup_key: None,
+                management_url: None,
+            })
+            .await
+            .unwrap();
+        let Response::NetbirdLogin {
+            auth_url,
+            user_code,
+            ..
+        } = r
+        else {
+            panic!("expected a login answer")
+        };
+        assert!(auth_url.is_some() && user_code.is_some());
+        assert!(mock(&c).with(|s| s.netbird_up));
+
+        let p = pending(
+            c.perform(&Request::VpnDeactivate {
+                name: "netbird".into(),
+            })
+            .await
+            .unwrap(),
+        );
+        assert!(p.description.contains("NetBird"));
+        assert!(!mock(&c).with(|s| s.netbird_up));
+        c.tick(Instant::now() + Duration::from_secs(61))
+            .await
+            .unwrap();
+        assert!(mock(&c).with(|s| s.netbird_up), "rolled back to connected");
+        let r = c
+            .perform(&Request::VpnDelete {
+                name: "netbird".into(),
+            })
+            .await
+            .unwrap();
+        assert!(matches!(r, Response::Error { .. }));
+    }
+
+    #[test]
+    fn blobs_are_root_only_files() {
+        use std::os::unix::fs::PermissionsExt;
+        let tmp = std::env::temp_dir().join(format!("sidecar-blobs-{}", std::process::id()));
+        let cfg = openvpn::parse_openvpn(
+            "client\nremote a.example\n<ca>\nCA\n</ca>\n<cert>\nC\n</cert>\n<key>\nK\n</key>\n",
+            &[],
+        )
+        .unwrap();
+        let dir = openvpn_dir(&tmp, "work");
+        let files = write_blobs(&dir, &cfg).unwrap();
+        assert_eq!(files.len(), 3);
+        for (_, path) in &files {
+            let mode = std::fs::metadata(path).unwrap().permissions().mode() & 0o777;
+            assert_eq!(mode, 0o600, "{path}");
+        }
+        assert_eq!(std::fs::read_to_string(&files[0].1).unwrap(), "CA\n");
+        // Re-import replaces the old files.
+        assert!(write_blobs(&dir, &cfg).is_ok());
+        std::fs::remove_dir_all(&tmp).unwrap();
     }
 
     #[test]

@@ -4,6 +4,7 @@
 //!   phone hotspot) with hysteresis so it doesn't flap, and when to ask for setup.
 //! - [`change`]: apply, wait for the browser to confirm, roll back otherwise.
 //! - [`vpn`]: WireGuard config validation and Tailscale preference changes.
+//! - [`openvpn`]: strict `.ovpn` import into NetworkManager settings.
 //! - [`address`]: a stable dashboard address across the USB link's shared and client modes.
 //! - [`cidr`]: small IPv4/IPv6 prefix helper used by the others.
 //!
@@ -13,5 +14,6 @@
 pub mod address;
 pub mod change;
 pub mod cidr;
+pub mod openvpn;
 pub mod uplink;
 pub mod vpn;
