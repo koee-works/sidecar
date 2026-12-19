@@ -14,6 +14,11 @@
 </header>
 
 <main>
+  <section id="offers-card" aria-labelledby="offers-title" hidden>
+    <header><h2 id="offers-title">Incoming from LocalSend</h2></header>
+    <ul id="offers"></ul>
+  </section>
+
   <section id="links-card" aria-labelledby="links-title" hidden>
     <header><h2 id="links-title">Links to open on this computer</h2></header>
     <p class="hint">Sidecar asked to open these pages. Check the address before you open one.</p>
@@ -64,6 +69,18 @@
     </div>
     <p id="cap-msg" class="msg" aria-live="polite"></p>
     <img id="cap-preview" alt="Latest screenshot" hidden>
+  </section>
+
+  <section aria-labelledby="ls-title">
+    <header>
+      <h2 id="ls-title">LocalSend app</h2>
+      <span id="ls-state" class="meta"></span>
+    </header>
+    <p class="hint">If this computer has the <a href="https://localsend.org/" target="_blank" rel="noopener noreferrer">LocalSend</a> app, Sidecar shows up in it as a nearby device. You approve every transfer here. Only the computer on the USB cable can see it.</p>
+    <label for="ls-pin" class="label">PIN the sender must enter (optional, 6 to 12 digits)</label>
+    <input id="ls-pin" type="text" inputmode="numeric" autocomplete="off" maxlength="12">
+    <div class="row"><button id="ls-toggle" type="button">Turn on</button></div>
+    <p id="ls-msg" class="msg" aria-live="polite"></p>
   </section>
 
   <section aria-labelledby="conn-title">

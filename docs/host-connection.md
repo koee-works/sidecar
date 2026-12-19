@@ -147,14 +147,78 @@ All of these live at `https://sidecar.<domain>/host/` behind sign-in, in the
 - No "send to Sidecar" from the host's own file manager, by design (that would need a host app).
   A later optional host bridge can add it.
 
-## 4. Later: a portable browser for the host
+## 4. Companion apps (optional)
+
+The browser page needs nothing on the host. Some hosts already have, or can run, an app made
+for moving things between nearby devices. Sidecar can show up in those apps too. This is
+always optional, and it means an app on the host, so it isn't "nothing to install".
+
+### LocalSend (built)
+
+[LocalSend](https://localsend.org/) is an open-source "send to nearby device" app for
+Windows, macOS, Linux, Android and iOS, with a portable Windows build. `sidecar-hostlink`
+includes a receiver that speaks its [v2 protocol](https://github.com/localsend/protocol)
+(`crates/sidecar-hostlink/src/localsend.rs`).
+
+- **Switch it on** in the LocalSend app section of `/host/`. It's off by default, and when off
+  nothing listens. `SIDECAR_LOCALSEND=1` starts it switched on.
+- **USB link only.** Every socket is bound to `usb0` (`SO_BINDTODEVICE`), so devices on Wi-Fi
+  or the tailnet can't see or reach it.
+- **Approve each transfer** on the page. Senders wait up to 60 seconds. You can also require a
+  PIN (6 to 12 digits).
+- **Files** go into the transfer area, with the same name checks and limits as browser
+  uploads. Folder paths are flattened into names like `Holiday - photo.jpg`.
+- **Text messages** go to the clipboard shelf.
+- **Discovery** uses multicast `224.0.0.167:53317`. Sidecar announces itself and answers with
+  the protocol's UDP reply, so it never connects to the host. The host always connects to
+  Sidecar.
+- **Plain HTTP**, not LocalSend's self-signed HTTPS. The traffic only crosses the USB cable.
+  HTTPS mode can come later.
+
+What's not built yet: sending from Sidecar to the host's LocalSend. That direction needs the
+host to accept incoming connections, which Windows Firewall blocks on networks it marks
+Public (a new USB adapter usually is), and allowing it needs admin. Downloads from the
+browser page already cover that direction.
+
+Tested off the Pi: a veth pair stood in for the USB link, and a client written from the
+protocol README played the host. Discovery, registration, approval, file upload and a text
+message all worked through the real sockets. It hasn't run against the real LocalSend app.
+
+### KDE Connect (proposed, not built)
+
+[KDE Connect](https://kdeconnect.kde.org/) (and GSConnect on GNOME) does more than LocalSend.
+It can do things a browser page can't:
+
+| Feature | Browser page | KDE Connect |
+| :-- | :-- | :-- |
+| Clipboard | One click each way | Syncs automatically both ways |
+| Open a link on the host | Shown on the page; you click | Opens in the host's browser straight away (share plugin) |
+| Files | Upload and download | Share both ways from the host's file manager |
+| Notifications | Only while the page is open | Native notifications on the host |
+
+Costs and risks:
+
+- It needs the app on the host: KDE Connect for Windows (Microsoft Store or installer), the
+  macOS build, or Linux packages. Managed computers often block these.
+- The protocol (version 8) needs TLS with self-signed certificates, plus pairing by comparing
+  a code on both sides. The Rust crate `kdeconnect-proto` is young (0.2).
+- Firewall: the device that receives the UDP identity broadcast opens the TCP connection. If
+  Sidecar broadcasts and the host connects out, Windows Firewall shouldn't get in the way.
+  That needs checking on a real Windows host.
+- Sidecar would only implement share, clipboard, ping and notifications. It would never send
+  remote-input or run-command requests to the host.
+
+Suggested order: LocalSend first (done), then KDE Connect if automatic clipboard sync and
+opening links straight away are worth asking hosts to install an app.
+
+## 5. Later: a portable browser for the host
 
 Optional, never required. Sidecar could offer a portable browser build (for example Helium)
 in the transfer area, for hosts whose own browser is old or locked down. On Windows a portable
 app can run from the user's folder without admin, but SmartScreen, AppLocker or WDAC can block
 it, and that counts as installing software on the host, so it stays an opt-in extra.
 
-## 5. Check on real hardware
+## 6. Check on real hardware
 
 The code above is tested off the Pi with a fake sysfs tree, a dry run of the gadget script
 into a plain folder, and a headless browser with a stand-in screen picker. These need a Pi
@@ -175,6 +239,9 @@ and real hosts:
 8. **Uploads of 1 GB+** through Caddy: speed and Pi memory while uploading.
 9. **Clipboard and screen capture** in Chrome, Edge, Firefox and Safari once HTTPS is trusted.
 10. **Printing** a PDF and an image to a real printer from Windows and macOS.
+11. **LocalSend** on Windows 11 and macOS: does Sidecar show up on its own? (Windows Firewall
+    may drop Sidecar's UDP reply; if so, add `10.12.194.1` by address in LocalSend.) Do
+    approval, a 1 GB file and a text message work?
 
 ## Development off the Pi
 

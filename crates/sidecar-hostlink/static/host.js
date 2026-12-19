@@ -346,6 +346,51 @@ function setupLinkTest() {
   });
 }
 
+// ---------------------------------------------------------------------------- LocalSend
+let lsEnabled = false;
+async function loadLocalSend() {
+  let st;
+  try { st = await api("GET", "/api/host/localsend"); } catch { return; }
+  lsEnabled = st.enabled;
+  const state = $("ls-state");
+  if (!st.enabled) { state.textContent = "Off"; state.className = "meta"; }
+  else if (st.listening) { state.textContent = `On, visible as “${st.alias}”`; state.className = "meta ok"; }
+  else { state.textContent = "Starting…"; state.className = "meta warn"; }
+  $("ls-toggle").textContent = st.enabled ? "Turn off" : "Turn on";
+  $("ls-pin").disabled = st.enabled;
+  if (st.last_error) say("ls-msg", st.last_error, "bad");
+  else if (st.receiving) say("ls-msg", "Receiving files…", "warn");
+  else if (st.enabled && st.pin_required) say("ls-msg", "Senders must enter the PIN.", "");
+  else say("ls-msg", "");
+
+  $("offers-card").hidden = !st.offers.length;
+  $("offers").replaceChildren(...st.offers.map((o) => {
+    const what = o.text ? "wants to send text"
+      : `wants to send ${o.files.length === 1 ? "1 file" : `${o.files.length} files`} (${size(o.total_bytes)})`;
+    const names = o.files.slice(0, 5).map((f) => f.name).join(", ") + (o.files.length > 5 ? ", …" : "");
+    const decide = (accept) => api("POST", `/api/host/localsend/offers/${o.id}`, { accept })
+      .catch((e) => say("ls-msg", e.message, "bad")).finally(loadLocalSend);
+    return el("li", {},
+      el("span", { class: "name" },
+        el("span", { class: "link-host" }, o.from), el("span", {}, ` ${what}`),
+        el("div", { class: "offer-files" }, o.text ? names.slice(0, 300) : names)),
+      el("span", { class: "actions" },
+        el("button", { type: "button", class: "primary", onclick: () => decide(true) }, "Accept"),
+        el("button", { type: "button", class: "quiet", onclick: () => decide(false) }, "Decline")));
+  }));
+  if (st.offers.length && document.hidden && "Notification" in window && Notification.permission === "granted") {
+    new Notification("Sidecar: incoming from LocalSend", { body: st.offers[0].from });
+  }
+}
+function setupLocalSend() {
+  $("ls-toggle").addEventListener("click", async () => {
+    try {
+      await api("PUT", "/api/host/localsend", { enabled: !lsEnabled, pin: $("ls-pin").value || null });
+    } catch (e) { say("ls-msg", e.message, "bad"); }
+    loadLocalSend();
+  });
+}
+
 // ---------------------------------------------------------------------------- live updates
 function listen() {
   const es = new EventSource("/api/host/events");
@@ -359,9 +404,10 @@ function listen() {
       }
     } else if (ev.type === "clips_changed") loadClips();
     else if (ev.type === "files_changed" && !uploading) loadFiles();
+    else if (ev.type === "local_send_changed") loadLocalSend();
   };
   // EventSource reconnects by itself; refresh everything when it does.
-  es.onopen = () => { loadLinks(); loadClips(); loadFiles(); };
+  es.onopen = () => { loadLinks(); loadClips(); loadFiles(); loadLocalSend(); };
 }
 
 document.addEventListener("DOMContentLoaded", () => {
@@ -369,6 +415,7 @@ document.addEventListener("DOMContentLoaded", () => {
   setupDrop();
   setupClipboard();
   setupLinkTest();
+  setupLocalSend();
   $("cap-shot").addEventListener("click", screenshot);
   $("cap-rec").addEventListener("click", toggleRecording);
   $("conn-refresh").addEventListener("click", loadStatus);

@@ -50,9 +50,13 @@ pub struct LinkRequest {
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum HostEvent {
     OpenLink(LinkRequest),
-    LinkDone { id: u64 },
+    LinkDone {
+        id: u64,
+    },
     ClipsChanged,
     FilesChanged,
+    /// LocalSend was switched, or an offer arrived or was answered.
+    LocalSendChanged,
 }
 
 #[derive(Debug, PartialEq, Eq)]

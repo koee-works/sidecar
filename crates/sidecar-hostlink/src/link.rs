@@ -133,7 +133,7 @@ pub fn parse_leases(text: &str) -> Vec<HostLease> {
         .collect()
 }
 
-fn ipv4_of(iface: &str) -> Vec<String> {
+pub fn ipv4_of(iface: &str) -> Vec<String> {
     let Ok(addrs) = nix::ifaddrs::getifaddrs() else {
         return Vec::new();
     };

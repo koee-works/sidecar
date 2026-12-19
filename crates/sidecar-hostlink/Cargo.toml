@@ -16,6 +16,8 @@ tokio-stream = { version = "0.1", features = ["sync"] }
 tokio-util = { version = "0.7", features = ["io"] }
 url = "2"
 nix = { version = "0.30", default-features = false, features = ["net"] }
+socket2 = { version = "0.6", features = ["all"] }
+getrandom = "0.4"
 
 [dev-dependencies]
 tempfile = "3"

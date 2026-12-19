@@ -12,12 +12,16 @@
 //! | Screen capture | `getDisplayMedia` in the page, saved into the transfer area |
 //! | Open link on host | Sidecar queues a link; the page shows it and the user clicks it |
 //!
+//! Optional, for hosts that have the LocalSend app: a LocalSend-compatible receiver on the
+//! USB link ([`localsend`]), off until switched on from the page.
+//!
 //! Clipboard, screen capture and folder upload need a secure context, so the page must be
 //! served over trusted HTTPS (see `docs/host-connection.md`).
 //!
 //! Mount with [`HostLink::router`] inside the signed-in part of `sidecar-web`.
 
 pub mod link;
+pub mod localsend;
 pub mod shelf;
 pub mod transfer;
 
@@ -54,6 +58,7 @@ pub struct HostLink {
     pub store: Arc<TransferStore>,
     pub shelf: Arc<Shelf>,
     pub link: Arc<LinkSources>,
+    pub localsend: localsend::LocalSend,
 }
 
 fn env_u64(key: &str, default: u64) -> u64 {
@@ -65,9 +70,24 @@ fn env_u64(key: &str, default: u64) -> u64 {
 
 impl HostLink {
     pub fn new(store: TransferStore, link: LinkSources) -> Self {
+        let cfg = localsend::LocalSendConfig {
+            interface: link.interface.clone(),
+            ..Default::default()
+        };
+        Self::with_localsend(store, link, cfg)
+    }
+
+    pub fn with_localsend(
+        store: TransferStore,
+        link: LinkSources,
+        ls: localsend::LocalSendConfig,
+    ) -> Self {
+        let store = Arc::new(store);
+        let shelf = Arc::new(Shelf::new());
         HostLink {
-            store: Arc::new(store),
-            shelf: Arc::new(Shelf::new()),
+            localsend: localsend::LocalSend::new(ls, store.clone(), shelf.clone()),
+            store,
+            shelf,
             link: Arc::new(link),
         }
     }
@@ -78,6 +98,8 @@ impl HostLink {
     ///   (default 16384)
     /// - `SIDECAR_USB_INTERFACE` (default `usb0`)
     /// - `SIDECAR_HOSTLINK_MOCK=1` reports a fake connected host, for development off the Pi
+    /// - `SIDECAR_LOCALSEND_ALIAS` (default `Sidecar`), `SIDECAR_LOCALSEND_PORT` (53317),
+    ///   `SIDECAR_LOCALSEND=1` to start with the LocalSend receiver switched on
     pub fn from_env(data_dir: &std::path::Path) -> std::io::Result<Self> {
         let dir: PathBuf = std::env::var_os("SIDECAR_TRANSFER_DIR")
             .map(PathBuf::from)
@@ -96,12 +118,24 @@ impl HostLink {
         } else {
             LinkSources::for_interface(&iface)
         };
-        Ok(Self::new(store, link))
+        let ls = localsend::LocalSendConfig {
+            alias: std::env::var("SIDECAR_LOCALSEND_ALIAS").unwrap_or_else(|_| "Sidecar".into()),
+            port: env_u64("SIDECAR_LOCALSEND_PORT", localsend::DEFAULT_PORT as u64) as u16,
+            interface: iface,
+        };
+        let hl = Self::with_localsend(store, link, ls);
+        if std::env::var("SIDECAR_LOCALSEND").as_deref() == Ok("1") {
+            let _ = hl.localsend.configure(true, None);
+        }
+        Ok(hl)
     }
 
-    /// Create the transfer folder and clear leftovers. Call once at startup.
+    /// Create the transfer folder, clear leftovers, and start the LocalSend supervisor
+    /// (which listens only while switched on). Call once at startup, inside the runtime.
     pub async fn prepare(&self) -> std::io::Result<()> {
-        self.store.prepare().await
+        self.store.prepare().await?;
+        tokio::spawn(self.localsend.clone().supervise());
+        Ok(())
     }
 
     /// Routes: the page at `/host/` and the API under `/api/host/`.
@@ -145,6 +179,11 @@ impl HostLink {
             .route("/api/host/links", get(list_links).post(add_link))
             .route("/api/host/links/{id}", delete(finish_link))
             .route("/api/host/events", get(events))
+            .route("/api/host/localsend", get(ls_status).put(ls_configure))
+            .route(
+                "/api/host/localsend/offers/{id}",
+                axum::routing::post(ls_decide),
+            )
             .with_state(self)
     }
 }
@@ -346,6 +385,48 @@ async fn add_link(State(hl): State<HostLink>, Json(l): Json<NewLink>) -> Respons
 async fn finish_link(State(hl): State<HostLink>, Path(id): Path<u64>) -> Response {
     hl.shelf.finish_link(id);
     StatusCode::NO_CONTENT.into_response()
+}
+
+async fn ls_status(State(hl): State<HostLink>) -> Response {
+    Json(hl.localsend.status()).into_response()
+}
+
+#[derive(Deserialize)]
+struct LsSettings {
+    enabled: bool,
+    #[serde(default)]
+    pin: Option<String>,
+}
+
+async fn ls_configure(State(hl): State<HostLink>, Json(s): Json<LsSettings>) -> Response {
+    let pin = s
+        .pin
+        .filter(|p| !p.trim().is_empty())
+        .map(|p| p.trim().to_string());
+    match hl.localsend.configure(s.enabled, pin) {
+        Ok(()) => Json(hl.localsend.status()).into_response(),
+        Err(msg) => err(StatusCode::BAD_REQUEST, msg),
+    }
+}
+
+#[derive(Deserialize)]
+struct Decision {
+    accept: bool,
+}
+
+async fn ls_decide(
+    State(hl): State<HostLink>,
+    Path(id): Path<u64>,
+    Json(d): Json<Decision>,
+) -> Response {
+    if hl.localsend.decide(id, d.accept) {
+        StatusCode::NO_CONTENT.into_response()
+    } else {
+        err(
+            StatusCode::NOT_FOUND,
+            "That transfer is no longer waiting. The sender may have given up.",
+        )
+    }
 }
 
 /// Server-sent events: links to open and "something changed" pings, so open pages update

@@ -20,7 +20,7 @@ main { max-width: 1040px; margin: 0 auto; padding: 24px; display: grid; gap: 24p
        grid-template-columns: repeat(auto-fit, minmax(320px, 1fr)); }
 section { background: var(--surface); border: 1px solid var(--border); border-radius: 8px;
           padding: 16px 20px; min-width: 0; }
-section.wide, #links-card { grid-column: 1 / -1; }
+section.wide, #links-card, #offers-card { grid-column: 1 / -1; }
 section > header { display: flex; justify-content: space-between; align-items: center; gap: 12px; margin-bottom: 8px; }
 h2 { font-size: 16px; margin: 0; }
 h3 { font-size: 14px; margin: 16px 0 4px; color: var(--muted); font-weight: 600; }
@@ -36,7 +36,7 @@ button:focus-visible, a:focus-visible, textarea:focus-visible, input:focus-visib
 button[disabled] { opacity: .6; cursor: progress; }
 .row { display: flex; flex-wrap: wrap; gap: 8px; margin: 8px 0; }
 .label { display: block; font-size: 13px; color: var(--muted); margin: 12px 0 4px; }
-textarea, input[type=url] { width: 100%; font: inherit; font-size: 14px; padding: 8px; border-radius: 6px;
+textarea, input[type=url], input[type=text] { width: 100%; font: inherit; font-size: 14px; padding: 8px; border-radius: 6px;
   border: 1px solid var(--border); background: var(--bg); color: var(--text); }
 textarea { resize: vertical; }
 ul { list-style: none; margin: 0; padding: 0; }
@@ -75,3 +75,4 @@ summary { cursor: pointer; color: var(--muted); }
   body { background: #fff; color: #000; }
   .print-page #doc { padding: 0; }
 }
+.offer-files { color: var(--muted); font-size: 13px; overflow-wrap: anywhere; }
