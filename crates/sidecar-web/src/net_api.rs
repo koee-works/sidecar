@@ -359,6 +359,7 @@ mod tests {
                 },
                 Duration::from_secs(600),
             ),
+            prefs: crate::prefs::PrefsStore::new(tmp.join("prefs.json")),
         });
         crate::api::router(state)
     }
