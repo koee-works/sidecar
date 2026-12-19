@@ -336,8 +336,37 @@ impl NetCtl {
 
     // ------------------------------------------------------------------ actions
 
+    /// Re-reads the VPN list so status shows a profile change at once, not on the next tick.
+    async fn refresh_vpn(&self) {
+        if let Ok((_, _, vpn)) = self.observe().await {
+            self.observed.lock().unwrap().vpn = vpn;
+        }
+    }
+
     /// Handles the networking requests. Returns `None` for requests it doesn't own.
     pub async fn perform(&self, req: &Request) -> Option<Response> {
+        let changes_vpn = matches!(
+            req,
+            Request::WireguardImport { .. }
+                | Request::OpenvpnImport { .. }
+                | Request::VpnActivate { .. }
+                | Request::VpnDeactivate { .. }
+                | Request::VpnDelete { .. }
+                | Request::NetbirdUp { .. }
+                | Request::TailscaleUp
+                | Request::TailscaleDown
+                | Request::TailscaleSetPrefs { .. }
+                | Request::ConfirmChange { .. }
+                | Request::RollbackChange { .. }
+        );
+        let response = self.perform_inner(req).await;
+        if changes_vpn {
+            self.refresh_vpn().await;
+        }
+        response
+    }
+
+    async fn perform_inner(&self, req: &Request) -> Option<Response> {
         let result = match req {
             Request::NetworkStatus => self
                 .status()
@@ -1062,6 +1091,28 @@ mod tests {
             .await
             .unwrap();
         assert!(!active(&c));
+    }
+
+    #[tokio::test]
+    async fn status_shows_new_profile_at_once() {
+        let c = ctl(60);
+        c.tick(Instant::now()).await.unwrap();
+        let conf = "client\nremote vpn.example.net\n<ca>\nCA\n</ca>\n<cert>\nC\n</cert>\n<key>\nK\n</key>\n";
+        let r = c
+            .perform(&Request::OpenvpnImport {
+                name: "work".into(),
+                config: conf.into(),
+                username: None,
+                password: None,
+            })
+            .await
+            .unwrap();
+        assert_eq!(r, Response::Done);
+        let s = c.status().await.unwrap();
+        assert!(s
+            .vpn
+            .iter()
+            .any(|v| v.name == "work" && v.kind == VpnKind::Openvpn));
     }
 
     #[tokio::test]
