@@ -678,6 +678,19 @@ function renderNetwork(main) {
             refreshAll();
           } }, "Undo now"))));
       }
+      const ks = n.kill_switch;
+      if (ks && ks.blocking) {
+        parts.push(h("div", { class: "banner bad-banner", role: "alert" },
+          h("strong", {}, "No internet: the kill switch is on."),
+          ` ${(ks.armed_for || []).join(", ") || "A full-tunnel VPN"} dropped, so the Sidecar blocks all internet traffic instead of sending it unprotected. It comes back when the VPN reconnects. This computer's own internet isn't affected.`,
+          h("span", { class: "row" }, (ks.armed_for || []).map((name) =>
+            h("button", { type: "button", class: "ghost small", onclick: async (ev) => {
+              ev.target.disabled = true;
+              try { await runChange(() => api("POST", `/api/net/vpn/${encodeURIComponent(name)}/down`)); }
+              catch (e) { if (e.message !== "Undone.") toast(e.message); }
+              refreshAll();
+            } }, `Turn off ${name}`)))));
+      }
       if (n.setup_needed) {
         parts.push(h("p", { class: "warn" }, "No internet yet. Join a Wi-Fi network below, plug in Ethernet, or turn on internet sharing on this computer."));
       }
@@ -707,10 +720,41 @@ function renderNetwork(main) {
         const detail = up ? [i.connection, i.ipv4[0]].filter(Boolean).join(" · ") : i.state;
         return h("li", {}, name, h("span", { class: `meta ${up ? "" : "muted"}` }, detail));
       })) : h("p", { class: "empty" }, "No network interfaces found."));
+      if (n.settings) parts.push(...settingsToggles(n.settings, ks));
       conns.replaceChildren(...parts);
 
       if (Array.isArray(n.vpn)) renderVpn(n.vpn);
     } catch (e) { conns.replaceChildren(errorBox(e)); }
+  }
+
+  // ---- access and safety settings (each change is confirmed or rolled back)
+  function settingsToggles(st, ks) {
+    const toggle = (key, id, label, hint, checked) => {
+      const box = h("input", { type: "checkbox", id, checked: checked ? true : null });
+      box.addEventListener("change", async () => {
+        const want = box.checked;
+        box.disabled = true;
+        try { await runChange(() => api("POST", "/api/net/settings", { [key]: want })); }
+        catch (e) { box.checked = !want; if (e.message !== "Undone.") toast(e.message); }
+        box.disabled = false;
+        refreshAll();
+      });
+      return h("div", { class: "toggle" },
+        h("label", { class: "inline", for: id }, box, h("span", {}, label, h("span", { class: "hint" }, hint))));
+    };
+    const armed = ks && Array.isArray(ks.armed_for) && ks.armed_for.length && !ks.blocking
+      ? ` Watching ${ks.armed_for.join(", ")} now.` : "";
+    return [
+      h("h3", {}, "Access and safety"),
+      toggle("dashboard_on_networks", "set-dash", "Also open the dashboard on Wi-Fi and other networks",
+        st.dashboard_on_networks
+          ? "On: anyone on the same network can reach your sign-in page. Turn off on public Wi-Fi."
+          : "Off: only this computer (over USB) and your Tailscale devices can reach it.",
+        st.dashboard_on_networks),
+      toggle("kill_switch", "set-ks", "Block internet if a full-tunnel VPN drops",
+        "The Sidecar goes offline rather than send traffic outside the VPN. This computer isn't affected." + armed,
+        st.kill_switch),
+    ];
   }
 
   function usbLine(usb) {
@@ -1111,6 +1155,46 @@ async function lockVault() {
   } catch (e) { toast(e.message); }
 }
 
+// ------------------------------------------------------------------ unplugged
+
+// When the Sidecar stops answering for 5 s (unplugged, or out of range), hide everything on
+// the page: on a borrowed computer the tab may stay open after the owner walks away. When it
+// answers again, reload, which lands on sign-in if the session ended meanwhile.
+const GONE_AFTER_MS = 5000;
+let lastAlive = Date.now();
+let gone = false;
+
+function hideEverything() {
+  gone = true;
+  if (cleanup) { try { cleanup(); } catch { /* the server is gone anyway */ } cleanup = null; }
+  vault.listeners.clear();
+  for (const el of document.querySelectorAll("textarea, input")) el.value = "";
+  $("#main").replaceChildren(h("div", { class: "gate" }, h("div", { class: "card", role: "alert" },
+    h("h1", {}, "Sidecar disconnected"),
+    h("p", { class: "muted" }, "Your notes and files are hidden because the Sidecar stopped answering. Plug it back in and this page signs you in again."))));
+  $("#lock-btn").hidden = true;
+  $("#who").textContent = "";
+  document.title = "Sidecar (disconnected)";
+}
+
+async function heartbeat() {
+  try {
+    const res = await fetch("/api/alive", { credentials: "same-origin", cache: "no-store" });
+    if (res.status === 401 || (gone && res.ok)) { location.reload(); return; }
+    lastAlive = Date.now();
+  } catch {
+    if (!gone && Date.now() - lastAlive >= GONE_AFTER_MS) hideEverything();
+  }
+}
+
+function startHeartbeat() {
+  setInterval(heartbeat, 1500);
+  // Background tabs get slow timers; check as soon as the tab is shown again.
+  document.addEventListener("visibilitychange", () => {
+    if (!document.hidden) heartbeat();
+  });
+}
+
 // ------------------------------------------------------------------ start
 
 document.addEventListener("DOMContentLoaded", () => {
@@ -1122,7 +1206,8 @@ document.addEventListener("DOMContentLoaded", () => {
   });
   api("GET", "/api/me").then((me) => { $("#who").textContent = me.name || me.user || ""; }).catch(() => {});
   vault.refresh().catch(() => {});
-  window.addEventListener("hashchange", navigate);
+  window.addEventListener("hashchange", () => { if (!gone) navigate(); });
+  startHeartbeat();
   navigate();
   // Lets the browser offer "Install app" (taskbar icon, own window). Needs a trusted HTTPS
   // certificate; with the prototype's local certificate the browser just skips it.

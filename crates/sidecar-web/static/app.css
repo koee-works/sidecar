@@ -247,3 +247,10 @@ input.mono { font-family: var(--mono); letter-spacing: .02em; }
   .recovery { position: absolute; inset: 0 auto auto 0; width: 100%; }
   .no-print { display: none !important; }
 }
+
+/* ---- network access and safety toggles ---- */
+.toggle { margin: 0 0 12px; }
+.toggle label.inline { display: flex; gap: 10px; align-items: flex-start; }
+.toggle label.inline input { margin-top: 3px; flex: none; }
+.toggle .hint { display: block; font-weight: 400; color: var(--muted); font-size: 13px; margin-top: 2px; }
+.banner.bad-banner { border-color: var(--bad); background: color-mix(in srgb, var(--bad) 10%, var(--surface)); margin: 0 0 12px; }
