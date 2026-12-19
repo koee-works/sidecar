@@ -76,6 +76,8 @@ pub fn router(state: Arc<AppState>) -> Router {
         .route("/api/wifi", get(wifi))
         .route("/api/wifi/connect", post(wifi_connect))
         .route("/api/tailscale", get(tailscale))
+        .merge(crate::net_api::routes())
+        .merge(state.hostlink.clone().router())
         .layer(middleware::from_fn_with_state(state.clone(), require_user));
     // Static files the browser fetches without cookies when installing the app. They hold
     // nothing private; Caddy lets the same paths through without sign-in.
@@ -630,6 +632,10 @@ mod tests {
                 Duration::from_secs(600),
             ),
             prefs: crate::prefs::PrefsStore::new(tmp.path().join("prefs.json")),
+            hostlink: sidecar_hostlink::HostLink::new(
+                sidecar_hostlink::TransferStore::new(tmp.path().join("transfer"), 1_000, 10_000),
+                sidecar_hostlink::LinkSources::for_interface("usb-test"),
+            ),
         });
         (tmp, router(state))
     }
@@ -1025,5 +1031,54 @@ mod tests {
         // Writes from another site are refused.
         let (s, _) = send(&app, "PUT", "/api/prefs", Some(want), false).await;
         assert_eq!(s, StatusCode::FORBIDDEN);
+    }
+
+    #[tokio::test]
+    async fn host_page_needs_sign_in_and_same_origin_writes() {
+        let (_tmp, app) = app(true);
+        let res = app
+            .clone()
+            .oneshot(
+                axum::http::Request::builder()
+                    .uri("/host/")
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(res.status(), StatusCode::UNAUTHORIZED);
+
+        let put = |same_origin: bool| {
+            let mut b = axum::http::Request::builder()
+                .method("PUT")
+                .uri("/api/host/files/a.txt")
+                .header("Remote-User", "karl");
+            b = b.header(
+                "Sec-Fetch-Site",
+                if same_origin {
+                    "same-origin"
+                } else {
+                    "cross-site"
+                },
+            );
+            b.body(Body::from("hello")).unwrap()
+        };
+        let res = app.clone().oneshot(put(false)).await.unwrap();
+        assert_eq!(res.status(), StatusCode::FORBIDDEN);
+        let res = app.clone().oneshot(put(true)).await.unwrap();
+        assert_eq!(res.status(), StatusCode::CREATED);
+        let res = app
+            .oneshot(
+                axum::http::Request::builder()
+                    .uri("/host/")
+                    .header("Remote-User", "karl")
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(res.status(), StatusCode::OK);
+        let csp = res.headers()["content-security-policy"].to_str().unwrap();
+        assert!(csp.contains("media-src 'self' blob:"), "{csp}");
     }
 }

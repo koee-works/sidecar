@@ -20,6 +20,8 @@ jobs:
       - run: bash -n deploy/install.sh
       - name: Design tokens are up to date and pass contrast checks
         run: python3 design/build_tokens.py --check
+      - run: sudo apt-get install -y -q dosfstools mtools
+      - run: deploy/gadget/test-gadget.sh
 
   build-arm64:
     # Same CPU architecture as the Pi 4's 64-bit OS.

@@ -1,0 +1,22 @@
+# Publicly trusted certificates, for when Sidecar has its own domain. Not used yet.
+#
+# Why DNS-01: the Pi sits on a private USB address that Let's Encrypt can't reach, so it
+# proves it owns the domain by writing a DNS TXT record instead. The browser then trusts the
+# certificate with no warning and no CA import, which gives the page a secure context
+# (clipboard, screen capture, folder access).
+#
+# To switch over, replace these two lines in the global block of Caddyfile.tmpl:
+#     local_certs
+#     skip_install_trust
+# with the block below, and give Caddy a DNS plugin and API token. Debian's caddy package
+# can't load plugins, so first switch to Caddy's official apt repository, then:
+#     sudo caddy add-package github.com/caddy-dns/cloudflare
+#     echo 'CF_API_TOKEN=...' | sudo tee /etc/caddy/dns.env   # token scoped to DNS edit on one zone
+#     sudo systemctl edit caddy   ->  [Service] EnvironmentFile=/etc/caddy/dns.env
+# The token only needs "Zone / DNS / Edit" on Sidecar's zone. It lives on the Pi, so a lost
+# Pi means revoking that token. A fleet would use a broker instead (docs/host-connection.md).
+
+	email __ACME_EMAIL__
+	acme_dns cloudflare {env.CF_API_TOKEN}
+	# Renewal needs internet roughly once a month. Offline, Caddy keeps serving the certificate
+	# it has; the browser checks dates against the host's clock, not the Pi's.

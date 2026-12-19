@@ -10,8 +10,18 @@ use serde::{Deserialize, Serialize};
 /// Default path of the helper's socket.
 pub const DEFAULT_SOCKET_PATH: &str = "/run/sidecar/helper.sock";
 
-/// Largest request the helper will read, in bytes.
-pub const MAX_REQUEST_BYTES: usize = 4096;
+/// Largest request the helper will read, in bytes. Big enough for a WireGuard config with a
+/// handful of peers.
+pub const MAX_REQUEST_BYTES: usize = 64 * 1024;
+
+/// Largest WireGuard config accepted, in bytes.
+pub const MAX_WIREGUARD_CONFIG_BYTES: usize = 8 * 1024;
+
+/// Largest OpenVPN config accepted, in bytes (inline certificates make them big).
+pub const MAX_OPENVPN_CONFIG_BYTES: usize = 48 * 1024;
+
+/// Names that belong to built-in VPNs rather than imported profiles.
+pub const BUILTIN_VPN_NAMES: &[&str] = &["tailscale", "netbird"];
 
 /// Every action the helper can perform.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -27,12 +37,81 @@ pub enum Request {
     TailscaleStatus,
     /// Summarise network interfaces, their addresses, and which one carries internet traffic.
     NetworkStatus,
-    /// Join a Wi-Fi network that is currently in range.
+    /// Join a Wi-Fi network that is currently in range. Runs as a pending change: it is
+    /// rolled back unless confirmed with [`Request::ConfirmChange`].
     WifiConnect {
         ssid: String,
         /// Omitted for open networks.
         #[serde(default)]
         passphrase: Option<String>,
+    },
+    /// Keep a pending change. Sent by the browser once it can still reach the dashboard.
+    ConfirmChange { id: u64, token: String },
+    /// Undo a pending change now instead of waiting for the timeout.
+    RollbackChange { id: u64 },
+    /// Turn Tailscale on. Answers with a login link when the device needs authorising.
+    TailscaleUp {
+        /// A Headscale (or other self-hosted) control server. Empty string: back to
+        /// Tailscale's own. Left out: keep the current one.
+        #[serde(default)]
+        login_server: Option<String>,
+        /// Pre-authorised key, so no browser sign-in is needed.
+        #[serde(default)]
+        auth_key: Option<String>,
+    },
+    /// Turn Tailscale off (stays logged in). Pending change, since the browser may be
+    /// reaching the dashboard over Tailscale.
+    TailscaleDown,
+    /// Change Tailscale settings for the Pi's own traffic. Pending change.
+    TailscaleSetPrefs {
+        /// Use subnet routes other devices advertise (reach home services).
+        #[serde(default)]
+        accept_routes: Option<bool>,
+        #[serde(default)]
+        exit_node: ExitNodeChoice,
+    },
+    /// Validate a wg-quick style config and save it as a WireGuard profile (not activated).
+    WireguardImport { name: String, config: String },
+    /// Validate an `.ovpn` client config and save it as an OpenVPN profile (not activated).
+    OpenvpnImport {
+        name: String,
+        config: String,
+        /// For configs with `auth-user-pass`.
+        #[serde(default)]
+        username: Option<String>,
+        #[serde(default)]
+        password: Option<String>,
+    },
+    /// Log NetBird in (setup key, or browser sign-in when none is given) and connect.
+    NetbirdUp {
+        #[serde(default)]
+        setup_key: Option<String>,
+        /// Self-hosted management server; the NetBird cloud when left out.
+        #[serde(default)]
+        management_url: Option<String>,
+    },
+    /// Join a ZeroTier network. Pending change.
+    ZerotierJoin {
+        /// 16 hex digits.
+        network_id: String,
+        /// Let the network route all of the Pi's traffic (an exit node). Off by default.
+        #[serde(default)]
+        allow_default: bool,
+    },
+    /// Leave a ZeroTier network. Pending change.
+    ZerotierLeave { network_id: String },
+    /// Bring a saved VPN profile up. Pending change.
+    VpnActivate { name: String },
+    /// Take a VPN profile down. Pending change.
+    VpnDeactivate { name: String },
+    /// Remove a saved WireGuard profile.
+    VpnDelete { name: String },
+    /// Change network settings (fields left out stay as they are). Pending change.
+    NetSettingsSet {
+        #[serde(default)]
+        dashboard_on_networks: Option<bool>,
+        #[serde(default)]
+        kill_switch: Option<bool>,
     },
     /// First-boot setup: has a sign-in user been created yet?
     SetupStatus,
@@ -42,6 +121,65 @@ pub enum Request {
         /// Authelia-compatible argon2id PHC string, computed by the web app.
         password_hash: String,
     },
+    /// Sign everyone out by restarting Authelia, whose sessions live in memory. Used when the
+    /// USB cable is unplugged, so a borrowed computer keeps no live session.
+    EndSignInSessions,
+}
+
+/// What to do with Tailscale's exit node.
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(tag = "mode", rename_all = "snake_case")]
+pub enum ExitNodeChoice {
+    #[default]
+    Keep,
+    Clear,
+    /// Send the Pi's own internet traffic through this peer (its Tailscale IP).
+    Use {
+        ip: String,
+    },
+}
+
+fn check_https_url(u: &str, what: &str) -> Result<(), String> {
+    if !u.starts_with("https://")
+        || u.len() > 256
+        || u.len() <= "https://".len()
+        || u.chars().any(|c| c.is_control() || c.is_whitespace())
+    {
+        return Err(format!("the {what} must be an https:// address"));
+    }
+    Ok(())
+}
+
+fn check_key(k: &str, what: &str) -> Result<(), String> {
+    if k.is_empty() || k.len() > 256 || !k.bytes().all(|b| b.is_ascii_graphic()) {
+        return Err(format!("that {what} doesn't look right"));
+    }
+    Ok(())
+}
+
+/// A ZeroTier network id: 16 hex digits.
+pub fn is_zerotier_network_id(id: &str) -> bool {
+    id.len() == 16 && id.bytes().all(|b| b.is_ascii_hexdigit())
+}
+
+fn check_import_name(name: &str) -> Result<(), String> {
+    if BUILTIN_VPN_NAMES.contains(&name) {
+        return Err(format!("\"{name}\" is reserved for the built-in VPN"));
+    }
+    check_profile_name(name)
+}
+
+fn check_profile_name(name: &str) -> Result<(), String> {
+    let ok = !name.is_empty()
+        && name.len() <= 32
+        && name
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_');
+    if ok {
+        Ok(())
+    } else {
+        Err("a VPN profile name is 1 to 32 letters, digits, '-' or '_'".into())
+    }
 }
 
 /// `[a-z][a-z0-9_-]{0,31}`
@@ -78,6 +216,74 @@ impl Request {
                 }
                 Ok(())
             }
+            Request::ConfirmChange { token, .. } => {
+                if token.is_empty() || token.len() > 128 {
+                    return Err("invalid confirmation token".into());
+                }
+                Ok(())
+            }
+            Request::WireguardImport { name, config } => {
+                check_import_name(name)?;
+                if config.len() > MAX_WIREGUARD_CONFIG_BYTES {
+                    return Err("that WireGuard config is too large".into());
+                }
+                Ok(())
+            }
+            Request::OpenvpnImport {
+                name,
+                config,
+                username,
+                password,
+            } => {
+                check_import_name(name)?;
+                if config.len() > MAX_OPENVPN_CONFIG_BYTES {
+                    return Err("that OpenVPN config is too large".into());
+                }
+                for v in [username, password].into_iter().flatten() {
+                    if v.is_empty() || v.len() > 256 || v.chars().any(char::is_control) {
+                        return Err("the VPN username or password is invalid".into());
+                    }
+                }
+                Ok(())
+            }
+            Request::NetbirdUp {
+                setup_key,
+                management_url,
+            } => {
+                if let Some(k) = setup_key {
+                    check_key(k, "NetBird setup key")?;
+                }
+                if let Some(u) = management_url {
+                    check_https_url(u, "NetBird management URL")?;
+                }
+                Ok(())
+            }
+            Request::TailscaleUp {
+                login_server,
+                auth_key,
+            } => {
+                if let Some(u) = login_server.as_deref().filter(|u| !u.is_empty()) {
+                    check_https_url(u, "login server")?;
+                }
+                if let Some(k) = auth_key {
+                    check_key(k, "auth key")?;
+                }
+                Ok(())
+            }
+            Request::ZerotierJoin { network_id, .. } | Request::ZerotierLeave { network_id } => {
+                if !is_zerotier_network_id(network_id) {
+                    return Err("a ZeroTier network ID is 16 characters, 0-9 and a-f".into());
+                }
+                Ok(())
+            }
+            Request::VpnActivate { name }
+            | Request::VpnDeactivate { name }
+            | Request::VpnDelete { name } => {
+                if BUILTIN_VPN_NAMES.contains(&name.as_str()) {
+                    return Ok(());
+                }
+                check_profile_name(name)
+            }
             Request::SetInitialUser {
                 username,
                 password_hash,
@@ -103,6 +309,7 @@ impl std::fmt::Display for Request {
             Request::TailscaleStatus => write!(f, "tailscale_status"),
             Request::NetworkStatus => write!(f, "network_status"),
             Request::SetupStatus => write!(f, "setup_status"),
+            Request::EndSignInSessions => write!(f, "end_sign_in_sessions"),
             Request::SetInitialUser { username, .. } => {
                 write!(f, "set_initial_user(username={username:?})")
             }
@@ -115,6 +322,79 @@ impl std::fmt::Display for Request {
                     "<none>"
                 }
             ),
+            Request::ConfirmChange { id, .. } => write!(f, "confirm_change(id={id})"),
+            Request::RollbackChange { id } => write!(f, "rollback_change(id={id})"),
+            Request::TailscaleUp {
+                login_server,
+                auth_key,
+            } => write!(
+                f,
+                "tailscale_up(login_server={login_server:?}, auth_key={})",
+                if auth_key.is_some() {
+                    "<set>"
+                } else {
+                    "<none>"
+                }
+            ),
+            Request::ZerotierJoin {
+                network_id,
+                allow_default,
+            } => write!(
+                f,
+                "zerotier_join({network_id}, allow_default={allow_default})"
+            ),
+            Request::ZerotierLeave { network_id } => write!(f, "zerotier_leave({network_id})"),
+            Request::TailscaleDown => write!(f, "tailscale_down"),
+            Request::TailscaleSetPrefs {
+                accept_routes,
+                exit_node,
+            } => write!(
+                f,
+                "tailscale_set_prefs(accept_routes={accept_routes:?}, exit_node={exit_node:?})"
+            ),
+            // The config holds a private key: never log it.
+            Request::WireguardImport { name, config } => write!(
+                f,
+                "wireguard_import(name={name:?}, config=<{} bytes>)",
+                config.len()
+            ),
+            Request::OpenvpnImport {
+                name,
+                config,
+                username,
+                ..
+            } => write!(
+                f,
+                "openvpn_import(name={name:?}, config=<{} bytes>, username={})",
+                config.len(),
+                if username.is_some() {
+                    "<set>"
+                } else {
+                    "<none>"
+                }
+            ),
+            Request::NetbirdUp {
+                setup_key,
+                management_url,
+            } => write!(
+                f,
+                "netbird_up(setup_key={}, management_url={management_url:?})",
+                if setup_key.is_some() {
+                    "<set>"
+                } else {
+                    "<none>"
+                }
+            ),
+            Request::VpnActivate { name } => write!(f, "vpn_activate({name:?})"),
+            Request::VpnDeactivate { name } => write!(f, "vpn_deactivate({name:?})"),
+            Request::VpnDelete { name } => write!(f, "vpn_delete({name:?})"),
+            Request::NetSettingsSet {
+                dashboard_on_networks,
+                kill_switch,
+            } => write!(
+                f,
+                "net_settings_set(dashboard_on_networks={dashboard_on_networks:?}, kill_switch={kill_switch:?})"
+            ),
         }
     }
 }
@@ -122,13 +402,42 @@ impl std::fmt::Display for Request {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "result", rename_all = "snake_case")]
 pub enum Response {
-    WifiList { networks: Vec<WifiNetwork> },
+    WifiList {
+        networks: Vec<WifiNetwork>,
+    },
     TailscaleStatus(TailscaleSummary),
-    NetworkStatus(NetworkSummary),
-    WifiConnected { ssid: String },
-    SetupStatus { users_exist: bool },
-    InitialUserCreated { username: String },
-    Error { message: String },
+    NetworkStatus(Box<NetworkSummary>),
+    /// A change was applied and waits for confirmation (or rolls back on its own).
+    ChangePending(PendingChange),
+    ChangeConfirmed {
+        id: u64,
+    },
+    ChangeRolledBack {
+        id: u64,
+    },
+    TailscaleLogin {
+        backend_state: String,
+        auth_url: Option<String>,
+    },
+    /// NetBird login: connected, or waiting for the user to sign in at `auth_url`.
+    NetbirdLogin {
+        status: String,
+        auth_url: Option<String>,
+        /// Code to check on the sign-in page.
+        user_code: Option<String>,
+    },
+    /// Done; nothing else to report.
+    Done,
+    SetupStatus {
+        users_exist: bool,
+    },
+    InitialUserCreated {
+        username: String,
+    },
+    SignInSessionsEnded,
+    Error {
+        message: String,
+    },
 }
 
 impl Response {
@@ -208,13 +517,178 @@ pub struct NetworkInterface {
     pub gateway: Option<String>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct NetworkSummary {
     pub interfaces: Vec<NetworkInterface>,
     /// Interface that carries the default route (internet traffic), if any.
     pub primary: Option<String>,
     /// NetworkManager's connectivity check: `full`, `limited`, `portal`, `none`, `unknown`.
     pub connectivity: String,
+
+    // Filled in by the networking layer (crates/sidecar-net); absent from older helpers.
+    /// Internet uplinks in preference order, with the one in use marked.
+    #[serde(default)]
+    pub uplinks: Vec<UplinkState>,
+    /// No uplink has worked for a while: offer Wi-Fi setup.
+    #[serde(default)]
+    pub setup_needed: bool,
+    /// Interface of an uplink stuck behind a captive portal.
+    #[serde(default)]
+    pub captive_portal: Option<String>,
+    /// The USB link to the host and the dashboard's current address.
+    #[serde(default)]
+    pub usb: Option<UsbLink>,
+    #[serde(default)]
+    pub vpn: Vec<VpnProfileInfo>,
+    /// A change waiting for confirmation (without its token).
+    #[serde(default)]
+    pub pending_change: Option<PendingChange>,
+    #[serde(default)]
+    pub settings: Option<NetSettings>,
+    /// The VPN kill switch, when it is holding.
+    #[serde(default)]
+    pub kill_switch: Option<KillSwitchState>,
+}
+
+/// User network settings, kept by the helper.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct NetSettings {
+    /// The dashboard also answers on Wi-Fi, Ethernet and VPNs other than Tailscale. Off:
+    /// only the USB link and Tailscale.
+    #[serde(default)]
+    pub dashboard_on_networks: bool,
+    /// Block the Pi's own internet traffic outside the tunnel while a full-tunnel VPN is on.
+    #[serde(default = "default_true")]
+    pub kill_switch: bool,
+}
+
+fn default_true() -> bool {
+    true
+}
+
+impl Default for NetSettings {
+    fn default() -> Self {
+        NetSettings {
+            dashboard_on_networks: false,
+            kill_switch: true,
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct KillSwitchState {
+    /// Full-tunnel VPNs the user has on.
+    pub armed_for: Vec<String>,
+    /// None of them is connected, so the Pi has no internet until one reconnects or the
+    /// user turns it off.
+    pub blocking: bool,
+}
+
+// ---- Networking types ----
+
+/// The kinds of internet uplink, in Sidecar's default order of preference.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum UplinkKind {
+    Ethernet,
+    /// A saved Wi-Fi network that isn't a phone hotspot.
+    KnownWifi,
+    /// The host computer sharing its internet over the USB cable (host ICS).
+    HostShared,
+    /// A phone: Wi-Fi hotspot (metered) or USB tethering.
+    PhoneHotspot,
+}
+
+/// NetworkManager's view of whether a link reaches the internet.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Connectivity {
+    Unknown,
+    None,
+    /// Behind a captive portal (hotel or cafe sign-in page).
+    Portal,
+    Limited,
+    Full,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct UplinkState {
+    pub kind: UplinkKind,
+    pub interface: String,
+    /// SSID or connection name, when there is one.
+    pub name: Option<String>,
+    pub connectivity: Connectivity,
+    /// Carrier, an address and internet: usable right now.
+    pub healthy: bool,
+    /// The uplink the Pi's traffic goes out of.
+    pub active: bool,
+    pub route_metric: u32,
+}
+
+/// How the USB link to the host is set up (rpi-usb-gadget's two profiles).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "mode", rename_all = "snake_case")]
+pub enum UsbMode {
+    /// No host, or the gadget link is down.
+    Down,
+    /// The Pi serves DHCP to the host (default 10.12.194.1/28).
+    Shared { address: String },
+    /// The host shares its internet and the Pi is a DHCP client.
+    Client {
+        lease: String,
+        gateway: String,
+        host: HostSharing,
+    },
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum HostSharing {
+    WindowsIcs,
+    MacInternetSharing,
+    LinuxShared,
+    Unknown,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct UsbLink {
+    pub interface: String,
+    pub mode: UsbMode,
+    /// The address the browser should use right now (stable within a mode).
+    pub dashboard_address: Option<String>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum VpnKind {
+    Tailscale,
+    Wireguard,
+    Openvpn,
+    Netbird,
+    Zerotier,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct VpnProfileInfo {
+    pub name: String,
+    pub kind: VpnKind,
+    pub active: bool,
+    /// Sends all of the Pi's own internet traffic through the tunnel.
+    pub full_tunnel: bool,
+    /// A short note for the user, such as which server it uses or that it waits for approval.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub detail: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PendingChange {
+    pub id: u64,
+    /// Present only in the answer to the request that started the change.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub token: Option<String>,
+    pub description: String,
+    /// Seconds left before the change is undone automatically.
+    pub rollback_in_secs: u64,
 }
 
 #[cfg(test)]
@@ -282,6 +756,158 @@ mod tests {
             passphrase: Some("hunter2hunter2".into()),
         };
         assert!(!r.to_string().contains("hunter2"));
+    }
+
+    #[test]
+    fn network_requests_wire_format() {
+        let r: Request =
+            serde_json::from_str(r#"{"action":"tailscale_set_prefs","accept_routes":true}"#)
+                .unwrap();
+        assert_eq!(
+            r,
+            Request::TailscaleSetPrefs {
+                accept_routes: Some(true),
+                exit_node: ExitNodeChoice::Keep
+            }
+        );
+        let r: Request = serde_json::from_str(
+            r#"{"action":"tailscale_set_prefs","exit_node":{"mode":"use","ip":"100.64.0.2"}}"#,
+        )
+        .unwrap();
+        assert!(matches!(
+            r,
+            Request::TailscaleSetPrefs {
+                exit_node: ExitNodeChoice::Use { .. },
+                ..
+            }
+        ));
+        let r: Request =
+            serde_json::from_str(r#"{"action":"confirm_change","id":4,"token":"ab"}"#).unwrap();
+        assert_eq!(
+            r,
+            Request::ConfirmChange {
+                id: 4,
+                token: "ab".into()
+            }
+        );
+    }
+
+    #[test]
+    fn network_request_validation_and_logging() {
+        let wg = |name: &str, config: &str| Request::WireguardImport {
+            name: name.into(),
+            config: config.into(),
+        };
+        assert!(wg("home", "[Interface]").validate().is_ok());
+        assert!(wg("home vpn", "").validate().is_err());
+        assert!(wg("home", &"x".repeat(MAX_WIREGUARD_CONFIG_BYTES + 1))
+            .validate()
+            .is_err());
+        let shown = wg("home", "PrivateKey = SECRET").to_string();
+        assert!(!shown.contains("SECRET"), "{shown}");
+        assert!(Request::VpnActivate {
+            name: "../x".into()
+        }
+        .validate()
+        .is_err());
+        assert!(Request::ConfirmChange {
+            id: 1,
+            token: String::new()
+        }
+        .validate()
+        .is_err());
+    }
+
+    #[test]
+    fn openvpn_and_netbird_validation() {
+        let ovpn = |name: &str, pw: Option<&str>| Request::OpenvpnImport {
+            name: name.into(),
+            config: "client".into(),
+            username: Some("alice".into()),
+            password: pw.map(Into::into),
+        };
+        assert!(ovpn("work", Some("pw")).validate().is_ok());
+        assert!(ovpn("netbird", Some("pw")).validate().is_err(), "reserved");
+        assert!(ovpn("work", Some("a\nb")).validate().is_err());
+        let shown = ovpn("work", Some("hunter2")).to_string();
+        assert!(
+            !shown.contains("hunter2") && !shown.contains("alice"),
+            "{shown}"
+        );
+
+        let nb = |k: Option<&str>, u: Option<&str>| Request::NetbirdUp {
+            setup_key: k.map(Into::into),
+            management_url: u.map(Into::into),
+        };
+        assert!(nb(None, None).validate().is_ok());
+        assert!(nb(Some("A1B2-C3"), Some("https://nb.example.net"))
+            .validate()
+            .is_ok());
+        assert!(nb(Some("has space"), None).validate().is_err());
+        assert!(nb(None, Some("http://insecure")).validate().is_err());
+        assert!(!nb(Some("SECRETKEY"), None)
+            .to_string()
+            .contains("SECRETKEY"));
+        assert!(Request::VpnActivate {
+            name: "netbird".into()
+        }
+        .validate()
+        .is_ok());
+    }
+
+    #[test]
+    fn zerotier_and_headscale_requests() {
+        // The old bare form still parses.
+        let r: Request = serde_json::from_str(r#"{"action":"tailscale_up"}"#).unwrap();
+        assert_eq!(
+            r,
+            Request::TailscaleUp {
+                login_server: None,
+                auth_key: None
+            }
+        );
+        let up = |u: Option<&str>, k: Option<&str>| Request::TailscaleUp {
+            login_server: u.map(Into::into),
+            auth_key: k.map(Into::into),
+        };
+        assert!(up(Some("https://hs.example.net"), Some("abc123"))
+            .validate()
+            .is_ok());
+        assert!(
+            up(Some(""), None).validate().is_ok(),
+            "empty = back to Tailscale"
+        );
+        assert!(up(Some("http://hs.example.net"), None).validate().is_err());
+        assert!(!up(None, Some("tskey-SECRET"))
+            .to_string()
+            .contains("SECRET"));
+
+        let join = |id: &str| Request::ZerotierJoin {
+            network_id: id.into(),
+            allow_default: false,
+        };
+        assert!(join("8056c2e21c000001").validate().is_ok());
+        assert!(join("8056c2e21c00000").validate().is_err());
+        assert!(join("8056c2e21c00000z").validate().is_err());
+    }
+
+    #[test]
+    fn older_summaries_still_parse() {
+        let s: NetworkSummary =
+            serde_json::from_str(r#"{"interfaces":[],"primary":null,"connectivity":"full"}"#)
+                .unwrap();
+        assert!(s.uplinks.is_empty() && s.usb.is_none() && !s.setup_needed);
+    }
+
+    #[test]
+    fn pending_change_hides_missing_token() {
+        let p = PendingChange {
+            id: 3,
+            token: None,
+            description: "x".into(),
+            rollback_in_secs: 10,
+        };
+        assert!(!serde_json::to_string(&p).unwrap().contains("token"));
     }
 
     #[test]

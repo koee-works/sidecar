@@ -163,6 +163,8 @@ pub async fn status() -> Result<NetworkSummary> {
         interfaces,
         primary,
         connectivity: connectivity_name(nm.connectivity().await.unwrap_or(0)).into(),
+        // The networking controller (netctl) fills in the rest.
+        ..Default::default()
     })
 }
 

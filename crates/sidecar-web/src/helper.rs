@@ -50,14 +50,33 @@ impl IntoResponse for CallResult {
             }
             CallResult::Ok(HelperResponse::TailscaleStatus(s)) => Json(s).into_response(),
             CallResult::Ok(HelperResponse::NetworkStatus(s)) => Json(s).into_response(),
-            CallResult::Ok(HelperResponse::WifiConnected { ssid }) => {
-                Json(json!({ "connected": ssid })).into_response()
+            CallResult::Ok(HelperResponse::ChangePending(p)) => Json(p).into_response(),
+            CallResult::Ok(HelperResponse::ChangeConfirmed { id }) => {
+                Json(json!({ "confirmed": id })).into_response()
             }
+            CallResult::Ok(HelperResponse::ChangeRolledBack { id }) => {
+                Json(json!({ "rolled_back": id })).into_response()
+            }
+            CallResult::Ok(HelperResponse::TailscaleLogin {
+                backend_state,
+                auth_url,
+            }) => Json(json!({ "backend_state": backend_state, "auth_url": auth_url }))
+                .into_response(),
+            CallResult::Ok(HelperResponse::NetbirdLogin {
+                status,
+                auth_url,
+                user_code,
+            }) => Json(json!({ "status": status, "auth_url": auth_url, "user_code": user_code }))
+                .into_response(),
+            CallResult::Ok(HelperResponse::Done) => Json(json!({ "ok": true })).into_response(),
             CallResult::Ok(HelperResponse::SetupStatus { users_exist }) => {
                 Json(json!({ "users_exist": users_exist })).into_response()
             }
             CallResult::Ok(HelperResponse::InitialUserCreated { username }) => {
                 Json(json!({ "username": username })).into_response()
+            }
+            CallResult::Ok(HelperResponse::SignInSessionsEnded) => {
+                Json(json!({ "sessions_ended": true })).into_response()
             }
             CallResult::Ok(HelperResponse::Error { message })
             | CallResult::ActionFailed(message) => {

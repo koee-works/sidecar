@@ -6,10 +6,16 @@
 //! systemd with `Group=sidecar` so the socket gets that group.
 
 mod mock;
+mod netbird;
+mod netctl;
+mod netmock;
 mod network;
+mod nm;
 mod setup;
 mod tailscale;
+mod tsctl;
 mod wifi;
+mod zerotier;
 
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
@@ -27,6 +33,11 @@ struct Config {
     tailscale_socket: PathBuf,
     authelia_users: PathBuf,
     mock: bool,
+    /// Seconds a risky network change waits for the browser to confirm it.
+    confirm_secs: u64,
+    netbird_socket: PathBuf,
+    state_dir: PathBuf,
+    zerotier_home: PathBuf,
     /// Mock mode only: whether setup has created a user.
     mock_user: std::sync::atomic::AtomicBool,
 }
@@ -37,6 +48,10 @@ fn parse_args() -> Result<Config> {
         tailscale_socket: tailscale::DEFAULT_SOCKET.into(),
         authelia_users: "/etc/authelia/users.yml".into(),
         mock: false,
+        confirm_secs: sidecar_net::change::DEFAULT_CONFIRM_WINDOW.as_secs(),
+        netbird_socket: netbird::DEFAULT_SOCKET.into(),
+        state_dir: "/var/lib/sidecar-helper".into(),
+        zerotier_home: zerotier::DEFAULT_HOME.into(),
         mock_user: Default::default(),
     };
     let mut args = std::env::args().skip(1);
@@ -53,10 +68,28 @@ fn parse_args() -> Result<Config> {
                 cfg.authelia_users = args.next().context("--authelia-users needs a path")?.into()
             }
             "--mock" => cfg.mock = true,
+            "--netbird-socket" => {
+                cfg.netbird_socket = args.next().context("--netbird-socket needs a path")?.into()
+            }
+            "--zerotier-dir" => {
+                cfg.zerotier_home = args.next().context("--zerotier-dir needs a path")?.into()
+            }
+            "--state-dir" => {
+                cfg.state_dir = args.next().context("--state-dir needs a path")?.into()
+            }
+            "--confirm-seconds" => {
+                cfg.confirm_secs = args
+                    .next()
+                    .and_then(|s| s.parse().ok())
+                    .filter(|s| (15..=600).contains(s))
+                    .context("--confirm-seconds needs a number from 15 to 600")?
+            }
             "-h" | "--help" => {
                 println!(
-                    "usage: sidecar-helper [--socket PATH] [--tailscale-socket PATH] [--authelia-users PATH] [--mock]\n\n\
-                     --mock  answer with sample data instead of touching the system (for development)"
+                    "usage: sidecar-helper [--socket PATH] [--tailscale-socket PATH] [--netbird-socket PATH]\n\
+                     [--authelia-users PATH] [--state-dir DIR] [--zerotier-dir DIR] [--confirm-seconds N] [--mock]\n\n\
+                     --mock             simulate the system instead of touching it (for development)\n\
+                     --confirm-seconds  how long a network change waits for confirmation (default 60)"
                 );
                 std::process::exit(0);
             }
@@ -74,10 +107,24 @@ async fn main() -> Result<()> {
                 .unwrap_or_else(|_| "sidecar_helper=info".into()),
         )
         .init();
-    let cfg = Arc::new(parse_args()?);
+    let cfg = parse_args()?;
+    let backend = if cfg.mock {
+        netctl::Backend::Mock(netmock::MockNet::default())
+    } else {
+        netctl::Backend::Nm {
+            tailscale_socket: cfg.tailscale_socket.clone(),
+            netbird_socket: cfg.netbird_socket.clone(),
+            state_dir: cfg.state_dir.clone(),
+            zerotier_home: cfg.zerotier_home.clone(),
+        }
+    };
+    let net = netctl::NetCtl::new(backend, Duration::from_secs(cfg.confirm_secs));
+    net.startup().await;
+    tokio::spawn(net.clone().run());
+    let cfg = Arc::new((cfg, net));
 
-    let listener = bind(&cfg.socket)?;
-    tracing::info!(socket = %cfg.socket.display(), mock = cfg.mock, "sidecar-helper listening");
+    let listener = bind(&cfg.0.socket)?;
+    tracing::info!(socket = %cfg.0.socket.display(), mock = cfg.0.mock, "sidecar-helper listening");
 
     let slots = Arc::new(Semaphore::new(4));
     let shutdown = shutdown_signal();
@@ -104,7 +151,7 @@ async fn main() -> Result<()> {
             }
         }
     }
-    let _ = std::fs::remove_file(&cfg.socket);
+    let _ = std::fs::remove_file(&cfg.0.socket);
     Ok(())
 }
 
@@ -123,7 +170,7 @@ fn bind(path: &Path) -> Result<UnixListener> {
     Ok(listener)
 }
 
-async fn handle(stream: UnixStream, cfg: &Config) -> Result<()> {
+async fn handle(stream: UnixStream, cfg: &(Config, Arc<netctl::NetCtl>)) -> Result<()> {
     let peer = stream.peer_cred().ok();
     let (read, mut write) = stream.into_split();
     let mut reader = BufReader::new(read.take(MAX_REQUEST_BYTES as u64));
@@ -150,7 +197,12 @@ async fn handle(stream: UnixStream, cfg: &Config) -> Result<()> {
     Ok(())
 }
 
-async fn perform(req: Request, cfg: &Config) -> Response {
+async fn perform(req: Request, (cfg, net): &(Config, Arc<netctl::NetCtl>)) -> Response {
+    // Networking actions (status, joining Wi-Fi, VPNs, confirm/rollback) go to the
+    // controller, which handles --mock itself.
+    if let Some(r) = net.perform(&req).await {
+        return r;
+    }
     if cfg.mock {
         use std::sync::atomic::Ordering;
         return match req {
@@ -164,6 +216,7 @@ async fn perform(req: Request, cfg: &Config) -> Response {
                     Response::InitialUserCreated { username }
                 }
             }
+            Request::EndSignInSessions => Response::SignInSessionsEnded,
             other => mock::perform(other),
         };
     }
@@ -174,7 +227,6 @@ async fn perform(req: Request, cfg: &Config) -> Response {
         Request::TailscaleStatus => tailscale::status(&cfg.tailscale_socket)
             .await
             .map(Response::TailscaleStatus),
-        Request::NetworkStatus => network::status().await.map(Response::NetworkStatus),
         Request::SetupStatus => Ok(Response::SetupStatus {
             users_exist: setup::users_exist(&cfg.authelia_users),
         }),
@@ -189,11 +241,10 @@ async fn perform(req: Request, cfg: &Config) -> Response {
         )
         .await
         .map(|()| Response::InitialUserCreated { username }),
-        Request::WifiConnect { ssid, passphrase } => {
-            network::wifi_connect(&ssid, passphrase.as_deref())
-                .await
-                .map(|()| Response::WifiConnected { ssid })
-        }
+        Request::EndSignInSessions => setup::end_sign_in_sessions("authelia.service")
+            .await
+            .map(|()| Response::SignInSessionsEnded),
+        other => Err(anyhow::anyhow!("unhandled action {other}")),
     };
     result.unwrap_or_else(|e| {
         tracing::warn!("action failed: {e:#}");

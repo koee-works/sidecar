@@ -1,0 +1,60 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Sidecar help</title>
+<style>
+  :root { color-scheme: light dark; --bg:#f6f6f4; --surface:#fff; --text:#1c1c1a; --muted:#6b6b66; --border:#e2e2dd; }
+  @media (prefers-color-scheme: dark) { :root { --bg:#151514; --surface:#1e1e1c; --text:#ececea; --muted:#9a9a94; --border:#2f2f2c; } }
+  body { margin:0; background:var(--bg); color:var(--text); font:15px/1.5 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif; }
+  main { max-width:860px; margin:32px auto; padding:0 24px; }
+  h1 { font-size:22px; } h2 { font-size:17px; margin-top:28px; }
+  table { border-collapse:collapse; width:100%; background:var(--surface); }
+  th, td { text-align:left; vertical-align:top; padding:8px 10px; border:1px solid var(--border); }
+  th { color:var(--muted); font-weight:600; }
+  code { font-size:14px; }
+  .muted { color:var(--muted); font-size:14px; }
+</style>
+</head>
+<body>
+<main>
+<h1>Sidecar help</h1>
+<p>This page is on Sidecar's own drive, so it opens even when the network link doesn't work.
+Go through the checks in order: each one rules out a layer, from power to the cable to the
+driver to this computer's network settings.</p>
+
+<h2>Connection problems</h2>
+<table>
+<tr><th>What you see</th><th>Likely cause</th><th>What to try</th></tr>
+<tr><td>No lights on Sidecar</td><td>No power</td><td>Another port or cable; a powered USB hub</td></tr>
+<tr><td>Lights, but no new network adapter (you're reading this, so the cable carries data)</td><td>The network part didn't start, or this computer blocks USB network adapters</td><td>Wait a minute and replug. On a managed computer, network adapters may be blocked: reach Sidecar over Wi-Fi or Tailscale instead</td></tr>
+<tr><td>Adapter with a warning icon (Windows Device Manager)</td><td>No driver loaded; old Windows or a stale entry</td><td>Update Windows; in Device Manager remove the device (View, Show hidden devices) and replug</td></tr>
+<tr><td>Adapter appears and disappears; red light flashing</td><td>Not enough power</td><td>A USB-C port, a shorter cable, or a powered hub</td></tr>
+<tr><td>Adapter fine, page won't load</td><td>A VPN or security software on this computer blocks local networks; a proxy; or another Sidecar is plugged in</td><td>Pause this computer's VPN or allow local network access; try <code>http://__PI_IP__/</code>; unplug the other device</td></tr>
+<tr><td>The name won't open but the address does</td><td>This computer uses its own DNS (company DNS, DNS over HTTPS)</td><td>Use <code>http://__PI_IP__/</code>; the installed app remembers the address</td></tr>
+<tr><td>Certificate warning</td><td>Sidecar's certificate isn't trusted on this computer, or the clock is wrong</td><td>On your own computer, import <code>sidecar-ca.crt</code> from this drive (steps below)</td></tr>
+<tr><td>Signed in, but clipboard or screen capture missing</td><td>Not a trusted HTTPS page, or blocked by policy on a managed computer</td><td>Use the HTTPS address; use file transfer instead</td></tr>
+<tr><td>Signs in, then keeps signing out</td><td>Privacy settings block cookies, or the address changed</td><td>Use the installed app or one consistent address</td></tr>
+<tr><td>You were signed out after unplugging</td><td>Expected: Sidecar locks and signs out when the cable is pulled</td><td>Sign in and unlock again</td></tr>
+</table>
+
+<h2>Trust Sidecar's certificate (prototype only)</h2>
+<p class="muted">Only on a computer you own. Not needed once Sidecar uses its own domain.</p>
+<ul>
+<li><b>Windows:</b> double-click <code>sidecar-ca.crt</code>, choose Install Certificate, Current User,
+"Place all certificates in the following store", Trusted Root Certification Authorities. No admin needed.</li>
+<li><b>macOS:</b> double-click it, add it to the login keychain, open it in Keychain Access and set
+"When using this certificate" to Always Trust.</li>
+<li><b>Linux, Firefox:</b> Settings, Privacy &amp; Security, Certificates, View Certificates, Authorities, Import.</li>
+</ul>
+
+<h2>Addresses</h2>
+<ul>
+<li>Dashboard: <code>https://sidecar.__DOMAIN__/</code></li>
+<li>By address: <code>http://__PI_IP__/</code></li>
+</ul>
+<p class="muted">Sidecar __VERSION__.</p>
+</main>
+</body>
+</html>

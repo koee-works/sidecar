@@ -1,0 +1,70 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Start Sidecar</title>
+<style>
+  :root { color-scheme: light dark; --bg:#f6f6f4; --surface:#fff; --text:#1c1c1a; --muted:#6b6b66;
+          --border:#e2e2dd; --accent:#2f6f5e; --bad:#b3261e; }
+  @media (prefers-color-scheme: dark) { :root { --bg:#151514; --surface:#1e1e1c; --text:#ececea;
+          --muted:#9a9a94; --border:#2f2f2c; --accent:#7cc4ad; --bad:#f08a80; } }
+  body { margin:0; background:var(--bg); color:var(--text);
+         font:16px/1.5 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif; }
+  main { max-width:560px; margin:48px auto; padding:0 24px; }
+  .card { background:var(--surface); border:1px solid var(--border); border-radius:8px; padding:24px; }
+  h1 { font-size:22px; margin:0 0 8px; }
+  p { margin:8px 0; }
+  .muted { color:var(--muted); font-size:14px; }
+  ol { padding-left:20px; }
+  a.btn { display:inline-block; margin:4px 8px 4px 0; padding:8px 14px; border-radius:6px;
+          border:1px solid var(--border); color:var(--text); text-decoration:none; }
+  a.btn.primary { background:var(--accent); border-color:var(--accent); color:var(--surface); }
+  #status { min-height:1.5em; }
+  .bad { color:var(--bad); }
+</style>
+</head>
+<body>
+<main>
+  <div class="card">
+    <h1>Start Sidecar</h1>
+    <p id="status" aria-live="polite">Looking for Sidecar on this cable…</p>
+    <p>
+      <a class="btn primary" href="https://sidecar.__DOMAIN__/">Open Sidecar</a>
+      <a class="btn" href="http://__PI_IP__/">Open by address</a>
+    </p>
+    <p class="muted">If neither opens, see <a href="Help.html">Help.html</a> on this drive. It works without a network.</p>
+  </div>
+  <p class="muted">This drive is read-only and is part of Sidecar. Nothing on it needs installing.
+     __CA_NOTE__ Sidecar __VERSION__.</p>
+</main>
+<script>
+// Wait until Sidecar answers on the cable, then open its landing page, which leads on to
+// sign-in (and explains the certificate while the prototype uses its own).
+// /sidecar-ping allows cross-origin reads, so this file:// page can tell "up" from "down".
+const addresses = "__ADDRESSES__".split(" ").filter(Boolean);
+const status = document.getElementById("status");
+async function up(addr) {
+  const ctl = new AbortController();
+  const timer = setTimeout(() => ctl.abort(), 3000);
+  try {
+    const res = await fetch(`http://${addr}/sidecar-ping`, { cache: "no-store", signal: ctl.signal });
+    return res.ok;
+  } catch { return false; } finally { clearTimeout(timer); }
+}
+(async () => {
+  for (let round = 0; round < 40; round++) {
+    for (const addr of addresses) {
+      if (await up(addr)) { status.textContent = "Found it. Opening…"; location.href = `http://${addr}/`; return; }
+    }
+    status.textContent = round === 0
+      ? "Sidecar isn't answering yet. It can take a minute after plugging in. Still trying…"
+      : "Still trying… If this goes on, open Help.html on this drive.";
+    await new Promise((r) => setTimeout(r, 3000));
+  }
+  status.textContent = "Sidecar didn't answer. Open Help.html on this drive for what to try.";
+  status.className = "bad";
+})();
+</script>
+</body>
+</html>

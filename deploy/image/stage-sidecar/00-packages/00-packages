@@ -1,5 +1,7 @@
 caddy
 network-manager
+network-manager-openvpn
 rpi-usb-gadget
 curl
 ca-certificates
+nftables
