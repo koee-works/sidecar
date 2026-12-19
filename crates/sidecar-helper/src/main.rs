@@ -7,6 +7,7 @@
 
 mod mock;
 mod network;
+mod setup;
 mod tailscale;
 mod wifi;
 
@@ -24,14 +25,19 @@ use tokio::sync::Semaphore;
 struct Config {
     socket: PathBuf,
     tailscale_socket: PathBuf,
+    authelia_users: PathBuf,
     mock: bool,
+    /// Mock mode only: whether setup has created a user.
+    mock_user: std::sync::atomic::AtomicBool,
 }
 
 fn parse_args() -> Result<Config> {
     let mut cfg = Config {
         socket: DEFAULT_SOCKET_PATH.into(),
         tailscale_socket: tailscale::DEFAULT_SOCKET.into(),
+        authelia_users: "/etc/authelia/users.yml".into(),
         mock: false,
+        mock_user: Default::default(),
     };
     let mut args = std::env::args().skip(1);
     while let Some(a) = args.next() {
@@ -43,10 +49,13 @@ fn parse_args() -> Result<Config> {
                     .context("--tailscale-socket needs a path")?
                     .into()
             }
+            "--authelia-users" => {
+                cfg.authelia_users = args.next().context("--authelia-users needs a path")?.into()
+            }
             "--mock" => cfg.mock = true,
             "-h" | "--help" => {
                 println!(
-                    "usage: sidecar-helper [--socket PATH] [--tailscale-socket PATH] [--mock]\n\n\
+                    "usage: sidecar-helper [--socket PATH] [--tailscale-socket PATH] [--authelia-users PATH] [--mock]\n\n\
                      --mock  answer with sample data instead of touching the system (for development)"
                 );
                 std::process::exit(0);
@@ -143,7 +152,20 @@ async fn handle(stream: UnixStream, cfg: &Config) -> Result<()> {
 
 async fn perform(req: Request, cfg: &Config) -> Response {
     if cfg.mock {
-        return mock::perform(req);
+        use std::sync::atomic::Ordering;
+        return match req {
+            Request::SetupStatus => Response::SetupStatus {
+                users_exist: cfg.mock_user.load(Ordering::SeqCst),
+            },
+            Request::SetInitialUser { username, .. } => {
+                if cfg.mock_user.swap(true, Ordering::SeqCst) {
+                    Response::error("setup is already done: a sign-in user exists")
+                } else {
+                    Response::InitialUserCreated { username }
+                }
+            }
+            other => mock::perform(other),
+        };
     }
     let result = match req {
         Request::WifiList { rescan } => wifi::list_networks(rescan)
@@ -153,6 +175,20 @@ async fn perform(req: Request, cfg: &Config) -> Response {
             .await
             .map(Response::TailscaleStatus),
         Request::NetworkStatus => network::status().await.map(Response::NetworkStatus),
+        Request::SetupStatus => Ok(Response::SetupStatus {
+            users_exist: setup::users_exist(&cfg.authelia_users),
+        }),
+        Request::SetInitialUser {
+            username,
+            password_hash,
+        } => setup::create_initial_user(
+            &cfg.authelia_users,
+            "authelia.service",
+            &username,
+            &password_hash,
+        )
+        .await
+        .map(|()| Response::InitialUserCreated { username }),
         Request::WifiConnect { ssid, passphrase } => {
             network::wifi_connect(&ssid, passphrase.as_deref())
                 .await

@@ -458,14 +458,89 @@ function firstLine(body) {
 // ------------------------------------------------------------------ network
 
 const SECURITY = { open: "Open", owe: "Enhanced open", wep: "WEP", wpa: "WPA", wpa2: "WPA2", wpa3: "WPA3", enterprise: "Enterprise" };
+const UPLINK = { ethernet: "Ethernet", known_wifi: "Wi-Fi", host_shared: "Shared by this computer", phone_hotspot: "Phone hotspot" };
+const HOST = { windows_ics: "Windows", mac_internet_sharing: "Mac", linux_shared: "Linux", unknown: "this computer" };
 function band(mhz) { return mhz >= 5925 ? "6 GHz" : mhz >= 4900 ? "5 GHz" : mhz ? "2.4 GHz" : ""; }
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+/**
+ * Runs a network change that the Pi may roll back. Changes like joining Wi-Fi can cut the
+ * browser off, so the Pi applies them, waits for this page to confirm it can still reach
+ * the dashboard, and undoes them by itself if no confirmation arrives in time.
+ *
+ * `start` is a function returning the API answer. An answer with {id, token} is a pending
+ * change and goes through confirmation; any other answer is returned as is (older helpers
+ * apply changes directly).
+ */
+async function runChange(start, { onStatus } = {}) {
+  const p = await start();
+  if (!p || !p.id || !p.token) return p;
+
+  const panel = changePanel(p);
+  const deadline = Date.now() + p.rollback_in_secs * 1000;
+  let undone = false;
+  panel.undo.addEventListener("click", async () => {
+    undone = true;
+    panel.undo.disabled = true;
+    try { await api("POST", "/api/net/rollback", { id: p.id }); panel.set("Undone. The previous settings are back.", "muted"); }
+    catch (e) { panel.set(e.message, "error"); }
+    panel.close(4000);
+  });
+  const tick = setInterval(() => {
+    const left = Math.max(0, Math.ceil((deadline - Date.now()) / 1000));
+    panel.count.textContent = left ? `Undoes itself in ${left} s unless the Sidecar stays reachable.` : "";
+  }, 250);
+
+  try {
+    while (!undone && Date.now() < deadline) {
+      try {
+        await api("POST", "/api/net/confirm", { id: p.id, token: p.token });
+        panel.set(`${p.description}: done.`, "ok");
+        panel.close(3000);
+        return { confirmed: p.id };
+      } catch (e) {
+        if (e.status === 502 || e.status === 400 || e.status === 404) {
+          panel.set(`${p.description}: didn't work, so the Pi put the old settings back. ${e.message}`, "error");
+          panel.close(8000);
+          throw e;
+        }
+        if (onStatus) onStatus(e.status === 0 ? "Waiting for the Sidecar to come back…" : "Checking…");
+        await sleep(2000);
+      }
+    }
+    if (undone) throw new ApiError("Undone.", 0);
+    panel.set("No confirmation in time, so the Pi put the old settings back.", "error");
+    panel.close(8000);
+    throw new ApiError("Rolled back.", 0);
+  } finally {
+    clearInterval(tick);
+    panel.undo.disabled = true;
+  }
+}
+
+function changePanel(p) {
+  const msg = h("div", { class: "change-msg" }, `${p.description}…`);
+  const count = h("div", { class: "change-count muted" });
+  const undo = h("button", { type: "button", class: "ghost small" }, "Undo");
+  const el = h("div", { class: "change-panel", role: "status", "aria-live": "polite" },
+    h("div", {}, msg, count), undo);
+  document.body.append(el);
+  return {
+    count, undo,
+    set(text, cls) { msg.textContent = text; msg.className = `change-msg ${cls || ""}`; count.textContent = ""; },
+    close(ms) { setTimeout(() => el.remove(), ms); },
+  };
+}
 
 function renderNetwork(main) {
   const conns = h("div", {}, skeleton(3));
   const wifi = h("div", { "aria-live": "polite" }, skeleton(4));
   const ts = h("div", { "aria-live": "polite" }, skeleton(3));
+  const vpnBox = h("div", {}, skeleton(2));
   const scanBtn = h("button", { type: "button", class: "ghost small" }, "Scan again");
   const tsBtn = h("button", { type: "button", class: "ghost small" }, "Refresh");
+  const vpnCard = h("section", { class: "card", "aria-labelledby": "v-title", hidden: true },
+    h("div", { class: "card-head" }, h("h2", { id: "v-title" }, "VPN profiles")), vpnBox);
 
   main.append(h("div", { class: "page" },
     h("div", { class: "page-head" }, h("div", {}, h("h1", {}, "Network"),
@@ -476,31 +551,141 @@ function renderNetwork(main) {
       h("section", { class: "card", "aria-labelledby": "t-title" },
         h("div", { class: "card-head" }, h("h2", { id: "t-title" }, "Tailscale"), tsBtn), ts),
       h("section", { class: "card", "aria-labelledby": "w-title" },
-        h("div", { class: "card-head" }, h("h2", { id: "w-title" }, "Wi-Fi networks"), scanBtn), wifi))));
+        h("div", { class: "card-head" }, h("h2", { id: "w-title" }, "Wi-Fi networks"), scanBtn), wifi),
+      vpnCard)));
+
+  function refreshAll() { loadConns(); loadWifi(false); loadTs(); }
 
   async function loadConns() {
     try {
       const n = await api("GET", "/api/network");
-      if (!n.interfaces.length) { conns.replaceChildren(h("p", { class: "empty" }, "No network interfaces found.")); return; }
-      conns.replaceChildren(h("ul", { class: "list" }, n.interfaces.map((i) => {
+      const parts = [];
+      if (n.pending_change) {
+        parts.push(h("p", { class: "banner" },
+          `${n.pending_change.description} is waiting for confirmation. It undoes itself in ${n.pending_change.rollback_in_secs} s.`,
+          h("span", { class: "row" }, h("button", { type: "button", class: "ghost small", onclick: async () => {
+            try { await api("POST", "/api/net/rollback", { id: n.pending_change.id }); toast("Undone."); } catch (e) { toast(e.message); }
+            refreshAll();
+          } }, "Undo now"))));
+      }
+      if (n.setup_needed) {
+        parts.push(h("p", { class: "warn" }, "No internet yet. Join a Wi-Fi network below, plug in Ethernet, or turn on internet sharing on this computer."));
+      }
+      if (n.captive_portal) {
+        parts.push(h("p", { class: "warn" }, "This network wants you to sign in on a web page before it gives internet access. Open any website in a new tab to see it."));
+      } else if (n.connectivity === "portal") {
+        parts.push(h("p", { class: "warn" }, "This network wants you to sign in on a web page before it gives internet access."));
+      }
+
+      if (n.usb) parts.push(usbLine(n.usb));
+
+      if (Array.isArray(n.uplinks) && n.uplinks.length) {
+        parts.push(h("h3", {}, "Ways to the internet"));
+        parts.push(h("ul", { class: "list" }, n.uplinks.map((u) => {
+          const name = h("span", { class: "name" }, UPLINK[u.kind] || u.kind, u.name ? h("span", { class: "meta" }, `  ${u.name}`) : null);
+          if (u.active) name.append(h("span", { class: "tag ok" }, "In use"));
+          const state = !u.healthy ? ["No internet", "warn"] : u.connectivity === "portal" ? ["Sign-in page", "warn"] : ["Working", "ok"];
+          return h("li", {}, name, h("span", { class: `meta ${state[1]}` }, state[0]));
+        })));
+      }
+
+      parts.push(h("h3", {}, "Interfaces"));
+      parts.push(n.interfaces.length ? h("ul", { class: "list" }, n.interfaces.map((i) => {
         const up = i.state === "connected";
         const name = h("span", { class: "name" }, KIND[i.kind] || i.kind, h("span", { class: "meta" }, `  ${i.name}`));
         if (i.name === n.primary) name.append(h("span", { class: "tag ok" }, "Internet"));
         const detail = up ? [i.connection, i.ipv4[0]].filter(Boolean).join(" · ") : i.state;
         return h("li", {}, name, h("span", { class: `meta ${up ? "" : "muted"}` }, detail));
-      })));
-      if (n.connectivity === "portal") {
-        conns.append(h("p", { class: "warn" }, "This network wants you to sign in on a web page before it gives internet access."));
-      }
+      })) : h("p", { class: "empty" }, "No network interfaces found."));
+      conns.replaceChildren(...parts);
+
+      if (Array.isArray(n.vpn)) renderVpn(n.vpn);
     } catch (e) { conns.replaceChildren(errorBox(e)); }
   }
 
+  function usbLine(usb) {
+    const m = usb.mode || {};
+    let text, cls = "";
+    if (m.mode === "shared") text = `Sharing the Sidecar's internet with this computer (${m.address})`;
+    else if (m.mode === "client") text = `Using internet shared by ${HOST[m.host] || "this computer"} (${m.lease})`;
+    else { text = "USB link is down"; cls = "warn"; }
+    return h("dl", { class: "facts" },
+      h("dt", {}, "USB link"), h("dd", { class: cls }, text),
+      usb.dashboard_address ? h("dt", {}, "Dashboard") : null,
+      usb.dashboard_address ? h("dd", {}, usb.dashboard_address) : null);
+  }
+
+  // ---- VPN profiles (only shown when the helper reports them)
+  function renderVpn(list) {
+    vpnCard.hidden = false;
+    const rows = list.map((v) => {
+      const name = h("span", { class: "name" }, v.name, h("span", { class: "meta" }, `  ${v.kind === "wireguard" ? "WireGuard" : "Tailscale"}`));
+      if (v.active) name.append(h("span", { class: "tag ok" }, v.full_tunnel ? "On · all traffic" : "On"));
+      const toggle = h("button", { type: "button", class: "ghost small" }, v.active ? "Turn off" : "Turn on");
+      toggle.addEventListener("click", async () => {
+        toggle.disabled = true;
+        try {
+          await runChange(() => api("POST", `/api/net/vpn/${encodeURIComponent(v.name)}/${v.active ? "down" : "up"}`));
+        } catch (e) { if (e.message !== "Undone.") toast(e.message); }
+        refreshAll();
+      });
+      const actions = h("span", { class: "row" }, toggle);
+      if (v.kind === "wireguard") {
+        const del = h("button", { type: "button", class: "danger small" }, "Remove");
+        del.addEventListener("click", async () => {
+          if (del.dataset.armed !== "1") {
+            del.dataset.armed = "1"; del.textContent = `Remove “${v.name}”?`;
+            setTimeout(() => { del.dataset.armed = ""; del.textContent = "Remove"; }, 4000);
+            return;
+          }
+          try { await api("DELETE", `/api/net/vpn/${encodeURIComponent(v.name)}`); toast(`Removed ${v.name}.`); }
+          catch (e) { toast(e.message); }
+          loadConns();
+        });
+        actions.append(del);
+      }
+      return h("li", {}, name, actions);
+    });
+    vpnBox.replaceChildren(
+      rows.length ? h("ul", { class: "list" }, rows) : h("p", { class: "empty" }, "No VPN profiles yet."),
+      wireguardForm());
+  }
+
+  function wireguardForm() {
+    const details = h("details", { class: "wg" }, h("summary", {}, "Add a WireGuard profile"));
+    const nameIn = h("input", { type: "text", id: "wg-name", maxlength: "15", autocomplete: "off", spellcheck: "false" });
+    const conf = h("textarea", { id: "wg-conf", rows: "8", spellcheck: "false", class: "mono" });
+    const err = h("div", { class: "error-text", role: "alert" });
+    const save = h("button", { type: "submit", class: "small" }, "Add profile");
+    details.append(h("form", { onsubmit: async (ev) => {
+      ev.preventDefault();
+      err.textContent = "";
+      if (!/^[a-z0-9_-]{1,15}$/.test(nameIn.value)) { err.textContent = "Use 1 to 15 lowercase letters, digits, - or _."; nameIn.focus(); return; }
+      if (!conf.value.includes("[Interface]")) { err.textContent = "Paste the whole .conf file, starting with [Interface]."; conf.focus(); return; }
+      save.disabled = true;
+      try {
+        await api("POST", "/api/net/wireguard", { name: nameIn.value, config: conf.value });
+        conf.value = "";
+        toast(`Added ${nameIn.value}. Turn it on when you need it.`);
+        loadConns();
+      } catch (e) { err.textContent = e.message; save.disabled = false; }
+    } },
+      h("div", { class: "field" }, h("label", { for: "wg-name" }, "Name"), nameIn,
+        h("div", { class: "hint" }, "Short, like home or office.")),
+      h("div", { class: "field" }, h("label", { for: "wg-conf" }, "Configuration file"), conf,
+        h("div", { class: "hint" }, "From your WireGuard server or VPN provider. It's stored on the Sidecar only.")),
+      err, h("div", { class: "row" }, save)));
+    return details;
+  }
+
+  // ---- Wi-Fi
   let openJoin = null;
   async function loadWifi(rescan) {
     scanBtn.disabled = true;
     if (rescan) scanBtn.textContent = "Scanning…";
     try {
       const { networks } = await api("GET", `/api/wifi${rescan ? "?rescan=true" : ""}`);
+      openJoin = null;
       if (!networks.length) { wifi.replaceChildren(h("p", { class: "empty" }, "No networks in range. Try scanning again.")); return; }
       wifi.replaceChildren(h("ul", { class: "list" }, networks.map((n) => wifiRow(n))));
     } catch (e) {
@@ -536,15 +721,18 @@ function renderNetwork(main) {
       ev.preventDefault();
       err.textContent = "";
       if (pass && (pass.value.length < 8 || pass.value.length > 64)) { err.textContent = "Wi-Fi passwords are 8 to 63 characters."; pass.focus(); return; }
-      submit.disabled = true; submit.textContent = "Joining… (up to 30 s)";
+      submit.disabled = true; submit.textContent = "Joining…";
       try {
-        await api("POST", "/api/wifi/connect", { ssid: n.ssid, passphrase: pass ? pass.value : null });
+        await runChange(
+          () => api("POST", "/api/wifi/connect", { ssid: n.ssid, passphrase: pass ? pass.value : null }),
+          { onStatus: (s) => { submit.textContent = s; } });
         toast(`Joined ${n.ssid}.`);
         openJoin = null;
-        loadWifi(false); loadConns();
+        refreshAll();
       } catch (e) {
-        err.textContent = e.message;
+        err.textContent = e.message === "Undone." ? "" : e.message;
         submit.disabled = false; submit.textContent = "Try again";
+        loadConns();
       }
     } },
       needsPass ? h("div", { class: "field" }, h("label", { for: id }, `Password for ${n.ssid}`), pass) :
@@ -557,6 +745,7 @@ function renderNetwork(main) {
     (pass || submit).focus();
   }
 
+  // ---- Tailscale
   async function loadTs() {
     tsBtn.disabled = true;
     try {
@@ -573,6 +762,7 @@ function renderNetwork(main) {
         if (s.this_device.ips.length) dl.append(h("dt", {}, "Address"), h("dd", {}, s.this_device.ips[0]));
       }
       if (dl.childElementCount) parts.push(dl);
+      parts.push(tailscaleActions(s));
       if (s.peers.length) {
         parts.push(h("h3", {}, `Devices · ${s.peers.filter((p) => p.online).length} online`));
         parts.push(h("ul", { class: "list" }, s.peers.map((p) => h("li", {},
@@ -585,9 +775,34 @@ function renderNetwork(main) {
     } finally { tsBtn.disabled = false; }
   }
 
+  function tailscaleActions(s) {
+    const running = s.backend_state === "Running";
+    const btn = h("button", { type: "button", class: "ghost small" }, running ? "Disconnect" : "Connect");
+    btn.addEventListener("click", async () => {
+      btn.disabled = true;
+      try {
+        if (running) {
+          await runChange(() => api("POST", "/api/net/tailscale/down"));
+        } else {
+          const r = await api("POST", "/api/net/tailscale/up");
+          if (r && r.auth_url && r.auth_url.startsWith("https://login.tailscale.com/")) {
+            toast("Open the sign-in link to finish connecting.");
+          }
+        }
+      } catch (e) {
+        if (e.status === 404 || e.status === 405) toast("This Sidecar can't change Tailscale from here yet.");
+        else if (e.message !== "Undone.") toast(e.message);
+      }
+      loadTs(); loadConns();
+    });
+    const row = h("div", { class: "row" }, btn);
+    row.style.margin = "12px 0 4px";
+    return row;
+  }
+
   scanBtn.addEventListener("click", () => loadWifi(true));
   tsBtn.addEventListener("click", loadTs);
-  loadConns(); loadWifi(false); loadTs();
+  refreshAll();
 }
 
 // ------------------------------------------------------------------ settings
@@ -650,4 +865,7 @@ document.addEventListener("DOMContentLoaded", () => {
   vault.refresh().catch(() => {});
   window.addEventListener("hashchange", navigate);
   navigate();
+  // Lets the browser offer "Install app" (taskbar icon, own window). Needs a trusted HTTPS
+  // certificate; with the prototype's local certificate the browser just skips it.
+  if ("serviceWorker" in navigator) navigator.serviceWorker.register("/sw.js").catch(() => {});
 });

@@ -20,6 +20,16 @@ use crate::{helper, AppState};
 const INDEX_HTML: &str = include_str!("../static/index.html");
 const APP_JS: &str = include_str!("../static/app.js");
 const APP_CSS: &str = include_str!("../static/app.css");
+const SETUP_HTML: &str = include_str!("../static/setup.html");
+const SETUP_JS: &str = include_str!("../static/setup.js");
+const MANIFEST: &str = include_str!("../static/manifest.webmanifest");
+const SERVICE_WORKER: &str = include_str!("../static/sw.js");
+const ICON_SVG: &str = include_str!("../static/icon.svg");
+const ICON_192: &[u8] = include_bytes!("../static/icon-192.png");
+const ICON_512: &[u8] = include_bytes!("../static/icon-512.png");
+const ICON_MASKABLE_192: &[u8] = include_bytes!("../static/icon-maskable-192.png");
+const ICON_MASKABLE_512: &[u8] = include_bytes!("../static/icon-maskable-512.png");
+const APPLE_TOUCH_ICON: &[u8] = include_bytes!("../static/apple-touch-icon.png");
 
 /// Largest request body: a full-size note plus JSON overhead.
 const BODY_LIMIT: usize = notes::MAX_BODY_BYTES * 2 + 16 * 1024;
@@ -46,8 +56,55 @@ pub fn router(state: Arc<AppState>) -> Router {
         .route("/api/tailscale", get(tailscale))
         .merge(state.hostlink.clone().router())
         .layer(middleware::from_fn_with_state(state.clone(), require_user));
+    // Static files the browser fetches without cookies when installing the app. They hold
+    // nothing private; Caddy lets the same paths through without sign-in.
+    let public = Router::new()
+        .route(
+            "/manifest.webmanifest",
+            get(|| async { asset("application/manifest+json", MANIFEST.as_bytes()) }),
+        )
+        .route(
+            "/sw.js",
+            get(|| async { asset("text/javascript; charset=utf-8", SERVICE_WORKER.as_bytes()) }),
+        )
+        .route(
+            "/assets/icon.svg",
+            get(|| async { asset("image/svg+xml", ICON_SVG.as_bytes()) }),
+        )
+        .route(
+            "/assets/icon-192.png",
+            get(|| async { asset("image/png", ICON_192) }),
+        )
+        .route(
+            "/assets/icon-512.png",
+            get(|| async { asset("image/png", ICON_512) }),
+        )
+        .route(
+            "/assets/icon-maskable-192.png",
+            get(|| async { asset("image/png", ICON_MASKABLE_192) }),
+        )
+        .route(
+            "/assets/icon-maskable-512.png",
+            get(|| async { asset("image/png", ICON_MASKABLE_512) }),
+        )
+        .route(
+            "/assets/apple-touch-icon.png",
+            get(|| async { asset("image/png", APPLE_TOUCH_ICON) }),
+        )
+        // First-boot setup, before any sign-in user exists. The handlers refuse once one does.
+        .route("/setup", get(|| async { Html(SETUP_HTML) }))
+        .route(
+            "/assets/setup.js",
+            get(|| async { asset("text/javascript; charset=utf-8", SETUP_JS.as_bytes()) }),
+        )
+        .route("/assets/setup.css", get(app_css))
+        .route(
+            "/api/setup",
+            get(crate::setup::status).post(crate::setup::create),
+        );
     Router::new()
         .route("/healthz", get(|| async { "ok" }))
+        .merge(public)
         .merge(protected)
         .layer(middleware::from_fn(same_origin_writes))
         .layer(middleware::from_fn(security_headers))
@@ -66,6 +123,25 @@ async fn app_js() -> impl IntoResponse {
         [(header::CONTENT_TYPE, "text/javascript; charset=utf-8")],
         APP_JS,
     )
+}
+
+fn asset(content_type: &'static str, body: &'static [u8]) -> Response {
+    (
+        [
+            (header::CONTENT_TYPE, content_type),
+            // The service worker must always be re-checked; icons and the manifest rarely change.
+            (
+                header::CACHE_CONTROL,
+                if content_type.starts_with("text/javascript") {
+                    "no-cache"
+                } else {
+                    "public, max-age=86400"
+                },
+            ),
+        ],
+        body,
+    )
+        .into_response()
 }
 
 async fn app_css() -> impl IntoResponse {
@@ -375,6 +451,7 @@ mod tests {
             helper_socket: "/nonexistent/helper.sock".into(),
             logout_url: Some("https://auth.example/logout".into()),
             require_remote_user: require,
+            setup_any_address: false,
             vault: Vault::new(
                 tmp.path().join("vault"),
                 KdfParams {

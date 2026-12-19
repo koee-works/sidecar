@@ -199,3 +199,18 @@ ul.list > li.has-join { flex-wrap: wrap; }
 .notes-side .tools button { white-space: nowrap; flex: none; }
 .prose > :first-child { margin-top: 0; }
 .error-text:not(:empty) { margin: 4px 0 8px; }
+
+/* ---- network changes awaiting confirmation ---- */
+.change-panel { position: fixed; top: 16px; left: 50%; transform: translateX(-50%); z-index: 20;
+                display: flex; gap: 16px; align-items: center; max-width: min(560px, calc(100% - 32px));
+                background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius);
+                padding: 12px 16px; box-shadow: 0 6px 24px rgb(0 0 0 / .12); }
+.change-msg { font-weight: 600; }
+.change-count { font-size: 13px; }
+details.wg { margin-top: 16px; }
+details.wg summary { cursor: pointer; color: var(--accent); font-size: 14px; margin-bottom: 8px; }
+textarea.mono { font: 13px/1.5 var(--mono); resize: vertical; }
+.banner .row { margin-top: 8px; }
+
+/* ---- first-boot setup page ---- */
+.setup-brand { justify-content: center; margin: 0 0 16px; }

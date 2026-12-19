@@ -16,8 +16,8 @@
 #                       driver. sidecar: driver-free NCM gadget, see docs/host-connection.md
 set -euo pipefail
 
-AUTHELIA_VERSION="4.39.20"
-AUTHELIA_SHA256_ARM64="39088706d58609cfcd43db6d72b88cc106c535390759accbce51adf4ece639d8"
+# shellcheck source=deploy/versions.env
+source "$(dirname "$0")/versions.env"
 
 DOMAIN="10.12.194.1.sslip.io"
 PI_IP="10.12.194.1"
@@ -103,19 +103,6 @@ sudo -u "$SUDO_USER" bash -lc "source '$BUILD_HOME/.cargo/env' 2>/dev/null || tr
 install -m 0755 "$REPO/target/release/sidecar-helper" /usr/local/bin/sidecar-helper
 install -m 0755 "$REPO/target/release/sidecar-web" /usr/local/bin/sidecar-web
 
-step "Creating the sidecar service user"
-getent group sidecar >/dev/null || groupadd --system sidecar
-id sidecar >/dev/null 2>&1 || useradd --system --gid sidecar --home-dir /nonexistent --shell /usr/sbin/nologin sidecar
-
-install -d -m 0755 /etc/sidecar
-if [[ ! -f /etc/sidecar/sidecar.env ]]; then
-  cat > /etc/sidecar/sidecar.env <<EOF
-# Settings for sidecar-web. Restart with: sudo systemctl restart sidecar-web
-SIDECAR_LOGOUT_URL=https://auth.$DOMAIN/logout
-EOF
-fi
-
-# ---------------------------------------------------------------------------
 step "Installing Authelia $AUTHELIA_VERSION"
 if [[ "$(/usr/local/bin/authelia --version 2>/dev/null || true)" != *"v$AUTHELIA_VERSION"* ]]; then
   tmp="$(mktemp -d)"
@@ -128,18 +115,9 @@ if [[ "$(/usr/local/bin/authelia --version 2>/dev/null || true)" != *"v$AUTHELIA
   install -m 0644 "$tmp/authelia.sysusers.conf" /usr/lib/sysusers.d/authelia.conf
   rm -rf "$tmp"
 fi
-systemd-sysusers /usr/lib/sysusers.d/authelia.conf
-install -d -m 0750 -o authelia -g authelia /etc/authelia /etc/authelia/secrets
-for s in session storage jwt; do
-  f="/etc/authelia/secrets/$s"
-  if [[ ! -s "$f" ]]; then
-    head -c 64 /dev/urandom | base64 -w0 | tr -d '/+=' > "$f"
-  fi
-  chown authelia:authelia "$f"; chmod 0600 "$f"
-done
-sed "s/__DOMAIN__/$DOMAIN/g" "$DEPLOY/authelia/configuration.yml.tmpl" > /etc/authelia/configuration.yml
-install -d /etc/systemd/system/authelia.service.d
-install -m 0644 "$DEPLOY/systemd/authelia-sidecar.conf" /etc/systemd/system/authelia.service.d/sidecar.conf
+
+step "Writing configuration"
+"$DEPLOY/sidecar-configure" --domain "$DOMAIN" --pi-ip "$PI_IP" --share "$DEPLOY"
 
 if [[ ! -s /etc/authelia/users.yml ]]; then
   step "Choose a password for Sidecar user '$SIGNIN_USER'"
@@ -164,8 +142,8 @@ users:
     groups: ['admins']
 EOF
 fi
-chown -R authelia:authelia /etc/authelia
-chmod 0640 /etc/authelia/configuration.yml /etc/authelia/users.yml
+chown authelia:authelia /etc/authelia/users.yml
+chmod 0640 /etc/authelia/users.yml
 
 sudo -u authelia env \
   AUTHELIA_SESSION_SECRET_FILE=/etc/authelia/secrets/session \
@@ -174,25 +152,7 @@ sudo -u authelia env \
   /usr/local/bin/authelia validate-config --config /etc/authelia/configuration.yml
 
 # ---------------------------------------------------------------------------
-step "Configuring Caddy"
-install -d -m 0755 /usr/local/share/sidecar/landing
-sed "s/__DOMAIN__/$DOMAIN/g" "$DEPLOY/caddy/landing.html.tmpl" > /usr/local/share/sidecar/landing/index.html
-sed -e "s/__DOMAIN__/$DOMAIN/g" -e "s/__PI_IP__/$PI_IP/g" "$DEPLOY/caddy/Caddyfile.tmpl" > /etc/caddy/Caddyfile.new
-caddy validate --config /etc/caddy/Caddyfile.new --adapter caddyfile
-mv /etc/caddy/Caddyfile.new /etc/caddy/Caddyfile
-
-# When the Pi shares its own connection (rpi-usb-gadget SHARED mode), NetworkManager's
-# dnsmasq is the host's DNS server on the USB link. Answer Sidecar's names locally there,
-# so the dashboard opens even when the host has no internet of its own.
-install -d /etc/NetworkManager/dnsmasq-shared.d
-echo "address=/$DOMAIN/$PI_IP" > /etc/NetworkManager/dnsmasq-shared.d/sidecar.conf
-
-# ---------------------------------------------------------------------------
 step "Starting services"
-install -m 0644 "$DEPLOY/systemd/sidecar-helper.service" /etc/systemd/system/
-install -m 0644 "$DEPLOY/systemd/sidecar-web.service" /etc/systemd/system/
-systemctl daemon-reload
-systemctl enable sidecar-helper sidecar-web authelia caddy
 systemctl restart sidecar-helper sidecar-web authelia caddy
 sleep 2
 for s in sidecar-helper sidecar-web authelia caddy; do

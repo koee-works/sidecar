@@ -17,6 +17,8 @@ RestartSec=2
 
 NoNewPrivileges=yes
 ProtectSystem=full
+# First-boot setup writes the first account to /etc/authelia/users.yml (only if absent).
+ReadWritePaths=-/etc/authelia
 ProtectHome=yes
 PrivateTmp=yes
 PrivateDevices=yes
