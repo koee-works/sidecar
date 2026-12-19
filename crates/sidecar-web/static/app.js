@@ -183,6 +183,26 @@ async function navigate() {
   cleanup = routes[name](main) || null;
 }
 
+// ------------------------------------------------------------------ theme
+
+/** Display theme: palette (from /assets/themes.json) and light/dark/system mode. */
+const theme = {
+  prefs: { palette: "sidecar", mode: "system" },
+  apply(p) {
+    this.prefs = p;
+    const root = document.documentElement;
+    if (p.palette && p.palette !== "sidecar") root.dataset.palette = p.palette; else delete root.dataset.palette;
+    if (p.mode === "light" || p.mode === "dark") root.dataset.theme = p.mode; else delete root.dataset.theme;
+    try { localStorage.setItem("sidecar.theme", JSON.stringify(p)); } catch { /* ignore */ }
+  },
+  async load() { this.apply(await api("GET", "/api/prefs")); },
+  async save(p) {
+    const before = this.prefs;
+    this.apply(p); // feel instant; roll back if the Sidecar refuses
+    try { this.apply(await api("PUT", "/api/prefs", p)); } catch (e) { this.apply(before); throw e; }
+  },
+};
+
 // ------------------------------------------------------------------ home
 
 const TS_STATE = {
@@ -820,6 +840,48 @@ function renderNetwork(main) {
 
 // ------------------------------------------------------------------ settings
 
+function appearanceCard() {
+  const box = h("div", {}, skeleton(2));
+  const card = h("section", { class: "card appearance", "aria-labelledby": "ap-title" },
+    h("div", { class: "card-head" }, h("h2", { id: "ap-title" }, icon("sun"), "Appearance")), box);
+  const err = h("p", { class: "error", role: "alert" });
+
+  async function pick(p) {
+    err.textContent = "";
+    try { await theme.save(p); draw(); } catch (e) { err.textContent = e.message; draw(); }
+  }
+
+  let themes = [];
+  function draw() {
+    const cur = theme.prefs;
+    const dark = cur.mode === "dark" || (cur.mode === "system" && matchMedia("(prefers-color-scheme: dark)").matches);
+    const modes = [["system", "Match computer", "monitor-smartphone"], ["light", "Light", "sun"], ["dark", "Dark", "moon"]];
+    box.replaceChildren(
+      h("div", { class: "field" }, h("div", { class: "label", id: "mode-label" }, "Mode"),
+        h("div", { class: "segmented", role: "group", "aria-labelledby": "mode-label" },
+          modes.map(([id, label, ic]) => h("button", {
+            type: "button", "aria-pressed": String(cur.mode === id),
+            onclick: () => pick({ ...cur, mode: id }),
+          }, icon(ic), label)))),
+      h("div", { class: "field" }, h("div", { class: "label", id: "theme-label" }, "Theme"),
+        h("div", { class: "theme-grid", role: "radiogroup", "aria-labelledby": "theme-label" },
+          themes.map((t) => {
+            const sw = h("span", { class: "theme-swatch", "aria-hidden": "true" },
+              (dark ? t.swatches.dark : t.swatches.light).map((c) => { const s = h("span"); s.style.background = c; return s; }));
+            return h("button", {
+              type: "button", class: "theme-option", role: "radio", "aria-checked": String(cur.palette === t.id),
+              onclick: () => pick({ ...cur, palette: t.id }),
+            }, sw, h("span", { class: "theme-name" }, t.label), cur.palette === t.id ? icon("check") : null);
+          }))),
+      err);
+  }
+
+  Promise.all([fetch("/assets/themes.json", { credentials: "same-origin" }).then((r) => r.json()), theme.load()])
+    .then(([list]) => { themes = list; draw(); })
+    .catch((e) => box.replaceChildren(errorBox(e)));
+  return card;
+}
+
 function renderSettings(main) {
   const vaultBox = h("div", {}, skeleton(2));
   const account = h("div", {}, skeleton(2));
@@ -829,7 +891,8 @@ function renderSettings(main) {
       h("section", { class: "card", "aria-labelledby": "v-title" },
         h("div", { class: "card-head" }, h("h2", { id: "v-title" }, "Vault")), vaultBox),
       h("section", { class: "card", "aria-labelledby": "a-title" },
-        h("div", { class: "card-head" }, h("h2", { id: "a-title" }, "Account")), account))));
+        h("div", { class: "card-head" }, h("h2", { id: "a-title" }, "Account")), account),
+      appearanceCard())));
 
   const drawVault = () => {
     const st = vault.state;
@@ -850,7 +913,7 @@ function renderSettings(main) {
   api("GET", "/api/me").then((me) => {
     account.replaceChildren(
       h("dl", { class: "facts" }, h("dt", {}, "Signed in as"), h("dd", {}, me.name || me.user || "Unknown")),
-      me.logout_url ? h("div", { class: "row" }, h("a", { class: "button ghost", href: me.logout_url }, "Sign out")) : null);
+      ...(me.logout_url ? [h("div", { class: "row" }, h("a", { class: "button ghost", href: me.logout_url }, "Sign out"))] : []));
     if (account.lastChild && me.logout_url) account.lastChild.style.marginTop = "16px";
   }).catch((e) => account.replaceChildren(errorBox(e)));
 
@@ -874,6 +937,7 @@ document.addEventListener("DOMContentLoaded", () => {
     await lockVault();
     navigate();
   });
+  theme.load().catch(() => { /* keep the cached theme */ });
   api("GET", "/api/me").then((me) => { $("#who").textContent = me.name || me.user || ""; }).catch(() => {});
   vault.refresh().catch(() => {});
   window.addEventListener("hashchange", navigate);

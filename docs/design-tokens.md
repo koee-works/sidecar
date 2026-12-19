@@ -7,7 +7,9 @@ token set, so new apps (notes, files, networking, host tools) look like one prod
 | --- | --- |
 | `design/tokens.json` | Source of truth. Edit this. |
 | `design/build_tokens.py` | Generates `tokens.css` and checks colour contrast (stdlib Python, no npm). |
-| `crates/sidecar-web/static/tokens.css` | Generated CSS custom properties, served at `/assets/tokens.css`. |
+| `crates/sidecar-web/static/tokens.css` | Generated CSS custom properties for every theme, served at `/assets/tokens.css`. |
+| `crates/sidecar-web/static/themes.json` | Generated theme list for the Settings picker and server validation. |
+| `crates/sidecar-web/static/theme.js` | Tiny head script that applies the saved theme before first paint. |
 | `crates/sidecar-web/static/sidecar.css` | Base element styles and shared components, served at `/assets/sidecar.css`. |
 | `design/icons.json` | The Lucide icons the app bundles (pinned version and checksum). |
 | `design/build_icons.py` | Builds `icons.svg` from that list (downloads the pinned package once; stdlib Python). |
@@ -78,8 +80,24 @@ Rules of thumb:
 
 ## Themes
 
-`tokens.css` follows the host's light or dark setting. A page can pin one with
-`<html data-theme="light">` or `data-theme="dark"` (for a future theme switch in settings).
+Two independent choices, both set on `<html>`:
+
+- **Mode**: follows the host's light or dark setting, or `data-theme="light"` / `"dark"` pins it.
+- **Palette**: the default Sidecar colours, or `data-palette="gruvbox"`, `"nord"` or
+  `"catppuccin"`. Each palette has a light and a dark variant.
+
+Users pick both in **Settings → Appearance**. The choice is saved on the Sidecar
+(`/api/prefs`, `prefs.json` in the data directory, outside the vault so it works while
+locked), so it follows them to the next computer. `theme.js` applies the cached copy before
+first paint so there is no flash.
+
+To add a palette, add an entry under `themes` in `tokens.json` that sets **every** semantic
+colour for light and dark, then run the build. It must pass the same contrast checks as the
+default; the build lists any pair that falls short. `themes.json` (ids, labels, swatches)
+is generated alongside `tokens.css`; the server only accepts palettes listed there.
+
+Palette credits: Gruvbox by Pavel Pertsev, Nord by Arctic Ice Studio, Catppuccin by the
+Catppuccin org, all MIT. A few colours are nudged darker or lighter to pass WCAG AA.
 
 ## Changing a token
 

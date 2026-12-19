@@ -175,6 +175,315 @@
   --sc-shadow-overlay: 0 12px 48px rgb(0 0 0 / 0.7);
 }
 
+/* Theme: Gruvbox. Retro warm colours from the Gruvbox palette by Pavel Pertsev (MIT) */
+:root[data-palette="gruvbox"] {
+  color-scheme: light;
+  --sc-color-bg: #f2e5bc;
+  --sc-color-surface: #fbf1c7;
+  --sc-color-surface-raised: #f9f5d7;
+  --sc-color-surface-sunken: #f2e5bc;
+  --sc-color-surface-hover: #ebdbb2;
+  --sc-color-surface-selected: #f2dbaf;
+  --sc-color-border: #d5c4a1;
+  --sc-color-border-subtle: #ebdbb2;
+  --sc-color-border-control: #8c7e6f;
+  --sc-color-text: #3c3836;
+  --sc-color-text-muted: #665c54;
+  --sc-color-text-disabled: #bdae93;
+  --sc-color-accent: #a83803;
+  --sc-color-accent-hover: #9d0006;
+  --sc-color-accent-fill: #af3a03;
+  --sc-color-accent-fill-hover: #9d0006;
+  --sc-color-accent-subtle: #f0d7ac;
+  --sc-color-on-accent: #fbf1c7;
+  --sc-color-focus-ring: #af3a03;
+  --sc-color-ok: #67630c;
+  --sc-color-ok-subtle: #e9e0ad;
+  --sc-color-warn: #84560b;
+  --sc-color-warn-subtle: #ebdcad;
+  --sc-color-bad: #9d0006;
+  --sc-color-bad-subtle: #eecfac;
+  --sc-color-on-bad: #fbf1c7;
+  --sc-color-info: #076678;
+  --sc-color-info-subtle: #d9debc;
+  --sc-color-neutral-dot: #7c6f64;
+  --sc-color-scrim: rgb(40 40 40 / 0.4);
+}
+@media (prefers-color-scheme: dark) {
+  :root[data-palette="gruvbox"]:not([data-theme="light"]) {
+    color-scheme: dark;
+    --sc-color-bg: #1d2021;
+    --sc-color-surface: #282828;
+    --sc-color-surface-raised: #3c3836;
+    --sc-color-surface-sunken: #1d2021;
+    --sc-color-surface-hover: #3c3836;
+    --sc-color-surface-selected: #423326;
+    --sc-color-border: #3c3836;
+    --sc-color-border-subtle: #32302f;
+    --sc-color-border-control: #7c6f64;
+    --sc-color-text: #ebdbb2;
+    --sc-color-text-muted: #aea18e;
+    --sc-color-text-disabled: #665c54;
+    --sc-color-accent: #fe8019;
+    --sc-color-accent-hover: #fabd2f;
+    --sc-color-accent-fill: #fe8019;
+    --sc-color-accent-fill-hover: #fabd2f;
+    --sc-color-accent-subtle: #463426;
+    --sc-color-on-accent: #1d2021;
+    --sc-color-focus-ring: #fe8019;
+    --sc-color-ok: #b8bb26;
+    --sc-color-ok-subtle: #3c3d28;
+    --sc-color-warn: #fabd2f;
+    --sc-color-warn-subtle: #453d29;
+    --sc-color-bad: #fb7060;
+    --sc-color-bad-subtle: #462d2a;
+    --sc-color-on-bad: #1d2021;
+    --sc-color-info: #88a99c;
+    --sc-color-info-subtle: #353a38;
+    --sc-color-neutral-dot: #928374;
+    --sc-color-scrim: rgb(0 0 0 / 0.6);
+}
+}
+:root[data-palette="gruvbox"][data-theme="dark"] {
+  color-scheme: dark;
+  --sc-color-bg: #1d2021;
+  --sc-color-surface: #282828;
+  --sc-color-surface-raised: #3c3836;
+  --sc-color-surface-sunken: #1d2021;
+  --sc-color-surface-hover: #3c3836;
+  --sc-color-surface-selected: #423326;
+  --sc-color-border: #3c3836;
+  --sc-color-border-subtle: #32302f;
+  --sc-color-border-control: #7c6f64;
+  --sc-color-text: #ebdbb2;
+  --sc-color-text-muted: #aea18e;
+  --sc-color-text-disabled: #665c54;
+  --sc-color-accent: #fe8019;
+  --sc-color-accent-hover: #fabd2f;
+  --sc-color-accent-fill: #fe8019;
+  --sc-color-accent-fill-hover: #fabd2f;
+  --sc-color-accent-subtle: #463426;
+  --sc-color-on-accent: #1d2021;
+  --sc-color-focus-ring: #fe8019;
+  --sc-color-ok: #b8bb26;
+  --sc-color-ok-subtle: #3c3d28;
+  --sc-color-warn: #fabd2f;
+  --sc-color-warn-subtle: #453d29;
+  --sc-color-bad: #fb7060;
+  --sc-color-bad-subtle: #462d2a;
+  --sc-color-on-bad: #1d2021;
+  --sc-color-info: #88a99c;
+  --sc-color-info-subtle: #353a38;
+  --sc-color-neutral-dot: #928374;
+  --sc-color-scrim: rgb(0 0 0 / 0.6);
+}
+
+/* Theme: Nord. Arctic blues from the Nord palette by Arctic Ice Studio (MIT) */
+:root[data-palette="nord"] {
+  color-scheme: light;
+  --sc-color-bg: #e5e9f0;
+  --sc-color-surface: #eceff4;
+  --sc-color-surface-raised: #f5f7fa;
+  --sc-color-surface-sunken: #e5e9f0;
+  --sc-color-surface-hover: #e5e9f0;
+  --sc-color-surface-selected: #d9dfe9;
+  --sc-color-border: #d8dee9;
+  --sc-color-border-subtle: #e5e9f0;
+  --sc-color-border-control: #76839b;
+  --sc-color-text: #2e3440;
+  --sc-color-text-muted: #4c566a;
+  --sc-color-text-disabled: #a3abb9;
+  --sc-color-accent: #436184;
+  --sc-color-accent-hover: #3b5a80;
+  --sc-color-accent-fill: #4c6d96;
+  --sc-color-accent-fill-hover: #3b5a80;
+  --sc-color-accent-subtle: #d6dde7;
+  --sc-color-on-accent: #ffffff;
+  --sc-color-focus-ring: #5e81ac;
+  --sc-color-ok: #4c6738;
+  --sc-color-ok-subtle: #d6ddda;
+  --sc-color-warn: #785b14;
+  --sc-color-warn-subtle: #dcdbd5;
+  --sc-color-bad: #9c404a;
+  --sc-color-bad-subtle: #e2d7dd;
+  --sc-color-on-bad: #ffffff;
+  --sc-color-info: #436184;
+  --sc-color-info-subtle: #d6dde7;
+  --sc-color-neutral-dot: #7b88a1;
+  --sc-color-scrim: rgb(46 52 64 / 0.4);
+}
+@media (prefers-color-scheme: dark) {
+  :root[data-palette="nord"]:not([data-theme="light"]) {
+    color-scheme: dark;
+    --sc-color-bg: #2e3440;
+    --sc-color-surface: #3b4252;
+    --sc-color-surface-raised: #434c5e;
+    --sc-color-surface-sunken: #2a2f3a;
+    --sc-color-surface-hover: #434c5e;
+    --sc-color-surface-selected: #445161;
+    --sc-color-border: #434c5e;
+    --sc-color-border-subtle: #434c5e;
+    --sc-color-border-control: #8691a8;
+    --sc-color-text: #eceff4;
+    --sc-color-text-muted: #c0c8d6;
+    --sc-color-text-disabled: #616e88;
+    --sc-color-accent: #a2cddb;
+    --sc-color-accent-hover: #8fbcbb;
+    --sc-color-accent-fill: #88c0d0;
+    --sc-color-accent-fill-hover: #8fbcbb;
+    --sc-color-accent-subtle: #465464;
+    --sc-color-on-accent: #2e3440;
+    --sc-color-focus-ring: #88c0d0;
+    --sc-color-ok: #b7cba5;
+    --sc-color-ok-subtle: #4a535a;
+    --sc-color-warn: #ebcb8b;
+    --sc-color-warn-subtle: #54555a;
+    --sc-color-bad: #ebb1b7;
+    --sc-color-bad-subtle: #524c5a;
+    --sc-color-on-bad: #2e3440;
+    --sc-color-info: #aec3d7;
+    --sc-color-info-subtle: #454f62;
+    --sc-color-neutral-dot: #9099ae;
+    --sc-color-scrim: rgb(0 0 0 / 0.55);
+}
+}
+:root[data-palette="nord"][data-theme="dark"] {
+  color-scheme: dark;
+  --sc-color-bg: #2e3440;
+  --sc-color-surface: #3b4252;
+  --sc-color-surface-raised: #434c5e;
+  --sc-color-surface-sunken: #2a2f3a;
+  --sc-color-surface-hover: #434c5e;
+  --sc-color-surface-selected: #445161;
+  --sc-color-border: #434c5e;
+  --sc-color-border-subtle: #434c5e;
+  --sc-color-border-control: #8691a8;
+  --sc-color-text: #eceff4;
+  --sc-color-text-muted: #c0c8d6;
+  --sc-color-text-disabled: #616e88;
+  --sc-color-accent: #a2cddb;
+  --sc-color-accent-hover: #8fbcbb;
+  --sc-color-accent-fill: #88c0d0;
+  --sc-color-accent-fill-hover: #8fbcbb;
+  --sc-color-accent-subtle: #465464;
+  --sc-color-on-accent: #2e3440;
+  --sc-color-focus-ring: #88c0d0;
+  --sc-color-ok: #b7cba5;
+  --sc-color-ok-subtle: #4a535a;
+  --sc-color-warn: #ebcb8b;
+  --sc-color-warn-subtle: #54555a;
+  --sc-color-bad: #ebb1b7;
+  --sc-color-bad-subtle: #524c5a;
+  --sc-color-on-bad: #2e3440;
+  --sc-color-info: #aec3d7;
+  --sc-color-info-subtle: #454f62;
+  --sc-color-neutral-dot: #9099ae;
+  --sc-color-scrim: rgb(0 0 0 / 0.55);
+}
+
+/* Theme: Catppuccin. Pastel Latte and Mocha flavours from Catppuccin (MIT) */
+:root[data-palette="catppuccin"] {
+  color-scheme: light;
+  --sc-color-bg: #e6e9ef;
+  --sc-color-surface: #eff1f5;
+  --sc-color-surface-raised: #f7f8fa;
+  --sc-color-surface-sunken: #e6e9ef;
+  --sc-color-surface-hover: #e6e9ef;
+  --sc-color-surface-selected: #e3dbf4;
+  --sc-color-border: #ccd0da;
+  --sc-color-border-subtle: #dce0e8;
+  --sc-color-border-control: #7c7f93;
+  --sc-color-text: #4c4f69;
+  --sc-color-text-muted: #5c5f77;
+  --sc-color-text-disabled: #acb0be;
+  --sc-color-accent: #7933d3;
+  --sc-color-accent-hover: #7027d6;
+  --sc-color-accent-fill: #8839ef;
+  --sc-color-accent-fill-hover: #7027d6;
+  --sc-color-accent-subtle: #e1d7f4;
+  --sc-color-on-accent: #ffffff;
+  --sc-color-focus-ring: #8839ef;
+  --sc-color-ok: #296c1c;
+  --sc-color-ok-subtle: #d4e0d7;
+  --sc-color-warn: #89540b;
+  --sc-color-warn-subtle: #e2dcd4;
+  --sc-color-bad: #ba0c33;
+  --sc-color-bad-subtle: #ebd1db;
+  --sc-color-on-bad: #ffffff;
+  --sc-color-info: #1a56d0;
+  --sc-color-info-subtle: #d2def5;
+  --sc-color-neutral-dot: #7c7f93;
+  --sc-color-scrim: rgb(76 79 105 / 0.4);
+}
+@media (prefers-color-scheme: dark) {
+  :root[data-palette="catppuccin"]:not([data-theme="light"]) {
+    color-scheme: dark;
+    --sc-color-bg: #181825;
+    --sc-color-surface: #1e1e2e;
+    --sc-color-surface-raised: #313244;
+    --sc-color-surface-sunken: #11111b;
+    --sc-color-surface-hover: #313244;
+    --sc-color-surface-selected: #332e46;
+    --sc-color-border: #313244;
+    --sc-color-border-subtle: #2a2a3c;
+    --sc-color-border-control: #7f849c;
+    --sc-color-text: #cdd6f4;
+    --sc-color-text-muted: #a6adc8;
+    --sc-color-text-disabled: #585b70;
+    --sc-color-accent: #cba6f7;
+    --sc-color-accent-hover: #b4befe;
+    --sc-color-accent-fill: #cba6f7;
+    --sc-color-accent-fill-hover: #b4befe;
+    --sc-color-accent-subtle: #36314a;
+    --sc-color-on-accent: #1e1e2e;
+    --sc-color-focus-ring: #cba6f7;
+    --sc-color-ok: #a6e3a1;
+    --sc-color-ok-subtle: #313a3e;
+    --sc-color-warn: #f9e2af;
+    --sc-color-warn-subtle: #3d3940;
+    --sc-color-bad: #f38ba8;
+    --sc-color-bad-subtle: #3c2d3f;
+    --sc-color-on-bad: #1e1e2e;
+    --sc-color-info: #89b4fa;
+    --sc-color-info-subtle: #2d334b;
+    --sc-color-neutral-dot: #7f849c;
+    --sc-color-scrim: rgb(0 0 0 / 0.6);
+}
+}
+:root[data-palette="catppuccin"][data-theme="dark"] {
+  color-scheme: dark;
+  --sc-color-bg: #181825;
+  --sc-color-surface: #1e1e2e;
+  --sc-color-surface-raised: #313244;
+  --sc-color-surface-sunken: #11111b;
+  --sc-color-surface-hover: #313244;
+  --sc-color-surface-selected: #332e46;
+  --sc-color-border: #313244;
+  --sc-color-border-subtle: #2a2a3c;
+  --sc-color-border-control: #7f849c;
+  --sc-color-text: #cdd6f4;
+  --sc-color-text-muted: #a6adc8;
+  --sc-color-text-disabled: #585b70;
+  --sc-color-accent: #cba6f7;
+  --sc-color-accent-hover: #b4befe;
+  --sc-color-accent-fill: #cba6f7;
+  --sc-color-accent-fill-hover: #b4befe;
+  --sc-color-accent-subtle: #36314a;
+  --sc-color-on-accent: #1e1e2e;
+  --sc-color-focus-ring: #cba6f7;
+  --sc-color-ok: #a6e3a1;
+  --sc-color-ok-subtle: #313a3e;
+  --sc-color-warn: #f9e2af;
+  --sc-color-warn-subtle: #3d3940;
+  --sc-color-bad: #f38ba8;
+  --sc-color-bad-subtle: #3c2d3f;
+  --sc-color-on-bad: #1e1e2e;
+  --sc-color-info: #89b4fa;
+  --sc-color-info-subtle: #2d334b;
+  --sc-color-neutral-dot: #7f849c;
+  --sc-color-scrim: rgb(0 0 0 / 0.6);
+}
+
 @media (prefers-reduced-motion: reduce) {
   :root {
     --sc-motion-duration-fast: 0ms;

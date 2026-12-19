@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Build crates/sidecar-web/static/tokens.css from design/tokens.json.
 
-    python3 design/build_tokens.py          # regenerate tokens.css
+    python3 design/build_tokens.py          # regenerate tokens.css and themes.json
     python3 design/build_tokens.py --check  # CI: fail if tokens.css is stale or contrast fails
 
 Standard library only, so it runs anywhere Python 3.8+ does (including the Pi).
@@ -16,6 +16,8 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 SRC = ROOT / "design" / "tokens.json"
 OUT = ROOT / "crates" / "sidecar-web" / "static" / "tokens.css"
+THEMES_OUT = ROOT / "crates" / "sidecar-web" / "static" / "themes.json"
+DEFAULT_THEME = "sidecar"
 PREFIX = "sc"
 
 # (foreground, background, minimum ratio). 4.5 = body text, 3 = UI parts and focus rings.
@@ -85,10 +87,25 @@ def ratio(a, b):
     return (hi + 0.05) / (lo + 0.05)
 
 
+def check_contrast(name, colors, failures):
+    for fg, bg, need in CONTRAST:
+        for theme in ("light", "dark"):
+            got = ratio(colors[theme][fg], colors[theme][bg])
+            if got < need:
+                failures.append(f"  {name} {theme}: {fg} on {bg} is {got:.2f}:1, needs {need}:1")
+
+
+def block(selector, lines, indent=""):
+    body = "\n".join(indent + l for l in lines)
+    return f"{indent[:-2] if indent else ''}{selector} {{\n{body}\n{indent[:-2] if indent else ''}}}"
+
+
 def build():
     data = json.loads(SRC.read_text())
     palette = data.pop("palette")
     breakpoints = data.pop("breakpoint")
+    themes = {k: v for k, v in data.pop("themes").items() if not k.startswith("$")}
+    default_label = data.pop("label")
     static, light, dark = [], [], []
     colors = {"light": {}, "dark": {}}
     for path, leaf in flatten(data):
@@ -102,18 +119,40 @@ def build():
             static.append(f"  {var(path)}: {resolve(palette, leaf)};")
 
     failures = []
-    for fg, bg, need in CONTRAST:
-        for theme in ("light", "dark"):
-            got = ratio(colors[theme][fg], colors[theme][bg])
-            if got < need:
-                failures.append(f"  {theme}: {fg} on {bg} is {got:.2f}:1, needs {need}:1")
+    check_contrast(DEFAULT_THEME, colors, failures)
+    color_keys = list(colors["light"])
+    theme_css, manifest = [], [{"id": DEFAULT_THEME, "label": default_label,
+                                "swatches": swatches(colors)}]
+    for tid, theme in themes.items():
+        if not re.fullmatch(r"[a-z0-9-]{1,32}", tid) or tid == DEFAULT_THEME:
+            sys.exit(f"tokens.json: bad theme id {tid!r}")
+        tcolors = {"light": {}, "dark": {}}
+        for key, val in theme["color"].items():
+            if key.startswith("$"):
+                continue
+            tcolors["light"][key] = resolve(palette, val["light"])
+            tcolors["dark"][key] = resolve(palette, val["dark"])
+        missing = set(color_keys) ^ set(tcolors["light"])
+        if missing:
+            sys.exit(f"tokens.json: theme {tid} must set exactly the base colours; differs on {sorted(missing)}")
+        check_contrast(tid, tcolors, failures)
+        lines = {m: [f"  {var(('color', k))}: {tcolors[m][k]};" for k in color_keys] for m in ("light", "dark")}
+        sel = f':root[data-palette="{tid}"]'
+        theme_css.append(
+            f"/* Theme: {theme['label']}. {theme.get('$description', '')} */\n"
+            + block(sel, ["  color-scheme: light;"] + lines["light"]) + "\n"
+            + "@media (prefers-color-scheme: dark) {\n"
+            + block(f'  {sel}:not([data-theme="light"])', ["  color-scheme: dark;"] + lines["dark"], "  ") + "\n}\n"
+            + block(f'{sel}[data-theme="dark"]', ["  color-scheme: dark;"] + lines["dark"])
+        )
+        manifest.append({"id": tid, "label": theme["label"], "swatches": swatches(tcolors)})
     if failures:
         sys.exit("Contrast check failed:\n" + "\n".join(failures))
 
     bp = ", ".join(f"{k} {v}" for k, v in breakpoints.items() if not k.startswith("$"))
     durations = [line.split(":")[0].strip() for line in static if "-motion-duration-" in line]
     nl = "\n"
-    return f"""/* Sidecar design tokens. GENERATED from design/tokens.json by design/build_tokens.py.
+    css = f"""/* Sidecar design tokens. GENERATED from design/tokens.json by design/build_tokens.py.
    Do not edit by hand: change tokens.json and run `python3 design/build_tokens.py`.
    Breakpoints (use as literals in @media): {bp}. */
 
@@ -135,23 +174,33 @@ def build():
 {nl.join(dark)}
 }}
 
+{nl.join(t + nl for t in theme_css)}
 @media (prefers-reduced-motion: reduce) {{
   :root {{
 {nl.join(f"    {d}: 0ms;" for d in durations)}
   }}
 }}
 """
+    return css, json.dumps(manifest, indent=2) + "\n"
+
+
+def swatches(colors):
+    pick = ("bg", "surface", "accent", "text")
+    return {m: [colors[m][k] for k in pick] for m in ("light", "dark")}
 
 
 def main():
-    css = build()
+    css, manifest = build()
+    outputs = ((OUT, css), (THEMES_OUT, manifest))
     if "--check" in sys.argv:
-        if not OUT.exists() or OUT.read_text() != css:
-            sys.exit(f"{OUT.relative_to(ROOT)} is out of date: run python3 design/build_tokens.py")
-        print("tokens.css is up to date and every contrast pair passes")
+        for path, text in outputs:
+            if not path.exists() or path.read_text() != text:
+                sys.exit(f"{path.relative_to(ROOT)} is out of date: run python3 design/build_tokens.py")
+        print("tokens.css and themes.json are up to date and every contrast pair passes in every theme")
         return
-    OUT.write_text(css)
-    print(f"wrote {OUT.relative_to(ROOT)}")
+    for path, text in outputs:
+        path.write_text(text)
+        print(f"wrote {path.relative_to(ROOT)}")
 
 
 if __name__ == "__main__":

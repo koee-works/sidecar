@@ -30,10 +30,13 @@
 <main>
   <div class="top">
     <h1 style="font-size: var(--sc-font-size-2xl)">Sidecar design tokens</h1>
-    <div class="row" role="group" aria-label="Theme">
+    <div class="row">
+    <select id="palette" class="sc-input" aria-label="Theme" style="width:auto"></select>
+    <div class="row" role="group" aria-label="Mode">
       <button class="sc-btn" type="button" data-set="">System</button>
       <button class="sc-btn" type="button" data-set="light">Light</button>
       <button class="sc-btn" type="button" data-set="dark">Dark</button>
+    </div>
     </div>
   </div>
 
@@ -137,8 +140,20 @@ for (const b of document.querySelectorAll("[data-set]")) b.addEventListener("cli
   else delete document.documentElement.dataset.theme;
   paint();
 });
-const q = new URLSearchParams(location.search).get("theme");
+const params = new URLSearchParams(location.search);
+const q = params.get("theme");
 if (q) document.documentElement.dataset.theme = q;
+const sel = document.getElementById("palette");
+fetch("../crates/sidecar-web/static/themes.json").then((r) => r.json()).then((list) => {
+  for (const t of list) { const o = document.createElement("option"); o.value = t.id; o.textContent = t.label; sel.append(o); }
+  sel.value = params.get("palette") || "sidecar";
+  sel.dispatchEvent(new Event("change"));
+});
+sel.addEventListener("change", () => {
+  if (sel.value === "sidecar") delete document.documentElement.dataset.palette;
+  else document.documentElement.dataset.palette = sel.value;
+  paint();
+});
 paint();
 </script>
 </body>

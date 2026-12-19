@@ -8,6 +8,7 @@
 mod api;
 mod helper;
 mod notes;
+mod prefs;
 mod security;
 mod vault;
 
@@ -18,6 +19,7 @@ use std::time::Duration;
 
 use anyhow::{Context, Result};
 
+use crate::prefs::PrefsStore;
 use crate::vault::{KdfParams, Vault};
 
 pub struct AppState {
@@ -25,6 +27,7 @@ pub struct AppState {
     pub logout_url: Option<String>,
     pub require_remote_user: bool,
     pub vault: Vault,
+    pub prefs: PrefsStore,
 }
 
 #[tokio::main]
@@ -55,6 +58,7 @@ async fn main() -> Result<()> {
             KdfParams::default(),
             Duration::from_secs(idle_minutes.max(1) * 60),
         ),
+        prefs: PrefsStore::new(data_dir.join("prefs.json")),
     });
     if !state.require_remote_user {
         tracing::warn!("SIDECAR_REQUIRE_REMOTE_USER=0: requests without a signed-in user are allowed (development only)");
