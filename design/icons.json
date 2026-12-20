@@ -61,6 +61,25 @@
     "bluetooth",
     "radio-tower",
     "life-buoy",
-    "smartphone"
+    "smartphone",
+    "heading-1",
+    "heading-2",
+    "heading-3",
+    "bold",
+    "italic",
+    "strikethrough",
+    "code",
+    "link",
+    "list",
+    "list-ordered",
+    "list-todo",
+    "text-quote",
+    "square-code",
+    "table",
+    "minus",
+    "pencil",
+    "eye",
+    "columns-2",
+    "trash-2"
   ]
 }
