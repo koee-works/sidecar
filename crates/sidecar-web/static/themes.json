@@ -4,16 +4,16 @@
     "label": "Sidecar",
     "swatches": {
       "light": [
-        "#f4f5f6",
+        "#f9f9fb",
         "#ffffff",
-        "#005fe0",
-        "#1c1e21"
+        "#3a5bc7",
+        "#1c2024"
       ],
       "dark": [
-        "#131416",
-        "#1c1e21",
-        "#4797ff",
-        "#f9fafa"
+        "#111113",
+        "#18191b",
+        "#9eb1ff",
+        "#edeef0"
       ]
     }
   },

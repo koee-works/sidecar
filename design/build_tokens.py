@@ -23,13 +23,14 @@ PREFIX = "sc"
 # (foreground, background, minimum ratio). 4.5 = body text, 3 = UI parts and focus rings.
 CONTRAST = [
     *[("text", bg, 4.5) for bg in ("bg", "surface", "surface-raised", "surface-sunken", "surface-hover", "surface-selected")],
-    *[("text-muted", bg, 4.5) for bg in ("bg", "surface", "surface-raised", "surface-sunken", "surface-hover")],
-    *[("accent", bg, 4.5) for bg in ("bg", "surface", "surface-sunken", "accent-subtle")],
+    *[("text", bg, 4.5) for bg in ("surface-field", "surface-active")],
+    *[("text-muted", bg, 4.5) for bg in ("bg", "surface", "surface-raised", "surface-sunken", "surface-field", "surface-hover")],
+    *[("accent", bg, 4.5) for bg in ("bg", "surface", "surface-sunken", "accent-subtle", "accent-subtle-hover")],
     ("on-accent", "accent-fill", 4.5),
     ("on-accent", "accent-fill-hover", 4.5),
     *[(s, bg, 4.5) for s in ("ok", "warn", "bad", "info") for bg in ("bg", "surface", f"{s}-subtle")],
     ("on-bad", "bad", 4.5),
-    *[("border-control", bg, 3) for bg in ("bg", "surface", "surface-sunken")],
+    *[("border-control", bg, 3) for bg in ("bg", "surface", "surface-sunken", "surface-field")],
     *[("focus-ring", bg, 3) for bg in ("bg", "surface", "surface-sunken")],
     *[("neutral-dot", bg, 3) for bg in ("surface", "surface-raised")],
     *[("accent", "surface-selected", 4.5), ("text", "surface-selected", 4.5)],

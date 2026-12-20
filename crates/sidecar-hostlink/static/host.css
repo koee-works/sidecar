@@ -1,11 +1,14 @@
+/* Standalone page (served to the host without the dashboard's assets). Colours are the
+   Sidecar default theme's Radix steps (slate + indigo); design/lint_ui.py checks that
+   every colour here is one of them. Sizes follow the Radix Themes scales in px. */
 :root {
   color-scheme: light dark;
-  --bg: #f6f6f4; --surface: #ffffff; --text: #1c1c1a; --muted: #6b6b66;
-  --border: #e2e2dd; --accent: #2f6f5e; --ok: #2f7d4f; --warn: #a15c00; --bad: #b3261e;
+  --bg: #f9f9fb; --surface: #ffffff; --text: #1c2024; --muted: #60646c;
+  --border: #d9d9e0; --accent: #3a5bc7; --ok: #207650; --warn: #9b5c06; --bad: #ce2c31;
 }
 @media (prefers-color-scheme: dark) {
-  :root { --bg: #151514; --surface: #1e1e1c; --text: #ececea; --muted: #9a9a94;
-          --border: #2f2f2c; --accent: #7cc4ad; --ok: #6cc28f; --warn: #e0a24a; --bad: #f08a80; }
+  :root { --bg: #111113; --surface: #18191b; --text: #edeef0; --muted: #b0b4ba;
+          --border: #363a3f; --accent: #9eb1ff; --ok: #3dd68c; --warn: #ffca16; --bad: #ff9592; }
 }
 * { box-sizing: border-box; }
 body { margin: 0; background: var(--bg); color: var(--text);

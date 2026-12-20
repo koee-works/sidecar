@@ -226,7 +226,7 @@ export function renderNetwork(main) {
   // ---- access and safety settings (each change is confirmed or rolled back)
   function settingsToggles(st, ks) {
     const toggle = (key, id, label, hint, checked) => {
-      const box = h("input", { type: "checkbox", id, checked: checked ? true : null });
+      const box = h("input", { type: "checkbox", role: "switch", class: "sc-switch", id, checked: checked ? true : null });
       box.addEventListener("change", async () => {
         const want = box.checked;
         box.disabled = true;
@@ -530,7 +530,7 @@ export function renderNetwork(main) {
       loadTs(); loadConns();
     });
     const row = h("div", { class: "row" }, btn);
-    row.style.margin = "12px 0 4px";
+    row.style.margin = "var(--sc-space-3) 0 var(--sc-space-1)";
     return h("div", {}, row, headscaleForm());
   }
 

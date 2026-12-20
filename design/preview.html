@@ -3,42 +3,42 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Sidecar design tokens</title>
+<title>Sidecar design system (Radix)</title>
 <!-- View it served, so the icon sprite loads: `python3 -m http.server -d . 8000` from the repo root, then
      open http://localhost:8000/design/preview.html. It reads the real stylesheets and sprite. -->
 <link rel="stylesheet" href="../crates/sidecar-web/static/tokens.css">
 <link rel="stylesheet" href="../crates/sidecar-web/static/sidecar.css">
 <style>
-  main { max-width: var(--sc-size-content-max); margin: 0 auto; padding: var(--sc-space-6); display: grid; gap: var(--sc-space-6); }
+  main { max-width: var(--sc-size-content-max); margin: 0 auto; padding: var(--sc-space-5); display: grid; gap: var(--sc-space-5); }
   .top { display: flex; justify-content: space-between; align-items: center; gap: var(--sc-space-4); }
   .grid { display: grid; gap: var(--sc-space-3); grid-template-columns: repeat(auto-fill, minmax(10rem, 1fr)); }
-  .swatch { border: var(--sc-border-width-thin) solid var(--sc-color-border); border-radius: var(--sc-radius-md); overflow: hidden; font-size: var(--sc-font-size-sm); }
+  .swatch { border: var(--sc-border-width-thin) solid var(--sc-color-border); border-radius: var(--sc-radius-4); overflow: hidden; font-size: var(--sc-font-size-1); }
   .swatch div:first-child { height: 3rem; }
-  .swatch div:last-child { padding: var(--sc-space-2); background: var(--sc-color-surface); font-family: var(--sc-font-family-mono); font-size: var(--sc-font-size-xs); }
+  .swatch div:last-child { padding: var(--sc-space-2); background: var(--sc-color-surface); font-family: var(--sc-font-family-mono); font-size: var(--sc-font-size-1); }
   .row { display: flex; flex-wrap: wrap; gap: var(--sc-space-3); align-items: center; }
-  .space { display: flex; align-items: center; gap: var(--sc-space-3); font-family: var(--sc-font-family-mono); font-size: var(--sc-font-size-xs); }
+  .space { display: flex; align-items: center; gap: var(--sc-space-3); font-family: var(--sc-font-family-mono); font-size: var(--sc-font-size-1); }
   .space span:first-child { width: 5rem; }
-  .space i { display: block; height: var(--sc-space-3); background: var(--sc-color-accent); border-radius: 2px; }
-  .radius { width: 4rem; height: 3rem; border: var(--sc-border-width-thick) solid var(--sc-color-accent); background: var(--sc-color-accent-subtle); display: grid; place-items: center; font-size: var(--sc-font-size-xs); }
+  .space i { display: block; height: var(--sc-space-3); background: var(--sc-color-accent-fill); border-radius: var(--sc-radius-1); }
+  .radius { width: 4rem; height: 3rem; border: var(--sc-border-width-thin) solid var(--sc-color-accent); background: var(--sc-color-accent-subtle); color: var(--sc-color-accent); display: grid; place-items: center; font-size: var(--sc-font-size-1); }
   .icons { display: grid; gap: var(--sc-space-2); grid-template-columns: repeat(auto-fill, minmax(9rem, 1fr)); }
-  .ic { display: flex; align-items: center; gap: var(--sc-space-2); font-size: var(--sc-font-size-sm); color: var(--sc-color-text-muted); }
+  .ic { display: flex; align-items: center; gap: var(--sc-space-2); font-size: var(--sc-font-size-1); color: var(--sc-color-text-muted); }
   .ic .sc-icon { color: var(--sc-color-text); }
-  .float { background: var(--sc-color-surface-raised); padding: var(--sc-space-4); border-radius: var(--sc-radius-lg); }
+  .float { background: var(--sc-color-surface-raised); padding: var(--sc-space-4); border-radius: var(--sc-radius-5); }
 </style>
 </head>
 <body>
 <main>
   <div class="top">
-    <h1 style="font-size: var(--sc-font-size-2xl)">Sidecar design tokens</h1>
+    <h1 style="font-size: var(--sc-font-size-6)">Sidecar design system · Radix</h1>
     <div class="row">
     <select id="palette" class="sc-input" aria-label="Theme" style="width:auto"></select>
     <select id="density" class="sc-input" aria-label="Density" style="width:auto">
       <option value="dense">Dense</option><option value="standard" selected>Standard</option><option value="comfy">Comfy</option>
     </select>
     <div class="row" role="group" aria-label="Mode">
-      <button class="sc-btn" type="button" data-set="">System</button>
-      <button class="sc-btn" type="button" data-set="light">Light</button>
-      <button class="sc-btn" type="button" data-set="dark">Dark</button>
+      <button class="sc-btn sc-btn--soft sc-btn--gray" type="button" data-set="">System</button>
+      <button class="sc-btn sc-btn--soft sc-btn--gray" type="button" data-set="light">Light</button>
+      <button class="sc-btn sc-btn--soft sc-btn--gray" type="button" data-set="dark">Dark</button>
     </div>
     </div>
   </div>
@@ -49,51 +49,99 @@
   </section>
 
   <section class="sc-card">
-    <div class="sc-card-header"><h2>Type roles</h2><span class="sc-meta">--sc-type-* · .sc-text-*</span></div>
-    <p class="sc-text-display" style="margin:0">Display · 32 · big numbers</p>
-    <p class="sc-text-title" style="margin:0">Title · 22 · page titles</p>
-    <p class="sc-text-heading" style="margin:0">Heading · 17 · section and status values</p>
-    <p class="sc-text-subheading" style="margin:0">Subheading · 14 · card titles</p>
-    <p class="sc-text-stat" style="margin:0">Stat · 24 · metrics 1,284</p>
-    <p class="sc-text-body" style="margin:0">Body · 14 · notes, settings, paragraphs</p>
-    <p class="sc-text-body-sm" style="margin:0">Body small · 13 · rows, details</p>
-    <p class="sc-text-label" style="margin:0">Label · 13 · buttons, field labels, nav</p>
-    <p class="sc-text-caption" style="margin:0">Caption · 12 · metadata, hints</p>
-    <p class="sc-text-overline" style="margin:0">Overline · 11 · section labels</p>
-    <p style="margin-top: var(--sc-space-3)"><code>mono · 100.64.0.7 · sidecar.local</code></p>
+    <div class="sc-card-header"><h2>Type roles</h2><span class="sc-meta">Radix Themes font-size-1..9 · --sc-type-* · .sc-text-*</span></div>
+    <p class="sc-text-display" style="margin:0">Display · size 7 · 28/36 bold</p>
+    <p class="sc-text-title" style="margin:0">Title · size 6 · 24/30 bold · page titles</p>
+    <p class="sc-text-heading" style="margin:0">Heading · size 4 · 18/26 bold</p>
+    <p class="sc-text-subheading" style="margin:0">Subheading · size 3 · 16/24 bold · card titles</p>
+    <p class="sc-text-stat" style="margin:0">Stat · size 6 · 1,284</p>
+    <p class="sc-text-body" style="margin:0">Body · size 2 · 14/20 · rows, settings, paragraphs</p>
+    <p class="sc-text-label" style="margin:0">Label · size 2 medium · buttons, field labels, nav</p>
+    <p class="sc-text-caption" style="margin:0">Caption · size 1 · 12/16 · metadata, hints</p>
+    <p style="margin-top: var(--sc-space-3)"><code>Code · 95% · 100.64.0.7</code> · press <kbd>Ctrl</kbd> <kbd>K</kbd></p>
   </section>
 
   <section class="sc-card">
-    <div class="sc-card-header"><h2>Components</h2><span class="sc-meta">sidecar.css</span></div>
-    <div class="row" style="margin-bottom: var(--sc-space-4)">
-      <button class="sc-btn sc-btn--primary" type="button"><svg class="sc-icon"><use href="../crates/sidecar-web/static/icons.svg#house"/></svg>Connect to home</button>
-      <button class="sc-btn" type="button"><svg class="sc-icon"><use href="../crates/sidecar-web/static/icons.svg#refresh-cw"/></svg>Scan again</button>
-      <button class="sc-btn sc-btn--outline" type="button">Outline</button>
-      <button class="sc-btn sc-btn--icon" type="button" aria-label="More"><svg class="sc-icon"><use href="../crates/sidecar-web/static/icons.svg#ellipsis"/></svg></button>
-      <button class="sc-btn sc-btn--quiet" type="button">Cancel</button>
-      <button class="sc-btn sc-btn--danger" type="button">Forget network</button>
-      <button class="sc-btn" type="button" disabled>Disabled</button>
+    <div class="sc-card-header"><h2>Button</h2><span class="sc-meta">Radix Button · .sc-btn --solid --soft --surface --outline --ghost · --gray --red · --1 --2 --3</span></div>
+    <div class="row" style="margin-bottom: var(--sc-space-3)">
+      <button class="sc-btn sc-btn--solid" type="button"><svg class="sc-icon"><use href="../crates/sidecar-web/static/icons.svg#refresh-cw"/></svg>Solid</button>
+      <button class="sc-btn sc-btn--soft" type="button"><svg class="sc-icon"><use href="../crates/sidecar-web/static/icons.svg#refresh-cw"/></svg>Soft</button>
+      <button class="sc-btn sc-btn--surface" type="button"><svg class="sc-icon"><use href="../crates/sidecar-web/static/icons.svg#refresh-cw"/></svg>Surface</button>
+      <button class="sc-btn sc-btn--outline" type="button"><svg class="sc-icon"><use href="../crates/sidecar-web/static/icons.svg#refresh-cw"/></svg>Outline</button>
+      <button class="sc-btn sc-btn--ghost" type="button"><svg class="sc-icon"><use href="../crates/sidecar-web/static/icons.svg#refresh-cw"/></svg>Ghost</button>
     </div>
-    <div class="row" style="margin-bottom: var(--sc-space-4)">
-      <span class="sc-tag">Default</span><span class="sc-tag sc-tag--accent">Pinned</span>
-      <span class="sc-tag sc-tag--ok">Connected</span><span class="sc-tag sc-tag--warn">Needs sign-in</span>
-      <span class="sc-tag sc-tag--bad">Offline</span><span class="sc-tag sc-tag--info">On host</span>
+    <div class="row" style="margin-bottom: var(--sc-space-3)">
+      <button class="sc-btn sc-btn--solid sc-btn--gray" type="button"><svg class="sc-icon"><use href="../crates/sidecar-web/static/icons.svg#refresh-cw"/></svg>Solid</button>
+      <button class="sc-btn sc-btn--soft sc-btn--gray" type="button"><svg class="sc-icon"><use href="../crates/sidecar-web/static/icons.svg#refresh-cw"/></svg>Soft</button>
+      <button class="sc-btn sc-btn--surface sc-btn--gray" type="button"><svg class="sc-icon"><use href="../crates/sidecar-web/static/icons.svg#refresh-cw"/></svg>Surface</button>
+      <button class="sc-btn sc-btn--outline sc-btn--gray" type="button"><svg class="sc-icon"><use href="../crates/sidecar-web/static/icons.svg#refresh-cw"/></svg>Outline</button>
+      <button class="sc-btn sc-btn--ghost sc-btn--gray" type="button"><svg class="sc-icon"><use href="../crates/sidecar-web/static/icons.svg#refresh-cw"/></svg>Ghost</button>
+    </div>
+    <div class="row" style="margin-bottom: var(--sc-space-3)">
+      <button class="sc-btn sc-btn--solid sc-btn--red" type="button"><svg class="sc-icon"><use href="../crates/sidecar-web/static/icons.svg#refresh-cw"/></svg>Solid</button>
+      <button class="sc-btn sc-btn--soft sc-btn--red" type="button"><svg class="sc-icon"><use href="../crates/sidecar-web/static/icons.svg#refresh-cw"/></svg>Soft</button>
+      <button class="sc-btn sc-btn--surface sc-btn--red" type="button"><svg class="sc-icon"><use href="../crates/sidecar-web/static/icons.svg#refresh-cw"/></svg>Surface</button>
+      <button class="sc-btn sc-btn--outline sc-btn--red" type="button"><svg class="sc-icon"><use href="../crates/sidecar-web/static/icons.svg#refresh-cw"/></svg>Outline</button>
+      <button class="sc-btn sc-btn--ghost sc-btn--red" type="button"><svg class="sc-icon"><use href="../crates/sidecar-web/static/icons.svg#refresh-cw"/></svg>Ghost</button>
+    </div>
+    <div class="row" style="margin-bottom: var(--sc-space-3)">
+      <button class="sc-btn sc-btn--1" type="button">Size 1</button>
+      <button class="sc-btn" type="button">Size 2</button>
+      <button class="sc-btn sc-btn--3" type="button">Size 3</button>
+      <button class="sc-btn sc-btn--icon sc-btn--1" type="button" aria-label="More"><svg class="sc-icon"><use href="../crates/sidecar-web/static/icons.svg#ellipsis"/></svg></button>
+      <button class="sc-btn sc-btn--icon" type="button" aria-label="More"><svg class="sc-icon"><use href="../crates/sidecar-web/static/icons.svg#ellipsis"/></svg></button>
+      <button class="sc-btn" type="button" disabled>Disabled</button>
+      <button class="sc-btn sc-btn--soft" type="button" aria-busy="true"><svg class="sc-icon"><use href="../crates/sidecar-web/static/icons.svg#refresh-cw"/></svg>Working</button>
+    </div>
+  </section>
+
+  <section class="sc-card">
+    <div class="sc-card-header"><h2>Badge, status, callout</h2><span class="sc-meta">Radix Badge · Callout</span></div>
+    <div class="row" style="margin-bottom: var(--sc-space-3)">
+      <span class="sc-badge">Gray</span><span class="sc-badge sc-badge--accent">Accent</span>
+      <span class="sc-badge sc-badge--ok">Connected</span><span class="sc-badge sc-badge--warn">Needs sign-in</span>
+      <span class="sc-badge sc-badge--bad">Offline</span><span class="sc-badge sc-badge--info">On host</span>
+      <span class="sc-badge sc-badge--accent sc-badge--solid">Solid</span><span class="sc-badge sc-badge--ok sc-badge--surface">Surface</span>
+      <span class="sc-badge sc-badge--bad sc-badge--outline">Outline</span><span class="sc-badge sc-badge--2 sc-badge--accent">Size 2</span>
     </div>
     <div class="row" style="margin-bottom: var(--sc-space-4)">
       <span class="sc-status sc-status--ok">Online</span><span class="sc-status sc-status--warn">Degraded</span>
       <span class="sc-status sc-status--bad">Offline</span><span class="sc-status">Unknown</span>
     </div>
+    <p class="sc-callout sc-callout--info"><svg class="sc-icon"><use href="../crates/sidecar-web/static/icons.svg#info"/></svg>The host can open links you send from the Sidecar.</p>
+    <p class="sc-callout sc-callout--ok"><svg class="sc-icon"><use href="../crates/sidecar-web/static/icons.svg#circle-check"/></svg>Connected to home through Tailscale.</p>
+    <p class="sc-callout sc-callout--warn"><svg class="sc-icon"><use href="../crates/sidecar-web/static/icons.svg#triangle-alert"/></svg>Tailscale needs you to sign in again.</p>
+    <p class="sc-callout sc-callout--bad"><svg class="sc-icon"><use href="../crates/sidecar-web/static/icons.svg#circle-x"/></svg>The helper is not running. Restart Sidecar to fix it.</p>
+  </section>
+
+  <section class="sc-card">
+    <div class="sc-card-header"><h2>Forms</h2><span class="sc-meta">Radix TextField · Select · Checkbox · Switch · SegmentedControl</span></div>
     <div class="sc-field">
       <label for="ssid">Network name</label>
       <input id="ssid" class="sc-input" value="Hotel-Guest">
       <span class="sc-hint">Exactly as it appears in the hotel's instructions.</span>
     </div>
-    <p class="sc-notice sc-notice--warn"><svg class="sc-icon"><use href="../crates/sidecar-web/static/icons.svg#triangle-alert"/></svg>Tailscale needs you to sign in again.</p>
-    <p class="sc-notice sc-notice--bad"><svg class="sc-icon"><use href="../crates/sidecar-web/static/icons.svg#circle-x"/></svg>The helper is not running. Restart Sidecar to fix it.</p>
+    <div class="sc-field">
+      <label for="sec">Security</label>
+      <select id="sec" class="sc-input" style="width:auto"><option>WPA2/WPA3</option><option>Open</option></select>
+    </div>
+    <div class="row" style="margin-bottom: var(--sc-space-3)">
+      <label class="row" style="margin:0"><input type="checkbox" checked> Remember this network</label>
+      <label class="row" style="margin:0"><input type="checkbox" role="switch" class="sc-switch" checked> Kill switch</label>
+      <label class="row" style="margin:0"><input type="checkbox" role="switch" class="sc-switch"> Open on Wi-Fi</label>
+    </div>
+    <div class="sc-segmented" role="group" aria-label="View"><button type="button" aria-pressed="true">Edit</button><button type="button" aria-pressed="false">Split</button><button type="button" aria-pressed="false">Preview</button></div>
+  </section>
+
+  <section class="sc-card">
+    <div class="sc-card-header"><h2>Rows and data</h2><span class="sc-meta">Radix Table (ghost) · DataList · Progress · Skeleton</span></div>
     <ul class="sc-list">
-      <li><span class="sc-row-main"><svg class="sc-icon"><use href="../crates/sidecar-web/static/icons.svg#wifi"/></svg><span class="sc-truncate">Home-5G</span><span class="sc-tag sc-tag--ok">Connected</span></span><span class="sc-meta">WPA3 · 5 GHz · 82%</span></li>
+      <li><span class="sc-row-main"><svg class="sc-icon"><use href="../crates/sidecar-web/static/icons.svg#wifi"/></svg><span class="sc-truncate">Home-5G</span><span class="sc-badge sc-badge--ok">Connected</span></span><span class="sc-meta">WPA3 · 5 GHz · 82%</span></li>
       <li><span class="sc-row-main"><svg class="sc-icon"><use href="../crates/sidecar-web/static/icons.svg#wifi"/></svg><span class="sc-truncate">CoffeeShop</span></span><span class="sc-meta">Open · 2.4 GHz · 40%</span></li>
     </ul>
+    <dl class="sc-dl" style="margin-top: var(--sc-space-4)"><dt>Tailnet</dt><dd>example.ts.net</dd><dt>Address</dt><dd>100.101.102.103</dd></dl>
+    <div class="sc-progress" style="margin-bottom: var(--sc-space-3)"><span style="width: 62%"></span></div>
+    <div class="sc-skeleton"></div>
   </section>
 
   <section class="sc-card">
@@ -102,25 +150,31 @@
   </section>
 
   <section class="sc-card">
-    <div class="sc-card-header"><h2>Space, radius, elevation</h2></div>
+    <div class="sc-card-header"><h2>Space, radius, elevation</h2><span class="sc-meta">Radix Themes space-1..9 · radius-1..6 · shadow-1..6</span></div>
     <div id="space" style="display:grid; gap: var(--sc-space-2); margin-bottom: var(--sc-space-5)"></div>
     <div class="row" style="margin-bottom: var(--sc-space-5)">
-      <div class="radius" style="border-radius: var(--sc-radius-sm)">sm</div>
-      <div class="radius" style="border-radius: var(--sc-radius-md)">md</div>
-      <div class="radius" style="border-radius: var(--sc-radius-lg)">lg</div>
-      <div class="radius" style="border-radius: var(--sc-radius-xl)">xl</div>
-      <div class="radius" style="border-radius: var(--sc-radius-pill)">pill</div>
+      <div class="radius" style="border-radius: var(--sc-radius-1)">1</div>
+      <div class="radius" style="border-radius: var(--sc-radius-2)">2</div>
+      <div class="radius" style="border-radius: var(--sc-radius-3)">3</div>
+      <div class="radius" style="border-radius: var(--sc-radius-4)">4</div>
+      <div class="radius" style="border-radius: var(--sc-radius-5)">5</div>
+      <div class="radius" style="border-radius: var(--sc-radius-6)">6</div>
+      <div class="radius" style="border-radius: var(--sc-radius-full)">full</div>
     </div>
     <div class="row">
-      <div class="float" style="box-shadow: var(--sc-shadow-raised)">shadow-raised · menus</div>
-      <div class="float" style="box-shadow: var(--sc-shadow-overlay)">shadow-overlay · dialogs</div>
+      <div class="float" style="box-shadow: var(--sc-shadow-1)">shadow-1</div>
+      <div class="float" style="box-shadow: var(--sc-shadow-2)">shadow-2</div>
+      <div class="float" style="box-shadow: var(--sc-shadow-3)">shadow-3</div>
+      <div class="float" style="box-shadow: var(--sc-shadow-4)">shadow-4</div>
+      <div class="float" style="box-shadow: var(--sc-shadow-5)">shadow-5</div>
+      <div class="float" style="box-shadow: var(--sc-shadow-6)">shadow-6</div>
     </div>
   </section>
 </main>
 <script>
-const COLORS = ["bg","surface","surface-raised","surface-sunken","surface-hover","surface-selected",
+const COLORS = ["bg","surface","surface-raised","surface-sunken","surface-field","surface-hover","surface-active","surface-selected",
   "border","border-subtle","border-control","text","text-muted","text-disabled",
-  "accent","accent-hover","accent-fill","accent-fill-hover","accent-subtle","on-accent","focus-ring","neutral-dot",
+  "accent","accent-hover","accent-fill","accent-fill-hover","accent-subtle","accent-subtle-hover","on-accent","focus-ring","neutral-dot",
   "ok","ok-subtle","warn","warn-subtle","bad","bad-subtle","info","info-subtle"];
 const grid = document.getElementById("colors");
 function paint() {
@@ -134,7 +188,7 @@ function paint() {
   }));
 }
 const space = document.getElementById("space");
-for (const k of ["1","2","3","4","5","6","8","10","12","16"]) {
+for (const k of ["1","2","3","4","5","6","7","8","9"]) {
   const r = document.createElement("div"); r.className = "space";
   const a = document.createElement("span"); a.textContent = `space-${k}`;
   const b = document.createElement("i"); b.style.width = `var(--sc-space-${k})`;

@@ -1,7 +1,9 @@
 /* Sidecar base styles and shared components. Uses only the tokens in tokens.css.
-   Load tokens.css first. Reach for these classes before writing new button, card or
-   badge styles so every screen stays consistent. Visual language: a dense network
-   console. Flat cards on a soft grey page, 4px controls, quiet dividers, status dots. */
+   Load tokens.css first. Design language: Radix (Radix Colors scales, Radix Themes
+   components, sizes and spacing), rebuilt in plain CSS because the dashboard has no
+   React or build step. The rules are in docs/ui-standard.md and CI checks them
+   (design/lint_ui.py). Use these components before writing any new button, field,
+   card, badge or callout style. */
 
 *, *::before, *::after { box-sizing: border-box; }
 [hidden] { display: none !important; } /* components set display; hidden must still win */
@@ -21,7 +23,7 @@ body {
 h1, h2, h3, h4 { margin: 0; }
 h1 { font-size: var(--sc-type-title-size); line-height: var(--sc-type-title-leading); font-weight: var(--sc-type-title-weight); letter-spacing: var(--sc-type-title-tracking); }
 h2 { font-size: var(--sc-type-subheading-size); line-height: var(--sc-type-subheading-leading); font-weight: var(--sc-type-subheading-weight); letter-spacing: var(--sc-type-subheading-tracking); }
-h3 { font-size: var(--sc-type-overline-size); line-height: var(--sc-type-overline-leading); font-weight: var(--sc-type-overline-weight); letter-spacing: var(--sc-type-overline-tracking); color: var(--sc-color-text-muted); text-transform: uppercase; }
+h3 { font-size: var(--sc-type-label-size); line-height: var(--sc-type-label-leading); font-weight: var(--sc-type-label-weight); letter-spacing: var(--sc-type-label-tracking); color: var(--sc-color-text-muted); }
 h4 { font-size: var(--sc-type-label-size); line-height: var(--sc-type-label-leading); font-weight: var(--sc-type-label-weight); letter-spacing: var(--sc-type-label-tracking); }
 
 /* Type roles as classes, for text that isn't a heading element. */
@@ -31,18 +33,18 @@ h4 { font-size: var(--sc-type-label-size); line-height: var(--sc-type-label-lead
 .sc-text-subheading { font-size: var(--sc-type-subheading-size); line-height: var(--sc-type-subheading-leading); font-weight: var(--sc-type-subheading-weight); letter-spacing: var(--sc-type-subheading-tracking); }
 .sc-text-stat       { font-size: var(--sc-type-stat-size); line-height: var(--sc-type-stat-leading); font-weight: var(--sc-type-stat-weight); letter-spacing: var(--sc-type-stat-tracking); font-variant-numeric: tabular-nums; }
 .sc-text-body       { font-size: var(--sc-type-body-size); line-height: var(--sc-type-body-leading); font-weight: var(--sc-type-body-weight); letter-spacing: var(--sc-type-body-tracking); }
-.sc-text-body-sm    { font-size: var(--sc-type-body-sm-size); line-height: var(--sc-type-body-sm-leading); font-weight: var(--sc-type-body-sm-weight); letter-spacing: var(--sc-type-body-sm-tracking); }
 .sc-text-label      { font-size: var(--sc-type-label-size); line-height: var(--sc-type-label-leading); font-weight: var(--sc-type-label-weight); letter-spacing: var(--sc-type-label-tracking); }
 .sc-text-caption    { font-size: var(--sc-type-caption-size); line-height: var(--sc-type-caption-leading); font-weight: var(--sc-type-caption-weight); letter-spacing: var(--sc-type-caption-tracking); }
-.sc-text-overline   { font-size: var(--sc-type-overline-size); line-height: var(--sc-type-overline-leading); font-weight: var(--sc-type-overline-weight); letter-spacing: var(--sc-type-overline-tracking); text-transform: uppercase; }
 p { margin: 0 0 var(--sc-layout-stack); }
-code, kbd, pre { font-family: var(--sc-font-family-mono); font-size: 0.92em; letter-spacing: 0; font-feature-settings: normal; }
-pre, code { background: var(--sc-color-surface-sunken); border-radius: var(--sc-radius-sm); }
-code { padding: 0 var(--sc-space-1); }
+/* Code (Radix Code, variant soft, gray): 95% size, tinted, small radius. */
+code, pre { font-family: var(--sc-font-family-mono); font-size: 0.95em; letter-spacing: 0; font-feature-settings: normal; }
+pre, code { background: var(--sc-color-surface-hover); border-radius: var(--sc-radius-1); }
+code { padding: 0.1em 0.25em; }
 pre { padding: var(--sc-space-3); overflow: auto; }
 
-a { color: var(--sc-color-accent); text-decoration: none; }
-a:hover { color: var(--sc-color-accent-hover); text-decoration: underline; text-underline-offset: 0.15em; }
+/* Link (Radix Link, underline on hover). */
+a { color: var(--sc-color-accent); text-decoration: none; text-underline-offset: 0.15em; }
+a:hover { text-decoration: underline; text-decoration-color: color-mix(in oklab, currentColor 50%, transparent); }
 
 :focus-visible {
   outline: var(--sc-focus-width) solid var(--sc-color-focus-ring);
@@ -68,116 +70,241 @@ a:hover { color: var(--sc-color-accent-hover); text-decoration: underline; text-
   position: sticky; top: 0; z-index: var(--sc-z-sticky);
 }
 .sc-topbar-title { font-size: var(--sc-type-heading-size); line-height: var(--sc-type-heading-leading); font-weight: var(--sc-type-heading-weight); letter-spacing: var(--sc-type-heading-tracking); display: flex; align-items: center; gap: var(--sc-space-2); }
-.sc-topbar-end { margin-left: auto; display: flex; align-items: center; gap: var(--sc-space-2); color: var(--sc-color-text-muted); font-size: var(--sc-type-body-sm-size); line-height: var(--sc-type-body-sm-leading); letter-spacing: var(--sc-type-body-sm-tracking); }
+.sc-topbar-end { margin-left: auto; display: flex; align-items: center; gap: var(--sc-space-2); color: var(--sc-color-text-muted); font-size: var(--sc-type-body-size); line-height: var(--sc-type-body-leading); letter-spacing: var(--sc-type-body-tracking); }
 .sc-sidebar {
   width: var(--sc-size-sidebar); padding: var(--sc-space-2);
   background: var(--sc-color-surface);
   border-right: var(--sc-border-width-thin) solid var(--sc-color-border);
-  display: flex; flex-direction: column; gap: var(--sc-space-0-5);
+  display: flex; flex-direction: column; gap: calc(var(--sc-space-1) / 2);
 }
 .sc-nav-item {
   display: flex; align-items: center; gap: var(--sc-space-3);
   min-height: var(--sc-size-control-md); padding: 0 var(--sc-space-3);
-  border-radius: var(--sc-radius-sm);
+  border-radius: var(--sc-radius-2);
   color: var(--sc-color-text-muted); font-size: var(--sc-type-label-size); line-height: var(--sc-type-label-leading); font-weight: var(--sc-type-label-weight); letter-spacing: var(--sc-type-label-tracking);
 }
 .sc-nav-item:hover { background: var(--sc-color-surface-hover); color: var(--sc-color-text); text-decoration: none; }
-.sc-nav-item[aria-current="page"] { background: var(--sc-color-surface-selected); color: var(--sc-color-accent); font-weight: var(--sc-font-weight-semibold); }
+.sc-nav-item[aria-current="page"] { background: var(--sc-color-surface-selected); color: var(--sc-color-accent); font-weight: var(--sc-font-weight-medium); }
 .sc-sidebar--collapsed { width: var(--sc-size-sidebar-collapsed); align-items: center; }
 .sc-sidebar--collapsed .sc-nav-item { padding: 0; width: var(--sc-size-control-lg); justify-content: center; }
 .sc-sidebar--collapsed .sc-nav-label { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); }
 
-/* Cards: the main dashboard building block. Flat, bordered, 8px corners. */
-.sc-card {
+/* ==== Components: Radix Themes, rebuilt in plain CSS ===================================
+   Each block names the Radix Themes component it mirrors and keeps its sizes, variants
+   and colour steps (see docs/ui-standard.md). Older class names used by the page modules
+   (.card, .tag, button.ghost...) are listed beside the sc- names so there is one
+   definition per component. New code uses the sc- names. */
+
+/* Card (Radix Card, variant surface, size 2): panel colour, 1px border, radius 4. */
+.sc-card, .card, .status, .tile {
   background: var(--sc-color-surface);
   border: var(--sc-border-width-thin) solid var(--sc-color-border);
-  border-radius: var(--sc-radius-md);
+  border-radius: var(--sc-radius-4);
   padding: var(--sc-layout-card-pad);
 }
-.sc-card-header {
+.sc-card--1 { padding: var(--sc-space-3); }
+.sc-card--3 { padding: var(--sc-space-5); border-radius: var(--sc-radius-5); }
+.sc-card-header, .card-head {
   display: flex; align-items: center; justify-content: space-between;
   gap: var(--sc-space-3); margin-bottom: var(--sc-layout-stack); min-height: var(--sc-size-control-sm);
 }
-.sc-card-title { display: flex; align-items: center; gap: var(--sc-space-2); font-size: var(--sc-type-subheading-size); line-height: var(--sc-type-subheading-leading); font-weight: var(--sc-type-subheading-weight); letter-spacing: var(--sc-type-subheading-tracking); margin: 0; }
+.sc-card-title { display: flex; align-items: center; gap: var(--sc-space-2); margin: 0;
+  font-size: var(--sc-type-subheading-size); line-height: var(--sc-type-subheading-leading); font-weight: var(--sc-type-subheading-weight); letter-spacing: var(--sc-type-subheading-tracking); }
 .sc-card-title .sc-icon { color: var(--sc-color-text-muted); }
 
-/* Stat tile: one number with a label, for dashboard overviews. */
-.sc-stat { display: grid; gap: var(--sc-space-0-5); }
-.sc-stat-label { font-size: var(--sc-type-caption-size); line-height: var(--sc-type-caption-leading); letter-spacing: var(--sc-type-caption-tracking); color: var(--sc-color-text-muted); }
+/* Stat (Radix Text size 6 bold under a size 1 label). */
+.sc-stat { display: grid; gap: var(--sc-space-1); }
+.sc-stat-label { color: var(--sc-color-text-muted); font-size: var(--sc-type-caption-size); line-height: var(--sc-type-caption-leading); letter-spacing: var(--sc-type-caption-tracking); }
 .sc-stat-value { font-size: var(--sc-type-stat-size); line-height: var(--sc-type-stat-leading); font-weight: var(--sc-type-stat-weight); letter-spacing: var(--sc-type-stat-tracking); font-variant-numeric: tabular-nums; }
 
-/* Buttons. Default is a filled neutral; primary is the blue fill; quiet is text only. */
-.sc-btn {
-  display: inline-flex; align-items: center; justify-content: center; gap: var(--sc-space-1);
-  min-height: var(--sc-size-control-md); padding: 0 var(--sc-space-3);
-  font: inherit; font-size: var(--sc-type-label-size); letter-spacing: var(--sc-type-label-tracking); font-weight: var(--sc-type-label-weight); line-height: 1;
-  color: var(--sc-color-text);
-  background: var(--sc-color-surface-hover);
-  border: var(--sc-border-width-thin) solid transparent;
-  border-radius: var(--sc-radius-sm);
-  cursor: pointer; text-decoration: none; white-space: nowrap;
+/* Button and IconButton (Radix Button / IconButton).
+   Variants: solid (default), soft, surface, outline, ghost. Colours: accent (default),
+   gray, red. Sizes: 1 (24px), 2 (32px, default), 3 (40px).
+     <button class="sc-btn sc-btn--soft sc-btn--gray sc-btn--1">
+   Older names: plain <button> = solid, .ghost = soft gray, .danger = ghost red,
+   .small = size 1, .icon-only = icon button. */
+:where(.sc-btn, button, .button) {
+  --_c11: var(--sc-color-accent);
+  --_c3: var(--sc-color-accent-subtle);
+  --_c4: var(--sc-color-accent-subtle-hover);
+  --_c9: var(--sc-color-accent-fill);
+  --_c10: var(--sc-color-accent-fill-hover);
+  --_on: var(--sc-color-on-accent);
+  display: inline-flex; align-items: center; justify-content: center; flex-shrink: 0;
+  gap: var(--sc-space-2);
+  height: var(--sc-size-control-md); min-height: var(--sc-size-control-md); padding: 0 var(--sc-space-3);
+  font: inherit; font-size: var(--sc-font-size-2); line-height: var(--sc-font-line-height-2);
+  letter-spacing: var(--sc-font-letter-spacing-2); font-weight: var(--sc-font-weight-medium);
+  border: 0; border-radius: var(--sc-radius-2);
+  background: var(--_c9); color: var(--_on);
+  cursor: pointer; text-decoration: none; white-space: nowrap; user-select: none;
   transition: background-color var(--sc-motion-duration-fast) var(--sc-motion-ease-standard),
-              color var(--sc-motion-duration-fast) var(--sc-motion-ease-standard);
+              color var(--sc-motion-duration-fast) var(--sc-motion-ease-standard),
+              box-shadow var(--sc-motion-duration-fast) var(--sc-motion-ease-standard);
 }
-.sc-btn:hover { background: var(--sc-color-border); color: var(--sc-color-text); text-decoration: none; }
-.sc-btn--primary { background: var(--sc-color-accent-fill); color: var(--sc-color-on-accent); }
-.sc-btn--primary:hover { background: var(--sc-color-accent-fill-hover); color: var(--sc-color-on-accent); }
-.sc-btn--outline { background: transparent; border-color: var(--sc-color-border-control); }
-.sc-btn--outline:hover { background: var(--sc-color-surface-hover); }
-.sc-btn--danger { background: var(--sc-color-bad); color: var(--sc-color-on-bad); }
-.sc-btn--danger:hover { background: var(--sc-color-bad); color: var(--sc-color-on-bad); filter: brightness(0.92); }
-.sc-btn--quiet { background: transparent; color: var(--sc-color-accent); }
-.sc-btn--quiet:hover { background: var(--sc-color-accent-subtle); color: var(--sc-color-accent); }
-.sc-btn--sm { min-height: var(--sc-size-control-sm); padding: 0 var(--sc-space-2); font-size: var(--sc-type-caption-size); line-height: var(--sc-type-caption-leading); letter-spacing: var(--sc-type-caption-tracking); }
-.sc-btn--icon { padding: 0; width: var(--sc-size-control-md); color: var(--sc-color-text-muted); background: transparent; }
-.sc-btn--icon:hover { color: var(--sc-color-text); background: var(--sc-color-surface-hover); }
-.sc-btn--icon.sc-btn--sm { width: var(--sc-size-control-sm); }
-.sc-btn:disabled, .sc-btn[aria-disabled="true"] { color: var(--sc-color-text-disabled); background: var(--sc-color-surface-sunken); border-color: transparent; cursor: not-allowed; filter: none; }
-.sc-btn[aria-busy="true"] { cursor: progress; }
-.sc-btn[aria-busy="true"] .sc-icon { animation: sc-spin 1s linear infinite; }
+:where(.sc-btn, button, .button) .sc-icon { opacity: 0.9; }
+:where(.sc-btn, button, .button):hover { background: var(--_c10); color: var(--_on); text-decoration: none; }
+:where(.sc-btn, button, .button):active { filter: brightness(0.92) saturate(1.1); }
+
+/* colours */
+.sc-btn--gray, button.ghost, .button.ghost, .sc-btn--icon, button.icon-only {
+  --_c11: var(--sc-color-text);
+  --_c3: var(--sc-color-surface-hover);
+  --_c4: var(--sc-color-surface-active);
+  --_c9: var(--sc-color-text);
+  --_c10: var(--sc-color-text-muted);
+  --_on: var(--sc-color-surface);
+}
+.sc-btn--red, .sc-btn--danger, button.danger, button.icon-only.armed, button.armed {
+  --_c11: var(--sc-color-bad);
+  --_c3: var(--sc-color-bad-subtle);
+  --_c4: color-mix(in oklab, var(--sc-color-bad-subtle), var(--sc-color-bad) 12%);
+  --_c9: var(--sc-color-bad);
+  --_c10: color-mix(in oklab, var(--sc-color-bad), var(--sc-color-text) 14%);
+  --_on: var(--sc-color-on-bad);
+}
+/* variants */
+.sc-btn--soft, button.ghost, .button.ghost, button.armed { background: var(--_c3); color: var(--_c11); }
+.sc-btn--soft:hover, button.ghost:hover, .button.ghost:hover, button.armed:hover { background: var(--_c4); color: var(--_c11); }
+.sc-btn--surface { background: var(--sc-color-surface-field); color: var(--_c11); box-shadow: inset 0 0 0 1px color-mix(in oklab, var(--_c11) 35%, transparent); }
+.sc-btn--surface:hover { background: var(--_c3); color: var(--_c11); }
+.sc-btn--outline { background: transparent; color: var(--_c11); box-shadow: inset 0 0 0 1px color-mix(in oklab, var(--_c11) 55%, transparent); }
+.sc-btn--outline:hover { background: var(--_c3); color: var(--_c11); }
+.sc-btn--ghost, .sc-btn--quiet, .sc-btn--icon, button.danger, button.icon-only { background: transparent; color: var(--_c11); }
+.sc-btn--ghost:hover, .sc-btn--quiet:hover, .sc-btn--icon:hover, button.danger:hover, button.icon-only:hover { background: var(--_c3); color: var(--_c11); }
+.sc-btn--icon, button.icon-only { --_c11: var(--sc-color-text-muted); }
+.sc-btn--icon:hover, button.icon-only:hover { color: var(--sc-color-text); }
+.sc-btn--soft:focus-visible, .sc-btn--ghost:focus-visible, .sc-btn--outline:focus-visible, .sc-btn--surface:focus-visible,
+.sc-btn--icon:focus-visible, button.ghost:focus-visible, button.danger:focus-visible, button.icon-only:focus-visible { outline-offset: -1px; }
+/* sizes */
+.sc-btn--1, .sc-btn--sm, button.small, .button.small {
+  height: var(--sc-size-control-sm); min-height: var(--sc-size-control-sm); padding: 0 var(--sc-space-2); gap: var(--sc-space-1);
+  font-size: var(--sc-font-size-1); line-height: var(--sc-font-line-height-1); letter-spacing: var(--sc-font-letter-spacing-1);
+  border-radius: var(--sc-radius-1);
+}
+.sc-btn--3 {
+  height: var(--sc-size-control-lg); min-height: var(--sc-size-control-lg); padding: 0 var(--sc-space-4); gap: var(--sc-space-3);
+  font-size: var(--sc-font-size-3); line-height: var(--sc-font-line-height-3); letter-spacing: var(--sc-font-letter-spacing-3);
+  border-radius: var(--sc-radius-3);
+}
+.sc-btn--icon, button.icon-only { width: var(--sc-size-control-md); padding: 0; }
+.sc-btn--icon.sc-btn--1, .sc-btn--icon.sc-btn--sm, button.icon-only.small { width: var(--sc-size-control-sm); }
+button.icon-only.armed { width: auto; padding: 0 var(--sc-space-2); }
+/* states */
+:where(.sc-btn, button, .button):disabled, :where(.sc-btn, .button)[aria-disabled="true"] {
+  color: var(--sc-color-text-disabled); background: var(--sc-color-surface-hover); box-shadow: none; filter: none; cursor: not-allowed;
+}
+.sc-btn--ghost:disabled, .sc-btn--icon:disabled, button.danger:disabled, button.icon-only:disabled, .sc-btn--outline:disabled { background: transparent; }
+:where(.sc-btn, button, .button)[aria-busy="true"] { cursor: progress; }
+:where(.sc-btn, button, .button)[aria-busy="true"] .sc-icon { animation: sc-spin 0.8s linear infinite; }
 @keyframes sc-spin { to { transform: rotate(360deg); } }
-@media (prefers-reduced-motion: reduce) { .sc-btn[aria-busy="true"] .sc-icon { animation: none; } }
+@media (prefers-reduced-motion: reduce) { :where(.sc-btn, button, .button)[aria-busy="true"] .sc-icon { animation: none; } }
 
-/* Form fields. Labels are always visible; placeholders are for format hints only. */
-.sc-field { display: grid; gap: var(--sc-space-1); margin-bottom: var(--sc-layout-stack); }
-.sc-field > label { font-size: var(--sc-type-label-size); line-height: var(--sc-type-label-leading); font-weight: var(--sc-type-label-weight); letter-spacing: var(--sc-type-label-tracking); color: var(--sc-color-text-muted); }
-.sc-field > .sc-hint { font-size: var(--sc-type-caption-size); line-height: var(--sc-type-caption-leading); letter-spacing: var(--sc-type-caption-tracking); color: var(--sc-color-text-muted); }
-.sc-input {
-  min-height: var(--sc-size-control-md); width: 100%;
-  padding: 0 var(--sc-space-3);
-  font: inherit; font-size: var(--sc-type-body-sm-size); line-height: var(--sc-type-body-sm-leading); letter-spacing: var(--sc-type-body-sm-tracking); color: var(--sc-color-text);
-  background: var(--sc-color-surface);
+/* Link-style button (Radix Link). */
+button.link, .sc-link {
+  background: none; padding: 0; height: auto; min-height: 0; border-radius: var(--sc-radius-1);
+  color: var(--sc-color-accent); font-weight: var(--sc-font-weight-medium);
+  text-decoration: underline; text-decoration-color: color-mix(in oklab, var(--sc-color-accent) 45%, transparent); text-underline-offset: 0.15em;
+}
+button.link:hover, .sc-link:hover { background: none; color: var(--sc-color-accent); text-decoration-color: currentColor; }
+
+/* Text field, text area and select (Radix TextField / TextArea / Select trigger, variant surface, size 2). */
+.sc-field, .field { display: grid; gap: var(--sc-space-1); margin-bottom: var(--sc-layout-stack); }
+.sc-field > label { margin: 0; }
+label { display: block; margin-bottom: var(--sc-space-1); color: var(--sc-color-text-muted);
+  font-size: var(--sc-type-label-size); line-height: var(--sc-type-label-leading); font-weight: var(--sc-type-label-weight); letter-spacing: var(--sc-type-label-tracking); }
+.sc-hint, .field .hint { color: var(--sc-color-text-muted); font-size: var(--sc-type-caption-size); line-height: var(--sc-type-caption-leading); letter-spacing: var(--sc-type-caption-tracking); }
+.field .hint, .field .error-text { margin-top: var(--sc-space-1); }
+.field .error-text { color: var(--sc-color-bad); font-size: var(--sc-type-caption-size); line-height: var(--sc-type-caption-leading); letter-spacing: var(--sc-type-caption-tracking); }
+.sc-input, input[type="text"], input[type="password"], input[type="search"], input[type="number"], input[type="url"], input[type="email"], textarea, select {
+  width: 100%; min-height: var(--sc-size-control-md);
+  padding: var(--sc-space-1) var(--sc-space-2);
+  font: inherit; font-size: var(--sc-font-size-2); line-height: var(--sc-font-line-height-2); letter-spacing: var(--sc-font-letter-spacing-2);
+  color: var(--sc-color-text); background: var(--sc-color-surface-field);
   border: var(--sc-border-width-thin) solid var(--sc-color-border-control);
-  border-radius: var(--sc-radius-sm);
+  border-radius: var(--sc-radius-2);
 }
-.sc-input:hover { border-color: var(--sc-color-text-muted); }
-.sc-input:focus { border-color: var(--sc-color-accent); outline: none; box-shadow: 0 0 0 1px var(--sc-color-accent); }
-textarea.sc-input { padding: var(--sc-space-2) var(--sc-space-3); line-height: var(--sc-type-body-leading); }
-.sc-input[aria-invalid="true"] { border-color: var(--sc-color-bad); }
+.sc-input::placeholder, input::placeholder, textarea::placeholder { color: var(--sc-color-text-muted); opacity: 0.8; }
+.sc-input:focus, input:focus, textarea:focus, select:focus {
+  outline: var(--sc-focus-width) solid var(--sc-color-focus-ring); outline-offset: -1px; border-color: var(--sc-color-focus-ring);
+}
+textarea, textarea.sc-input { padding: var(--sc-space-2); }
+.sc-input[aria-invalid="true"], input[aria-invalid="true"], textarea[aria-invalid="true"] { border-color: var(--sc-color-bad); }
+.sc-input:disabled, input:disabled, textarea:disabled, select:disabled { color: var(--sc-color-text-disabled); background: var(--sc-color-surface-hover); cursor: not-allowed; }
+.sc-input--1 { min-height: var(--sc-size-control-sm); padding: 0 var(--sc-space-1); font-size: var(--sc-font-size-1); line-height: var(--sc-font-line-height-1); }
 
-/* Lists of rows inside a card (networks, devices, files). Dense, hoverable. */
-.sc-list { list-style: none; margin: 0 calc(-1 * var(--sc-space-2)); padding: 0; font-size: var(--sc-type-body-sm-size); line-height: var(--sc-type-body-sm-leading); letter-spacing: var(--sc-type-body-sm-tracking); }
-.sc-list > li {
-  display: flex; justify-content: space-between; align-items: center; gap: var(--sc-space-3);
-  min-height: var(--sc-size-row); padding: var(--sc-space-0-5) var(--sc-space-2);
-  border-top: var(--sc-border-width-thin) solid var(--sc-color-border-subtle);
-  border-radius: var(--sc-radius-sm);
+/* Checkbox and Radio (Radix Checkbox / Radio, size 2: 16px, accent fill). */
+input[type="checkbox"], input[type="radio"] {
+  width: var(--sc-space-4); height: var(--sc-space-4); min-height: 0; margin: 0; flex: none;
+  accent-color: var(--sc-color-accent-fill); cursor: pointer;
 }
-.sc-list > li:first-child { border-top-color: transparent; }
-.sc-list > li:hover { background: var(--sc-color-surface-hover); border-top-color: transparent; }
-.sc-list > li:hover + li { border-top-color: transparent; }
+
+/* Switch (Radix Switch, size 2, variant surface): for settings that apply at once.
+     <input type="checkbox" role="switch" class="sc-switch"> */
+input.sc-switch {
+  appearance: none; -webkit-appearance: none; position: relative; flex: none; margin: 0; cursor: pointer;
+  width: calc(var(--sc-space-5) * 5 / 6 * 1.75); height: calc(var(--sc-space-5) * 5 / 6);
+  border-radius: var(--sc-radius-full);
+  background: var(--sc-color-surface-active);
+  box-shadow: inset 0 0 0 1px var(--sc-color-border-control);
+  transition: background-color var(--sc-motion-duration-fast) var(--sc-motion-ease-standard);
+}
+input.sc-switch::before {
+  content: ""; position: absolute; top: 1px; left: 1px;
+  width: calc(var(--sc-space-5) * 5 / 6 - 2px); height: calc(var(--sc-space-5) * 5 / 6 - 2px);
+  border-radius: var(--sc-radius-full); background: var(--sc-color-surface-raised);
+  box-shadow: var(--sc-shadow-2);
+  transition: transform var(--sc-motion-duration-fast) var(--sc-motion-ease-standard);
+}
+input.sc-switch:checked { background: var(--sc-color-accent-fill); box-shadow: inset 0 0 0 1px var(--sc-color-accent-fill); }
+input.sc-switch:checked::before { background: var(--sc-color-on-accent); transform: translateX(calc(var(--sc-space-5) * 5 / 6 * 0.75)); }
+input.sc-switch:disabled { opacity: 0.6; cursor: not-allowed; }
+input.sc-switch:focus-visible { outline: var(--sc-focus-width) solid var(--sc-color-focus-ring); outline-offset: var(--sc-focus-offset); }
+
+/* Segmented control (Radix SegmentedControl, size 1). Buttons inside carry aria-pressed. */
+.sc-segmented, .segmented {
+  display: inline-flex; padding: 1px; gap: 1px;
+  background: var(--sc-color-surface-hover); border-radius: var(--sc-radius-2);
+}
+.sc-segmented button, .segmented button {
+  height: calc(var(--sc-size-control-sm) - 2px); min-height: 0; padding: 0 var(--sc-space-3); gap: var(--sc-space-1);
+  background: transparent; color: var(--sc-color-text-muted); border-radius: calc(var(--sc-radius-2) - 1px);
+  font-size: var(--sc-font-size-1); line-height: var(--sc-font-line-height-1); letter-spacing: var(--sc-font-letter-spacing-1); font-weight: var(--sc-font-weight-regular);
+}
+.sc-segmented button:hover, .segmented button:hover { background: transparent; color: var(--sc-color-text); }
+.sc-segmented button[aria-pressed="true"], .segmented button[aria-pressed="true"] {
+  background: var(--sc-color-surface-raised); color: var(--sc-color-text); font-weight: var(--sc-font-weight-medium);
+  box-shadow: 0 0 0 1px var(--sc-color-border-subtle), var(--sc-shadow-2);
+}
+.sc-segmented button:focus-visible, .segmented button:focus-visible { outline-offset: -1px; }
+
+/* Rows (Radix Table, variant ghost, size 1): one item per row, step-5 dividers. */
+.sc-list, ul.list { list-style: none; margin: 0 calc(-1 * var(--sc-space-2)); padding: 0;
+  font-size: var(--sc-type-body-size); line-height: var(--sc-type-body-leading); letter-spacing: var(--sc-type-body-tracking); }
+.sc-list > li, ul.list > li {
+  display: flex; justify-content: space-between; align-items: center; gap: var(--sc-space-3);
+  min-height: var(--sc-size-row); padding: calc(var(--sc-space-1) / 2) var(--sc-space-2);
+  border-top: var(--sc-border-width-thin) solid var(--sc-color-border-subtle);
+  border-radius: var(--sc-radius-2);
+}
+.sc-list > li:first-child, ul.list > li:first-child { border-top-color: transparent; }
+.sc-list > li:hover, ul.list > li:hover { background: var(--sc-color-surface-hover); border-top-color: transparent; }
+.sc-list > li:hover + li, ul.list > li:hover + li { border-top-color: transparent; }
 .sc-row-main { display: flex; align-items: center; gap: var(--sc-space-2); min-width: 0; }
 .sc-row-main > .sc-icon { color: var(--sc-color-text-muted); }
 
-/* Key/value details. */
-.sc-dl { display: grid; grid-template-columns: max-content 1fr; gap: var(--sc-space-1) var(--sc-space-4); margin: 0 0 var(--sc-space-3); font-size: var(--sc-type-body-sm-size); line-height: var(--sc-type-body-sm-leading); letter-spacing: var(--sc-type-body-sm-tracking); }
-.sc-dl > dt { color: var(--sc-color-text-muted); }
-.sc-dl > dd { margin: 0; overflow-wrap: anywhere; }
+/* Data list (Radix DataList, horizontal, size 1): muted labels, values in text colour. */
+.sc-dl, dl.facts { display: grid; grid-template-columns: max-content 1fr; gap: var(--sc-space-2) var(--sc-space-4); margin: 0;
+  font-size: var(--sc-type-body-size); line-height: var(--sc-type-body-leading); letter-spacing: var(--sc-type-body-tracking); }
+.sc-dl { margin-bottom: var(--sc-space-3); }
+.sc-dl > dt, dl.facts dt { color: var(--sc-color-text-muted); }
+.sc-dl > dd, dl.facts dd { margin: 0; overflow-wrap: anywhere; }
 
 /* Status: a coloured dot plus a word. Colour is never the only signal. */
-.sc-status { display: inline-flex; align-items: center; gap: var(--sc-space-2); font-size: var(--sc-type-body-sm-size); line-height: var(--sc-type-body-sm-leading); letter-spacing: var(--sc-type-body-sm-tracking); }
+.sc-status { display: inline-flex; align-items: center; gap: var(--sc-space-2);
+  font-size: var(--sc-type-body-size); line-height: var(--sc-type-body-leading); letter-spacing: var(--sc-type-body-tracking); }
 .sc-status::before {
-  content: ""; width: var(--sc-size-dot); height: var(--sc-size-dot); border-radius: var(--sc-radius-pill);
+  content: ""; width: var(--sc-size-dot); height: var(--sc-size-dot); border-radius: var(--sc-radius-full);
   background: var(--sc-color-neutral-dot); flex: none;
 }
 .sc-status--ok::before { background: var(--sc-color-ok); }
@@ -185,34 +312,76 @@ textarea.sc-input { padding: var(--sc-space-2) var(--sc-space-3); line-height: v
 .sc-status--bad::before { background: var(--sc-color-bad); }
 .sc-status--info::before { background: var(--sc-color-info); }
 
-/* Badges: small, square-ish, tinted. */
-.sc-tag {
-  display: inline-flex; align-items: center; gap: var(--sc-space-1);
-  padding: 0 var(--sc-space-1);
-  font-size: var(--sc-type-overline-size); letter-spacing: 0.02em; font-weight: var(--sc-font-weight-semibold); height: 1.25rem;
-  border-radius: var(--sc-radius-sm);
-  color: var(--sc-color-text-muted); background: var(--sc-color-surface-hover);
+/* Badge (Radix Badge, size 1). Variant soft by default; colours gray (default), accent,
+   ok, warn, bad, info; variants --solid, --surface, --outline. */
+.sc-badge, .sc-tag, .tag {
+  --_c11: var(--sc-color-text-muted); --_c3: var(--sc-color-surface-hover); --_c9: var(--sc-color-text-muted); --_on: var(--sc-color-surface);
+  display: inline-flex; align-items: center; flex-shrink: 0; gap: calc(var(--sc-space-1) * 1.5);
+  padding: calc(var(--sc-space-1) / 2) calc(var(--sc-space-1) * 1.5);
+  font-size: var(--sc-font-size-1); line-height: var(--sc-font-line-height-1); letter-spacing: var(--sc-font-letter-spacing-1);
+  font-weight: var(--sc-font-weight-medium); white-space: nowrap;
+  border-radius: var(--sc-radius-1);
+  color: var(--_c11); background: var(--_c3);
 }
-.sc-tag--accent { color: var(--sc-color-accent); background: var(--sc-color-accent-subtle); }
-.sc-tag--ok   { color: var(--sc-color-ok);   background: var(--sc-color-ok-subtle); }
-.sc-tag--warn { color: var(--sc-color-warn); background: var(--sc-color-warn-subtle); }
-.sc-tag--bad  { color: var(--sc-color-bad);  background: var(--sc-color-bad-subtle); }
-.sc-tag--info { color: var(--sc-color-info); background: var(--sc-color-info-subtle); }
+.tag { margin-left: var(--sc-space-2); vertical-align: 0.1em; }
+.sc-badge--2 { padding: var(--sc-space-1) var(--sc-space-2); border-radius: var(--sc-radius-2); }
+.sc-badge--accent, .sc-tag--accent { --_c11: var(--sc-color-accent); --_c3: var(--sc-color-accent-subtle); --_c9: var(--sc-color-accent-fill); --_on: var(--sc-color-on-accent); }
+.sc-badge--ok, .sc-tag--ok, .tag.ok       { --_c11: var(--sc-color-ok);   --_c3: var(--sc-color-ok-subtle);   --_c9: var(--sc-color-ok); }
+.sc-badge--warn, .sc-tag--warn, .tag.warn { --_c11: var(--sc-color-warn); --_c3: var(--sc-color-warn-subtle); --_c9: var(--sc-color-warn); }
+.sc-badge--bad, .sc-tag--bad, .tag.bad    { --_c11: var(--sc-color-bad);  --_c3: var(--sc-color-bad-subtle);  --_c9: var(--sc-color-bad); --_on: var(--sc-color-on-bad); }
+.sc-badge--info, .sc-tag--info            { --_c11: var(--sc-color-info); --_c3: var(--sc-color-info-subtle); --_c9: var(--sc-color-info); }
+.sc-badge--solid { color: var(--_on); background: var(--_c9); }
+.sc-badge--surface { background: var(--_c3); box-shadow: inset 0 0 0 1px color-mix(in oklab, var(--_c11) 30%, transparent); }
+.sc-badge--outline { background: transparent; box-shadow: inset 0 0 0 1px color-mix(in oklab, var(--_c11) 55%, transparent); }
 
-/* Inline notices (errors, warnings) inside a card or page. */
-.sc-notice {
+/* Callout (Radix Callout, variant soft, size 1): tinted box, text in the callout colour.
+   Colours info (default), ok, warn, bad, gray. Older names: .banner, .notice (warn). */
+.sc-callout, .sc-notice, .banner, .notice {
+  --_c11: var(--sc-color-info); --_c3: var(--sc-color-info-subtle);
   display: flex; gap: var(--sc-space-2); align-items: flex-start;
-  padding: var(--sc-space-2) var(--sc-space-3);
-  border-radius: var(--sc-radius-sm);
-  font-size: var(--sc-type-body-sm-size); line-height: var(--sc-type-body-sm-leading); letter-spacing: var(--sc-type-body-sm-tracking);
+  padding: var(--sc-space-3); border-radius: var(--sc-radius-3);
   margin: 0 0 var(--sc-space-3);
-  color: var(--sc-color-text);
+  color: var(--_c11); background: var(--_c3);
+  font-size: var(--sc-type-body-size); line-height: var(--sc-type-body-leading); letter-spacing: var(--sc-type-body-tracking);
 }
-.sc-notice > .sc-icon { margin-top: 0.15em; }
-.sc-notice--ok   { background: var(--sc-color-ok-subtle); }   .sc-notice--ok   > .sc-icon { color: var(--sc-color-ok); }
-.sc-notice--warn { background: var(--sc-color-warn-subtle); } .sc-notice--warn > .sc-icon { color: var(--sc-color-warn); }
-.sc-notice--bad  { background: var(--sc-color-bad-subtle); }  .sc-notice--bad  > .sc-icon { color: var(--sc-color-bad); }
-.sc-notice--info { background: var(--sc-color-info-subtle); } .sc-notice--info > .sc-icon { color: var(--sc-color-info); }
+.banner, .notice { display: block; }
+.sc-callout > .sc-icon, .sc-notice > .sc-icon { height: var(--sc-font-line-height-2); }
+.sc-callout a, .sc-notice a, .banner a, .notice a { color: inherit; text-decoration: underline; }
+.sc-callout--ok, .sc-notice--ok     { --_c11: var(--sc-color-ok);   --_c3: var(--sc-color-ok-subtle); }
+.sc-callout--warn, .sc-notice--warn, .banner, .notice { --_c11: var(--sc-color-warn); --_c3: var(--sc-color-warn-subtle); }
+.sc-callout--bad, .sc-notice--bad, .banner.bad-banner { --_c11: var(--sc-color-bad); --_c3: var(--sc-color-bad-subtle); }
+.sc-callout--info, .sc-notice--info { --_c11: var(--sc-color-info); --_c3: var(--sc-color-info-subtle); }
+.sc-callout--gray { --_c11: var(--sc-color-text-muted); --_c3: var(--sc-color-surface-hover); }
+
+/* Kbd (Radix Kbd). */
+kbd, .sc-kbd {
+  display: inline-flex; align-items: center; justify-content: center; height: fit-content;
+  padding: 0 0.5em; min-width: 1.75em; font-family: var(--sc-font-family-sans); font-size: 0.75em; line-height: 1.7em; font-weight: var(--sc-font-weight-regular);
+  color: var(--sc-color-text); background: var(--sc-color-surface-raised); border-radius: 0.35em;
+  box-shadow: inset 0 -0.05em 0.5em var(--sc-color-surface-hover), inset 0 0 0 1px var(--sc-color-border), inset 0 -0.15em 0 var(--sc-color-border);
+}
+
+/* Separator (Radix Separator, size 4). */
+.sc-separator { border: 0; height: 1px; background: var(--sc-color-border); margin: var(--sc-space-3) 0; }
+
+/* Progress (Radix Progress, variant surface, size 2). */
+.sc-progress, .files-bar { height: calc(var(--sc-space-2) * 0.75); border-radius: var(--sc-radius-full); overflow: hidden;
+  background: var(--sc-color-surface-hover); box-shadow: inset 0 0 0 1px var(--sc-color-border-subtle); }
+.sc-progress > span, .files-bar span { display: block; height: 100%; background: var(--sc-color-accent-fill); }
+
+/* Skeleton (Radix Skeleton): pulses between steps 3 and 4. */
+.sc-skeleton, .skeleton { height: var(--sc-space-3); border-radius: var(--sc-radius-1); background: var(--sc-color-surface-hover); margin: var(--sc-space-3) 0;
+  animation: sc-pulse 1000ms infinite alternate-reverse var(--sc-motion-ease-standard); }
+@keyframes sc-pulse { from { background: var(--sc-color-surface-hover); } to { background: var(--sc-color-surface-active); } }
+@media (prefers-reduced-motion: reduce) { .sc-skeleton, .skeleton { animation: none; } }
+
+/* Floating panels: toast and confirm bars (Radix Popover / Toast look: raised panel,
+   radius 4, shadow 4 or 5), dialogs (Radix Dialog: radius 5, padding space-5, shadow 6). */
+.sc-popover { background: var(--sc-color-surface-raised); color: var(--sc-color-text); border: var(--sc-border-width-thin) solid var(--sc-color-border);
+  border-radius: var(--sc-radius-4); box-shadow: var(--sc-shadow-5); padding: var(--sc-space-3); }
+.sc-dialog { background: var(--sc-color-surface-raised); color: var(--sc-color-text); border: var(--sc-border-width-thin) solid var(--sc-color-border);
+  border-radius: var(--sc-radius-5); box-shadow: var(--sc-shadow-6); padding: var(--sc-space-5); max-width: min(28rem, calc(100% - 2rem)); }
+.sc-dialog::backdrop { background: var(--sc-color-scrim); }
 
 /* Text helpers. */
 .sc-muted { color: var(--sc-color-text-muted); }

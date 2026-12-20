@@ -115,7 +115,7 @@ export function renderSettings(main) {
     account.replaceChildren(
       h("dl", { class: "facts" }, h("dt", {}, "Signed in as"), h("dd", {}, me.name || me.user || "Unknown")),
       ...(me.logout_url ? [h("div", { class: "row" }, h("a", { class: "button ghost", href: me.logout_url }, "Sign out"))] : []));
-    if (account.lastChild && me.logout_url) account.lastChild.style.marginTop = "16px";
+    if (account.lastChild && me.logout_url) account.lastChild.style.marginTop = "var(--sc-space-4)";
   }).catch((e) => account.replaceChildren(errorBox(e)));
 
   return () => { vault.listeners.delete(drawVault); pCard.dispose(); rCard.dispose(); };
