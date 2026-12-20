@@ -19,7 +19,30 @@ use crate::vault::{UnlockError, VaultError, VaultMode, VaultState};
 use crate::{helper, AppState};
 
 const INDEX_HTML: &str = include_str!("../static/index.html");
-const APP_JS: &str = include_str!("../static/app.js");
+/// The dashboard's code: native ES modules under static/js, no build step. Served at
+/// /assets/js/<path>. Add a new module here and to SHELL in static/sw.js; a test checks both.
+macro_rules! js_modules {
+    ($($path:literal),* $(,)?) => {
+        &[$(($path, include_str!(concat!("../static/js/", $path)))),*]
+    };
+}
+const JS_MODULES: &[(&str, &str)] = js_modules![
+    "main.js",
+    "core.js",
+    "vault.js",
+    "router.js",
+    "prefs.js",
+    "ui.js",
+    "power.js",
+    "rescue.js",
+    "heartbeat.js",
+    "statusbar.js",
+    "pages/home.js",
+    "pages/notes.js",
+    "pages/files.js",
+    "pages/network.js",
+    "pages/settings.js",
+];
 const APP_CSS: &str = include_str!("../static/app.css");
 /// Design tokens, generated from design/tokens.json by design/build_tokens.py.
 const TOKENS_CSS: &str = include_str!("../static/tokens.css");
@@ -48,7 +71,7 @@ const BODY_LIMIT: usize = notes::MAX_BODY_BYTES * 2 + 16 * 1024;
 pub fn router(state: Arc<AppState>) -> Router {
     let protected = Router::new()
         .route("/", get(index))
-        .route("/assets/app.js", get(app_js))
+        .route("/assets/js/{*path}", get(js_module))
         .route("/assets/app.css", get(app_css))
         .route("/assets/tokens.css", get(|| async { css(TOKENS_CSS) }))
         .route("/assets/sidecar.css", get(|| async { css(SIDECAR_CSS) }))
@@ -145,11 +168,15 @@ async fn index() -> Html<&'static str> {
     Html(INDEX_HTML)
 }
 
-async fn app_js() -> impl IntoResponse {
-    (
-        [(header::CONTENT_TYPE, "text/javascript; charset=utf-8")],
-        APP_JS,
-    )
+async fn js_module(Path(path): Path<String>) -> Response {
+    match JS_MODULES.iter().find(|(p, _)| *p == path) {
+        Some((_, src)) => (
+            [(header::CONTENT_TYPE, "text/javascript; charset=utf-8")],
+            *src,
+        )
+            .into_response(),
+        None => StatusCode::NOT_FOUND.into_response(),
+    }
 }
 
 fn asset(content_type: &'static str, body: &'static [u8]) -> Response {
@@ -679,7 +706,7 @@ mod tests {
         for uri in [
             "/",
             "/api/me",
-            "/assets/app.js",
+            "/assets/js/main.js",
             "/assets/tokens.css",
             "/assets/icons.svg",
             "/api/notes",
@@ -1146,6 +1173,108 @@ mod tests {
         }
     }
 
+    #[tokio::test]
+    async fn serves_js_modules() {
+        let (_t, app) = app(true);
+        for (path, src) in JS_MODULES {
+            let req = axum::http::Request::builder()
+                .uri(format!("/assets/js/{path}"))
+                .header("Remote-User", "karl")
+                .body(Body::empty())
+                .unwrap();
+            let res = app.clone().oneshot(req).await.unwrap();
+            assert_eq!(res.status(), StatusCode::OK, "{path}");
+            assert_eq!(
+                res.headers()[header::CONTENT_TYPE],
+                "text/javascript; charset=utf-8"
+            );
+            let body = res.into_body().collect().await.unwrap().to_bytes();
+            assert_eq!(body, src.as_bytes(), "{path}");
+        }
+        for uri in [
+            "/assets/js/nope.js",
+            "/assets/js/../api.rs",
+            "/assets/app.js",
+        ] {
+            let req = axum::http::Request::builder()
+                .uri(uri)
+                .header("Remote-User", "karl")
+                .body(Body::empty())
+                .unwrap();
+            let res = app.clone().oneshot(req).await.unwrap();
+            assert_eq!(res.status(), StatusCode::NOT_FOUND, "{uri}");
+        }
+    }
+
+    /// Every file in static/js is served and cached for offline use, every relative import
+    /// names a served module, and the page loads the entry module.
+    #[test]
+    fn js_modules_complete() {
+        fn walk(dir: &std::path::Path, base: &std::path::Path, out: &mut Vec<String>) {
+            for e in std::fs::read_dir(dir).unwrap() {
+                let p = e.unwrap().path();
+                if p.is_dir() {
+                    walk(&p, base, out);
+                } else if p.extension().is_some_and(|x| x == "js") {
+                    out.push(
+                        p.strip_prefix(base)
+                            .unwrap()
+                            .to_string_lossy()
+                            .replace('\\', "/"),
+                    );
+                }
+            }
+        }
+        let base = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("static/js");
+        let mut on_disk = Vec::new();
+        walk(&base, &base, &mut on_disk);
+        on_disk.sort();
+        let mut listed: Vec<String> = JS_MODULES.iter().map(|(p, _)| p.to_string()).collect();
+        listed.sort();
+        assert_eq!(
+            on_disk, listed,
+            "JS_MODULES in api.rs must list every file in static/js"
+        );
+
+        for (path, _) in JS_MODULES {
+            assert!(
+                SERVICE_WORKER.contains(&format!("\"/assets/js/{path}\"")),
+                "static/sw.js SHELL must list /assets/js/{path}"
+            );
+        }
+        assert!(INDEX_HTML.contains(r#"<script type="module" src="/assets/js/main.js"></script>"#));
+
+        for (path, src) in JS_MODULES {
+            let dir = std::path::Path::new(path).parent().unwrap();
+            for line in src.lines().filter(|l| l.starts_with("import ")) {
+                let spec = line
+                    .rsplit('"')
+                    .nth(1)
+                    .expect("import with a double-quoted path");
+                let mut parts: Vec<&str> = dir
+                    .to_str()
+                    .unwrap()
+                    .split('/')
+                    .filter(|s| !s.is_empty())
+                    .collect();
+                for seg in spec.split('/') {
+                    match seg {
+                        "." => {}
+                        ".." => {
+                            parts.pop();
+                        }
+                        s => parts.push(s),
+                    }
+                }
+                let target = parts.join("/");
+                assert!(
+                    JS_MODULES.iter().any(|(p, _)| *p == target),
+                    "{path} imports {spec}, which is not a served module"
+                );
+            }
+        }
+    }
+
     /// Every `var(--sc-…)` in the stylesheets and page code names a token that exists, and
     /// every `icons.svg#name` the page uses is in the sprite.
     #[test]
@@ -1158,9 +1287,10 @@ mod tests {
         let sources = [
             ("sidecar.css", SIDECAR_CSS),
             ("app.css", APP_CSS),
-            ("app.js", APP_JS),
             ("index.html", INDEX_HTML),
-        ];
+        ]
+        .into_iter()
+        .chain(JS_MODULES.iter().copied());
         for (name, src) in sources {
             for used in src.split("var(--sc-").skip(1) {
                 let token = used.split([')', ',']).next().unwrap();
