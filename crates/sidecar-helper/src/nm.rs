@@ -54,6 +54,7 @@ trait NmCore {
         specific_object: &ObjectPath<'_>,
     ) -> zbus::Result<OwnedObjectPath>;
     fn deactivate_connection(&self, active_connection: &ObjectPath<'_>) -> zbus::Result<()>;
+    fn check_connectivity(&self) -> zbus::Result<u32>;
     #[zbus(property)]
     fn checkpoints(&self) -> zbus::Result<Vec<OwnedObjectPath>>;
     #[zbus(property)]
@@ -94,6 +95,8 @@ trait NmDevice {
 trait NmIp4 {
     #[zbus(property)]
     fn address_data(&self) -> zbus::Result<Vec<HashMap<String, OwnedValue>>>;
+    #[zbus(property)]
+    fn nameserver_data(&self) -> zbus::Result<Vec<HashMap<String, OwnedValue>>>;
     #[zbus(property)]
     fn gateway(&self) -> zbus::Result<String>;
 }
@@ -804,6 +807,47 @@ async fn active_id(conn: &Connection, ac: &OwnedObjectPath) -> Option<String> {
         .id()
         .await
         .ok()
+}
+
+/// The Pi's IPv4 addresses on `iface` and that network's DNS servers, for a captive portal
+/// sign-in session.
+pub async fn portal_facts(iface: &str) -> Result<(Vec<Ipv4Addr>, Vec<Ipv4Addr>)> {
+    let conn = system().await?;
+    let dev = device_by_iface(&conn, iface).await?;
+    let p = dev.ip4_config().await?;
+    if is_null(&p) {
+        return Err(anyhow!("{iface} has no IPv4 address yet"));
+    }
+    let ip = NmIp4Proxy::builder(&conn).path(p)?.build().await?;
+    let addr_of = |entry: &HashMap<String, OwnedValue>| {
+        entry
+            .get("address")
+            .and_then(|v| String::try_from(v.clone()).ok())
+            .and_then(|s| s.parse::<Ipv4Addr>().ok())
+    };
+    let addresses = ip
+        .address_data()
+        .await
+        .unwrap_or_default()
+        .iter()
+        .filter_map(addr_of)
+        .collect();
+    let dns = ip
+        .nameserver_data()
+        .await
+        .unwrap_or_default()
+        .iter()
+        .filter_map(addr_of)
+        .collect();
+    Ok((addresses, dns))
+}
+
+/// Asks NetworkManager to run its connectivity check now (it otherwise waits for its
+/// interval), so a finished portal sign-in shows within seconds.
+pub async fn check_connectivity() -> Result<()> {
+    let conn = system().await?;
+    NmCoreProxy::new(&conn).await?.check_connectivity().await?;
+    Ok(())
 }
 
 /// "Refresh network": rescans Wi-Fi, then asks NetworkManager to bring up the best saved

@@ -1,0 +1,11 @@
+[Unit]
+Description=Start Sidecar's captive portal sign-in proxy when a sign-in is opened
+
+[Path]
+# sidecar-helper writes this when the user opens a network's sign-in page, and removes it
+# when the sign-in ends (signed in, stopped, or after 10 minutes).
+PathExists=/run/sidecar-portal/session.json
+Unit=sidecar-portal.service
+
+[Install]
+WantedBy=multi-user.target

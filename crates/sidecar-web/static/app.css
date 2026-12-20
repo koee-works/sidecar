@@ -379,6 +379,9 @@ input.mono { font-family: var(--sc-font-family-mono); letter-spacing: .02em; }
 .toggle label.inline { display: flex; gap: var(--sc-space-2); align-items: flex-start; }
 .toggle label.inline input { margin-top: 3px; flex: none; }
 .toggle .hint { display: block; color: var(--sc-color-text-muted); font-size: var(--sc-type-caption-size); line-height: var(--sc-type-caption-leading); letter-spacing: var(--sc-type-caption-tracking); margin-top: var(--sc-space-0-5); }
+.banner.portal-banner { margin: 0 0 var(--sc-space-3); }
+.banner.portal-banner p { margin: 0; }
+.banner.portal-banner .hint { margin-top: var(--sc-space-1); color: var(--sc-color-text-muted); font-size: var(--sc-type-caption-size); line-height: var(--sc-type-caption-leading); letter-spacing: var(--sc-type-caption-tracking); }
 .banner.bad-banner { border-left-color: var(--sc-color-bad); background: var(--sc-color-bad-subtle); margin: 0 0 var(--sc-space-3); }
 
 /* ---- power controls ---- */

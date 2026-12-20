@@ -723,6 +723,52 @@ function renderNetwork(main) {
 
   function refreshAll() { loadConns(); loadWifi(false); loadTs(); }
 
+  // ---- captive portals (hotel and cafe sign-in pages)
+  let signingIn = null;
+  let portalTimer = null;
+  function portalBanner(p, ks) {
+    const name = p.network ? `"${p.network}"` : "This network";
+    const open = async (ev) => {
+      // Open the tab while the click still counts (pop-up blockers), then point it at the
+      // sign-in page once the Sidecar has it ready.
+      const w = window.open("about:blank", "_blank");
+      ev.target.disabled = true;
+      try {
+        const r = await api("POST", "/api/net/portal", { open: true });
+        if (w) { w.opener = null; w.location.href = r.url; }
+        else toast(`Your browser blocked the new tab. Open ${r.url} yourself.`);
+        signingIn = p.network || "the network";
+      } catch (e) { if (w) w.close(); toast(e.message); }
+      ev.target.disabled = false;
+      loadConns();
+    };
+    const stop = async (ev) => {
+      ev.target.disabled = true;
+      try { await api("POST", "/api/net/portal", { open: false }); signingIn = null; } catch (e) { toast(e.message); }
+      loadConns();
+    };
+    const armed = ks && Array.isArray(ks.armed_for) && ks.armed_for.length;
+    const vpnNote = armed ? h("p", { class: "hint" }, "Your VPN stays on. Only the sign-in page goes around it, and the VPN reconnects once you're signed in.") : null;
+    const fallback = h("p", { class: "hint" }, "Page doesn't load? Turn on internet sharing on this computer, or join another network below.");
+    if (p.sign_in) {
+      const mins = Math.max(1, Math.ceil(p.sign_in.expires_in_secs / 60));
+      return h("div", { class: "banner portal-banner", role: "status" },
+        h("p", {}, h("strong", {}, "Sign-in page open. "),
+          `Finish signing in to ${p.network || "the network"} in the other tab. The Sidecar notices within a few seconds. The page closes in ${mins} min.`),
+        vpnNote, fallback,
+        h("span", { class: "row" },
+          h("button", { type: "button", class: "small", onclick: open }, icon("external-link"), "Open sign-in page again"),
+          h("button", { type: "button", class: "ghost small", onclick: stop }, "Stop")));
+    }
+    return h("div", { class: "banner portal-banner", role: "status" },
+      h("p", {}, h("strong", {}, `${name} wants you to sign in. `),
+        "Hotels and cafes often ask you to accept terms or enter a room number first. The Sidecar won't use this network until then."),
+      h("p", { class: "hint" }, "Opens the network's page in a new tab, loaded by the Sidecar over its own connection. This computer's connection isn't used."),
+      vpnNote,
+      h("span", { class: "row" },
+        h("button", { type: "button", class: "small", onclick: open }, icon("external-link"), "Open sign-in page")));
+  }
+
   async function loadConns() {
     try {
       const n = await api("GET", "/api/network");
@@ -751,10 +797,17 @@ function renderNetwork(main) {
       if (n.setup_needed) {
         parts.push(h("p", { class: "warn" }, "No internet yet. Join a Wi-Fi network below, plug in Ethernet, or turn on internet sharing on this computer."));
       }
-      if (n.captive_portal) {
-        parts.push(h("p", { class: "warn" }, "This network wants you to sign in on a web page before it gives internet access. Open any website in a new tab to see it."));
-      } else if (n.connectivity === "portal") {
-        parts.push(h("p", { class: "warn" }, "This network wants you to sign in on a web page before it gives internet access."));
+      if (n.portal) {
+        parts.push(portalBanner(n.portal, ks));
+        // Watch closely while a sign-in is open, so success shows within seconds.
+        if (n.portal.sign_in) {
+          signingIn = n.portal.network || "the network";
+          clearTimeout(portalTimer);
+          portalTimer = setTimeout(() => { if (main.isConnected && !document.hidden) loadConns(); }, 4000);
+        }
+      } else if (signingIn) {
+        toast(`Signed in to ${signingIn}. The Sidecar can use it now.`);
+        signingIn = null;
       }
 
       if (n.usb) parts.push(usbLine(n.usb));

@@ -107,6 +107,7 @@ fi
 sudo -u "$SUDO_USER" bash -lc "source '$BUILD_HOME/.cargo/env' 2>/dev/null || true; cd '$REPO' && cargo build --release --locked"
 install -m 0755 "$REPO/target/release/sidecar-helper" /usr/local/bin/sidecar-helper
 install -m 0755 "$REPO/target/release/sidecar-web" /usr/local/bin/sidecar-web
+install -m 0755 "$REPO/target/release/sidecar-portal" /usr/local/bin/sidecar-portal
 
 step "Installing Authelia $AUTHELIA_VERSION"
 if [[ "$(/usr/local/bin/authelia --version 2>/dev/null || true)" != *"v$AUTHELIA_VERSION"* ]]; then
@@ -159,7 +160,8 @@ sudo -u authelia env \
 # ---------------------------------------------------------------------------
 step "Starting services"
 systemctl restart sidecar-helper sidecar-web authelia caddy
-systemctl start sidecar-firewall.path
+systemctl start sidecar-firewall.path sidecar-portal.path
+systemctl reload NetworkManager || true
 sleep 2
 for s in sidecar-helper sidecar-web authelia caddy; do
   printf '  %-16s %s\n' "$s" "$(systemctl is-active "$s")"

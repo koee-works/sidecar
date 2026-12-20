@@ -15,12 +15,13 @@ use sidecar_net::change::{token_from_bytes, ChangeManager, BACKSTOP_MARGIN};
 use sidecar_net::cidr::Cidr;
 use sidecar_net::firewall::{FirewallPlan, KillSwitch, VPN_DAEMON_CGROUPS};
 use sidecar_net::openvpn::{self, OpenVpnConfig};
+use sidecar_net::portal::{self, PortalSession};
 use sidecar_net::uplink::{Decision, LinkObservation, Policy, Supervisor};
 use sidecar_net::vpn;
 use sidecar_net::zerotier::ZtNetwork;
 use sidecar_proto::{
-    ExitNodeChoice, KillSwitchState, NetSettings, NetworkSummary, PendingChange, Request, Response,
-    UsbLink, VpnKind, VpnProfileInfo,
+    CaptivePortal, ExitNodeChoice, KillSwitchState, NetSettings, NetworkSummary, PendingChange,
+    PortalSignIn, Request, Response, UsbLink, VpnKind, VpnProfileInfo,
 };
 use zbus::zvariant::OwnedObjectPath;
 
@@ -100,6 +101,33 @@ pub(crate) fn write_private(path: &std::path::Path, text: &str) -> Result<()> {
     Ok(())
 }
 
+/// Writes a file the unprivileged sign-in proxy can read (it holds nothing secret), creating
+/// its directory. Written to a temporary name and renamed, so the proxy never reads half.
+pub(crate) fn write_public(path: &std::path::Path, text: &str) -> Result<()> {
+    use std::io::Write;
+    use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt, PermissionsExt};
+    if let Some(dir) = path.parent() {
+        std::fs::DirBuilder::new()
+            .recursive(true)
+            .mode(0o755)
+            .create(dir)
+            .with_context(|| format!("could not create {}", dir.display()))?;
+    }
+    let tmp = path.with_extension("tmp");
+    let mut f = std::fs::OpenOptions::new()
+        .write(true)
+        .create(true)
+        .truncate(true)
+        .mode(0o644)
+        .open(&tmp)
+        .with_context(|| format!("could not write {}", tmp.display()))?;
+    f.set_permissions(std::fs::Permissions::from_mode(0o644))?;
+    f.write_all(text.as_bytes())?;
+    f.sync_all()?;
+    std::fs::rename(&tmp, path).with_context(|| format!("could not write {}", path.display()))?;
+    Ok(())
+}
+
 /// The VPN daemons running now, with their cgroup's inode so a restarted daemon (new
 /// cgroup, same path) makes the ruleset load again.
 fn daemon_cgroups() -> (Vec<String>, String) {
@@ -115,8 +143,26 @@ fn daemon_cgroups() -> (Vec<String>, String) {
     (names, key)
 }
 
+/// An open captive portal sign-in.
+struct PortalState {
+    session: PortalSession,
+    url: String,
+    opened: Instant,
+    expires: Instant,
+    last_check: Option<Instant>,
+}
+
+/// How often NetworkManager is asked to re-check connectivity while a sign-in is open.
+const PORTAL_CHECK_EVERY: Duration = Duration::from_secs(6);
+/// The mock pretends the user signed in this long after opening the page.
+const MOCK_SIGN_IN_AFTER: Duration = Duration::from_secs(15);
+
 pub struct NetCtl {
     backend: Backend,
+    /// Where the sign-in session file goes (`sidecar-portal.path` watches it). `None`: no file
+    /// (tests, or mock mode without `--portal-session`).
+    portal_file: Option<PathBuf>,
+    portal: Mutex<Option<PortalState>>,
     /// Held for the whole of a change, so changes never interleave.
     changes: tokio::sync::Mutex<ChangeManager<Snapshot>>,
     supervisor: Mutex<Supervisor>,
@@ -170,9 +216,15 @@ pub fn random_token() -> Result<String> {
 }
 
 impl NetCtl {
-    pub fn new(backend: Backend, confirm_window: Duration) -> Arc<Self> {
+    pub fn new(
+        backend: Backend,
+        confirm_window: Duration,
+        portal_file: Option<PathBuf>,
+    ) -> Arc<Self> {
         Arc::new(NetCtl {
             backend,
+            portal_file,
+            portal: Mutex::new(None),
             changes: tokio::sync::Mutex::new(ChangeManager::new(confirm_window)),
             supervisor: Mutex::new(Supervisor::new(Policy::default(), Instant::now())),
             observed: Mutex::new(Observed::default()),
@@ -197,6 +249,8 @@ impl NetCtl {
                 }
             }
         }
+        // A sign-in session never outlives the helper.
+        self.remove_portal_file();
         self.apply_firewall();
         if let Backend::Nm { .. } = self.backend {
             match nm::harden_usb_shared().await {
@@ -254,8 +308,143 @@ impl NetCtl {
             o.vpn = vpn;
             o.usb_interface = Some(usb.interface.clone());
         }
+        self.portal_tick(now);
         self.apply_firewall();
         Ok(())
+    }
+
+    // ------------------------------------------------------------------ captive portals
+
+    /// Opens a sign-in session for the network behind a captive portal (or renews it).
+    async fn portal_open(&self) -> Result<PortalSignIn> {
+        let (iface, network, dashboard) = {
+            let o = self.observed.lock().unwrap();
+            let d = o.decision.as_ref();
+            let iface = d
+                .and_then(|d| d.captive_portal.clone())
+                .ok_or_else(|| anyhow!("no network is asking for a sign-in right now"))?;
+            let network = d
+                .and_then(|d| d.uplinks.iter().find(|u| u.interface == iface))
+                .and_then(|u| u.name.clone());
+            let dashboard = o.plan.as_ref().and_then(|p| p.dashboard);
+            (iface, network, dashboard)
+        };
+        let dashboard = dashboard.ok_or_else(|| {
+            anyhow!("the sign-in page opens over the USB cable, and it isn't connected")
+        })?;
+        let (local_addresses, dns) = match &self.backend {
+            Backend::Mock(_) => (
+                vec![std::net::Ipv4Addr::new(192, 168, 1, 42)],
+                vec![std::net::Ipv4Addr::new(192, 168, 1, 1)],
+            ),
+            Backend::Nm { .. } => nm::portal_facts(&iface).await?,
+        };
+        let mut refused: Vec<String> = self
+            .protected_prefixes()
+            .iter()
+            .map(|c| c.to_string())
+            .collect();
+        // Tailscale's addresses: never reachable through a hotel network anyway.
+        refused.push("100.64.0.0/10".into());
+        let now_unix = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_secs())
+            .unwrap_or(0);
+        let session = PortalSession {
+            interface: iface.clone(),
+            network,
+            local_addresses,
+            dns,
+            refused,
+            expires_at: now_unix + portal::SESSION_TTL.as_secs(),
+        };
+        if let Some(path) = &self.portal_file {
+            write_public(path, &serde_json::to_string_pretty(&session)?)?;
+        }
+        let url = format!("http://{dashboard}:{}/", portal::PROXY_PORT);
+        let now = Instant::now();
+        tracing::info!(interface = %iface, "captive portal sign-in opened");
+        *self.portal.lock().unwrap() = Some(PortalState {
+            session,
+            url: url.clone(),
+            opened: now,
+            expires: now + portal::SESSION_TTL,
+            last_check: None,
+        });
+        Ok(PortalSignIn {
+            url,
+            expires_in_secs: portal::SESSION_TTL.as_secs(),
+        })
+    }
+
+    fn portal_close(&self, why: &str) {
+        if self.portal.lock().unwrap().take().is_some() {
+            tracing::info!("captive portal sign-in closed: {why}");
+        }
+        self.remove_portal_file();
+    }
+
+    fn remove_portal_file(&self) {
+        if let Some(path) = &self.portal_file {
+            match std::fs::remove_file(path) {
+                Ok(()) => {}
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+                Err(e) => tracing::warn!("could not remove {}: {e}", path.display()),
+            }
+        }
+    }
+
+    /// Ends a session that expired or whose network let the Pi through, and keeps asking
+    /// NetworkManager to re-check while one is open.
+    fn portal_tick(&self, now: Instant) {
+        let still_portal = |iface: &str| {
+            self.observed
+                .lock()
+                .unwrap()
+                .decision
+                .as_ref()
+                .and_then(|d| d.captive_portal.as_deref())
+                == Some(iface)
+        };
+        let (iface, opened, check) = {
+            let mut g = self.portal.lock().unwrap();
+            let Some(st) = g.as_mut() else { return };
+            let check = st
+                .last_check
+                .is_none_or(|t| now.duration_since(t) >= PORTAL_CHECK_EVERY);
+            if check {
+                st.last_check = Some(now);
+            }
+            if now >= st.expires {
+                drop(g);
+                self.portal_close("it timed out");
+                return;
+            }
+            (st.session.interface.clone(), st.opened, check)
+        };
+        if !still_portal(&iface) {
+            self.portal_close("the network no longer asks for a sign-in");
+            return;
+        }
+        match &self.backend {
+            Backend::Mock(m) => {
+                if now.duration_since(opened) >= MOCK_SIGN_IN_AFTER {
+                    m.with(|s| {
+                        if let Some(l) = s.links.iter_mut().find(|l| l.interface == iface) {
+                            l.connectivity = sidecar_proto::Connectivity::Full;
+                        }
+                    });
+                }
+            }
+            Backend::Nm { .. } if check => {
+                tokio::spawn(async {
+                    if let Err(e) = nm::check_connectivity().await {
+                        tracing::debug!("connectivity re-check: {e:#}");
+                    }
+                });
+            }
+            Backend::Nm { .. } => {}
+        }
     }
 
     fn save_kill_switch(&self) {
@@ -291,13 +480,35 @@ impl NetCtl {
             (Backend::Mock(_), true) => (vec![VPN_DAEMON_CGROUPS[0].to_string()], String::new()),
             (_, false) => (Vec::new(), String::new()),
         };
+        // The proxy's rules need its cgroup to exist; until then (a second or so after the
+        // session opens) it's left out and the next tick adds it.
+        let portal_iface = self
+            .portal
+            .lock()
+            .unwrap()
+            .as_ref()
+            .map(|st| st.session.interface.clone());
+        let (portal, portal_key) = match (&self.backend, portal_iface) {
+            (Backend::Nm { .. }, Some(iface)) => {
+                use std::os::unix::fs::MetadataExt;
+                match std::fs::metadata(
+                    std::path::Path::new("/sys/fs/cgroup").join(portal::PROXY_CGROUP),
+                ) {
+                    Ok(m) => (Some(iface), format!("portal={};", m.ino())),
+                    Err(_) => (None, String::new()),
+                }
+            }
+            (Backend::Mock(_), iface) => (iface, String::new()),
+            (_, None) => (None, String::new()),
+        };
         let plan = FirewallPlan {
             usb_interface,
             dashboard_on_networks: p.settings.dashboard_on_networks,
             kill_switch: holding.then_some(cgroups),
+            portal,
         };
         let text = plan.render();
-        let key = format!("{cg_key}\n{text}");
+        let key = format!("{cg_key}{portal_key}\n{text}");
         if p.firewall_key.as_deref() == Some(key.as_str()) {
             return;
         }
@@ -577,7 +788,13 @@ impl NetCtl {
                 self.save_kill_switch();
             }
         }
-        if disarm.is_some() || changes_vpn || matches!(req, Request::NetSettingsSet { .. }) {
+        if disarm.is_some()
+            || changes_vpn
+            || matches!(
+                req,
+                Request::NetSettingsSet { .. } | Request::PortalSignIn { .. }
+            )
+        {
             self.apply_firewall();
         }
         response
@@ -663,6 +880,13 @@ impl NetCtl {
                 self.netbird_up(setup_key.as_deref(), management_url.as_deref())
                     .await
             }
+            Request::PortalSignIn { open: true } => {
+                self.portal_open().await.map(Response::PortalSignIn)
+            }
+            Request::PortalSignIn { open: false } => {
+                self.portal_close("stopped from the dashboard");
+                Ok(Response::Done)
+            }
             Request::WifiList { .. } | Request::TailscaleStatus => match &self.backend {
                 // Keep the mock's sample answers consistent with the simulated network.
                 Backend::Mock(m) => Ok(m.adjust(crate::mock::perform(req.clone()))),
@@ -710,6 +934,23 @@ impl NetCtl {
             summary.uplinks = d.uplinks.clone();
             summary.setup_needed = d.setup_needed;
             summary.captive_portal = d.captive_portal.clone();
+            summary.portal = d.captive_portal.as_ref().map(|iface| {
+                let sign_in = self.portal.lock().unwrap().as_ref().and_then(|st| {
+                    (&st.session.interface == iface).then(|| PortalSignIn {
+                        url: st.url.clone(),
+                        expires_in_secs: st.expires.saturating_duration_since(now).as_secs(),
+                    })
+                });
+                CaptivePortal {
+                    interface: iface.clone(),
+                    network: d
+                        .uplinks
+                        .iter()
+                        .find(|u| &u.interface == iface)
+                        .and_then(|u| u.name.clone()),
+                    sign_in,
+                }
+            });
             if summary.primary.is_none() {
                 summary.primary = d.active.clone();
             }
@@ -1237,6 +1478,7 @@ mod tests {
         NetCtl::new(
             Backend::Mock(MockNet::default()),
             Duration::from_secs(window_secs),
+            None,
         )
     }
 
@@ -1365,6 +1607,124 @@ mod tests {
         assert!(s.vpn.iter().any(|v| v.name == "tailscale"));
         // Metrics were "applied".
         assert!(mock(&c).with(|s| s.metrics.iter().any(|(i, m)| i == "wlan0" && *m == 100)));
+    }
+
+    #[tokio::test]
+    async fn captive_portal_sign_in_session() {
+        let tmp = tempfile::tempdir().unwrap();
+        let file = tmp.path().join("portal/session.json");
+        let c = NetCtl::new(
+            Backend::Mock(MockNet::default()),
+            Duration::from_secs(60),
+            Some(file.clone()),
+        );
+        let t0 = Instant::now();
+        c.tick(t0).await.unwrap();
+        let r = c
+            .perform(&Request::PortalSignIn { open: true })
+            .await
+            .unwrap();
+        assert!(
+            matches!(r, Response::Error { ref message } if message.contains("no network")),
+            "{r:?}"
+        );
+
+        // Join a portal network (the mock's "Captive Cafe") and confirm it.
+        let p = pending(c.perform(&join("Captive Cafe", None)).await.unwrap());
+        c.perform(&Request::ConfirmChange {
+            id: p.id,
+            token: p.token.unwrap(),
+        })
+        .await
+        .unwrap();
+        c.tick(t0).await.unwrap();
+        let s = c.status().await.unwrap();
+        let portal = s.portal.expect("portal reported");
+        assert_eq!(
+            (portal.interface.as_str(), portal.network.as_deref()),
+            ("wlan0", Some("Captive Cafe"))
+        );
+        assert!(portal.sign_in.is_none());
+
+        let Response::PortalSignIn(si) = c
+            .perform(&Request::PortalSignIn { open: true })
+            .await
+            .unwrap()
+        else {
+            panic!("expected a sign-in session")
+        };
+        assert_eq!(si.url, "http://10.12.194.1:8098/");
+        let session: PortalSession =
+            serde_json::from_str(&std::fs::read_to_string(&file).unwrap()).unwrap();
+        assert_eq!(session.interface, "wlan0");
+        assert!(
+            !session.destination_allowed("10.12.194.5".parse().unwrap()),
+            "USB link refused"
+        );
+        assert!(session.destination_allowed("192.168.1.1".parse().unwrap()));
+        assert!(!session.dns.is_empty());
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let mode = std::fs::metadata(&file).unwrap().permissions().mode() & 0o777;
+            assert_eq!(mode, 0o644, "readable by the proxy's own user");
+        }
+        assert!(firewall(&c)
+            .contains("sidecar-portal.service\" oifname { \"wlan0\", \"usb0\" } accept"));
+        let s = c.status().await.unwrap();
+        assert!(s.portal.unwrap().sign_in.unwrap().expires_in_secs > 500);
+
+        // The mock "signs in" after 15 s: the network works, and the session ends by itself.
+        c.tick(t0 + Duration::from_secs(16)).await.unwrap();
+        c.tick(t0 + Duration::from_secs(19)).await.unwrap();
+        let s = c.status().await.unwrap();
+        assert!(s.portal.is_none());
+        assert!(!file.exists());
+        assert!(!firewall(&c).contains("sidecar-portal"));
+    }
+
+    #[tokio::test]
+    async fn captive_portal_session_can_be_stopped_and_expires() {
+        let tmp = tempfile::tempdir().unwrap();
+        let file = tmp.path().join("session.json");
+        let c = NetCtl::new(
+            Backend::Mock(MockNet::default()),
+            Duration::from_secs(60),
+            Some(file.clone()),
+        );
+        mock(&c).with(|s| {
+            let w = s.links.iter_mut().find(|l| l.interface == "wlan0").unwrap();
+            w.connectivity = sidecar_proto::Connectivity::Portal;
+        });
+        let t0 = Instant::now();
+        c.tick(t0).await.unwrap();
+        c.perform(&Request::PortalSignIn { open: true })
+            .await
+            .unwrap();
+        assert!(file.exists());
+        assert_eq!(
+            c.perform(&Request::PortalSignIn { open: false })
+                .await
+                .unwrap(),
+            Response::Done
+        );
+        assert!(!file.exists());
+
+        // Left open past its time: closed. (Mock sign-in is avoided by keeping the clock
+        // before 15 s for the open, then jumping past the TTL.)
+        c.perform(&Request::PortalSignIn { open: true })
+            .await
+            .unwrap();
+        mock(&c).with(|s| {
+            s.links
+                .iter_mut()
+                .for_each(|l| l.connectivity = sidecar_proto::Connectivity::Portal)
+        });
+        let st_opened = c.portal.lock().unwrap().as_ref().unwrap().opened;
+        c.tick(st_opened + portal::SESSION_TTL + Duration::from_secs(1))
+            .await
+            .unwrap();
+        assert!(!file.exists());
+        assert!(c.portal.lock().unwrap().is_none());
     }
 
     #[tokio::test]

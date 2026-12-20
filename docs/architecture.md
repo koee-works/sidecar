@@ -24,6 +24,7 @@
 | Authelia 4.39.20 | `authelia` | Sign-in. File-based users, SQLite, argon2id tuned to 64 MiB / 2 threads for the Pi |
 | `sidecar-web` | `sidecar` (no privileges) | Dashboard (Home, Notes, Files, Network, Settings) and JSON API on localhost. Refuses any request without `Remote-User`. Holds the encrypted vault in `/var/lib/sidecar/vault` |
 | `sidecar-helper` | root, group `sidecar` | A closed list of system actions. Socket mode 0660, so only `sidecar` and root can call it |
+| `sidecar-portal` | `sidecar-portal` (no privileges but `CAP_NET_RAW`) | Captive portal sign-in proxy on port 8098, USB link only. Runs only while a sign-in is open (`sidecar-portal.path`). See [networking](networking.md#6-captive-portals-hotel-and-cafe-sign-in-pages) |
 
 ## Helper protocol
 
@@ -44,6 +45,7 @@ commands, paths or URLs from the caller.
 | NetBird | `netbird_up {setup_key, management_url}`, `vpn_activate`/`vpn_deactivate {name: "netbird"}` | NetBird daemon JSON socket `/var/run/netbird-http.sock` |
 | ZeroTier | `zerotier_join {network_id, allow_default}`, `zerotier_leave {network_id}`, or activate/deactivate with the network id | ZeroTier One local API on `127.0.0.1:9993`, token from `/var/lib/zerotier-one/authtoken.secret` |
 | Settings | `net_settings_set {dashboard_on_networks, kill_switch}` | Writes `/var/lib/sidecar-helper/firewall.nft`, loaded by `sidecar-firewall.path` with `nft -f` |
+| Captive portal | `portal_sign_in {open}` | Writes or removes `/run/sidecar-portal/session.json`, which starts or stops `sidecar-portal`; asks NetworkManager `CheckConnectivity` every 6 s while open |
 
 Everything that can cut the browser off answers with a pending change and rolls back unless
 confirmed. See [networking.md](networking.md).

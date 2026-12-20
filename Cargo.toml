@@ -6,6 +6,7 @@ members = [
     "crates/sidecar-helper",
     "crates/sidecar-web",
     "crates/sidecar-hostlink",
+    "crates/sidecar-portal",
 ]
 
 [workspace.package]

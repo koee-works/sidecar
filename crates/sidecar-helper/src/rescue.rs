@@ -7,6 +7,10 @@
 //! itself after [`AUTO_AFTER`] without internet (once per outage, if the owner left that on),
 //! and an automatically started one stops again when internet is back or after
 //! [`AUTO_IDLE`] without a rescue command. One the owner started stays until turned off.
+//!
+//! A network behind a captive portal counts as offline, but the hotspot (which takes over
+//! the Wi-Fi radio, and with it the portal network) waits: indefinitely while a computer is
+//! on the USB cable to sign in from, and [`AUTO_AFTER_PORTAL`] otherwise.
 
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -25,6 +29,8 @@ use crate::App;
 const SETTINGS_FILE: &str = "rescue.json";
 pub const AUTO_AFTER: Duration = Duration::from_secs(120);
 pub const AUTO_IDLE: Duration = Duration::from_secs(600);
+/// Offline because of a captive portal, with no computer on the USB cable to sign in from.
+pub const AUTO_AFTER_PORTAL: Duration = Duration::from_secs(600);
 /// How long a Wi-Fi network joined from a phone has to reach the internet.
 const JOIN_CHECK: Duration = Duration::from_secs(45);
 
@@ -431,12 +437,12 @@ impl Rescue {
             let Ok(net) = app.1.status().await else {
                 continue;
             };
-            let online = net.primary.is_some() && net.connectivity != "none";
+            let (online, wait) = assess(&net);
             let auto_enabled = me.settings.lock().unwrap().auto_hotspot;
             let now = Instant::now();
             let action = {
                 let mut a = me.auto.lock().unwrap();
-                decide(&mut a, online, auto_enabled, now)
+                decide(&mut a, online, auto_enabled, now, wait)
             };
             match action {
                 AutoAction::Start => {
@@ -464,7 +470,29 @@ enum AutoAction {
     Nothing,
 }
 
-fn decide(a: &mut Auto, online: bool, auto_enabled: bool, now: Instant) -> AutoAction {
+/// Online, and how long an outage waits before the hotspot starts (`None`: hold it).
+fn assess(net: &NetworkSummary) -> (bool, Option<Duration>) {
+    let portal_only = net.portal.is_some() && !net.uplinks.iter().any(|u| u.healthy);
+    if portal_only {
+        let host_on_cable = net
+            .usb
+            .as_ref()
+            .is_some_and(|u| !matches!(u.mode, sidecar_proto::UsbMode::Down));
+        return (false, (!host_on_cable).then_some(AUTO_AFTER_PORTAL));
+    }
+    (
+        net.primary.is_some() && net.connectivity != "none",
+        Some(AUTO_AFTER),
+    )
+}
+
+fn decide(
+    a: &mut Auto,
+    online: bool,
+    auto_enabled: bool,
+    now: Instant,
+    wait: Option<Duration>,
+) -> AutoAction {
     if online {
         a.outage_since = None;
         a.started_this_outage = false;
@@ -484,7 +512,8 @@ fn decide(a: &mut Auto, online: bool, auto_enabled: bool, now: Instant) -> AutoA
         }
         return AutoAction::Nothing;
     }
-    if auto_enabled && !a.started_this_outage && now.duration_since(since) >= AUTO_AFTER {
+    let due = wait.is_some_and(|w| now.duration_since(since) >= w);
+    if auto_enabled && !a.started_this_outage && due {
         a.started_this_outage = true;
         return AutoAction::Start;
     }
@@ -604,9 +633,12 @@ mod tests {
     fn auto_hotspot_starts_once_per_outage_and_stops_when_online() {
         let t0 = Instant::now();
         let mut a = Auto::default();
-        assert_eq!(decide(&mut a, false, true, t0), AutoAction::Nothing);
         assert_eq!(
-            decide(&mut a, false, true, t0 + AUTO_AFTER),
+            decide(&mut a, false, true, t0, Some(AUTO_AFTER)),
+            AutoAction::Nothing
+        );
+        assert_eq!(
+            decide(&mut a, false, true, t0 + AUTO_AFTER, Some(AUTO_AFTER)),
             AutoAction::Start
         );
         a.auto_active = true;
@@ -616,34 +648,44 @@ mod tests {
                 &mut a,
                 false,
                 true,
-                t0 + AUTO_AFTER + Duration::from_secs(60)
+                t0 + AUTO_AFTER + Duration::from_secs(60),
+                Some(AUTO_AFTER)
             ),
             AutoAction::Nothing
         );
         assert_eq!(
-            decide(&mut a, false, true, t0 + AUTO_AFTER + AUTO_IDLE),
+            decide(
+                &mut a,
+                false,
+                true,
+                t0 + AUTO_AFTER + AUTO_IDLE,
+                Some(AUTO_AFTER)
+            ),
             AutoAction::Stop
         );
         a.auto_active = false;
         // Same outage: not again.
         assert_eq!(
-            decide(&mut a, false, true, t0 + AUTO_AFTER * 10),
+            decide(&mut a, false, true, t0 + AUTO_AFTER * 10, Some(AUTO_AFTER)),
             AutoAction::Nothing
         );
         // Back online, then a new outage starts the clock over.
         assert_eq!(
-            decide(&mut a, true, true, t0 + AUTO_AFTER * 11),
+            decide(&mut a, true, true, t0 + AUTO_AFTER * 11, Some(AUTO_AFTER)),
             AutoAction::Nothing
         );
         let t1 = t0 + AUTO_AFTER * 12;
-        assert_eq!(decide(&mut a, false, true, t1), AutoAction::Nothing);
         assert_eq!(
-            decide(&mut a, false, true, t1 + AUTO_AFTER),
+            decide(&mut a, false, true, t1, Some(AUTO_AFTER)),
+            AutoAction::Nothing
+        );
+        assert_eq!(
+            decide(&mut a, false, true, t1 + AUTO_AFTER, Some(AUTO_AFTER)),
             AutoAction::Start
         );
         a.auto_active = true;
         assert_eq!(
-            decide(&mut a, true, true, t1 + AUTO_AFTER * 2),
+            decide(&mut a, true, true, t1 + AUTO_AFTER * 2, Some(AUTO_AFTER)),
             AutoAction::Stop
         );
     }
@@ -652,11 +694,79 @@ mod tests {
     fn auto_hotspot_respects_setting() {
         let t0 = Instant::now();
         let mut a = Auto::default();
-        decide(&mut a, false, false, t0);
+        decide(&mut a, false, false, t0, Some(AUTO_AFTER));
         assert_eq!(
-            decide(&mut a, false, false, t0 + AUTO_AFTER * 2),
+            decide(&mut a, false, false, t0 + AUTO_AFTER * 2, Some(AUTO_AFTER)),
             AutoAction::Nothing
         );
+    }
+
+    #[test]
+    fn portal_holds_the_hotspot_while_a_computer_can_sign_in() {
+        use sidecar_proto::{CaptivePortal, UplinkKind, UplinkState, UsbLink, UsbMode};
+        let mut net = NetworkSummary {
+            primary: Some("wlan0".into()),
+            connectivity: "portal".into(),
+            uplinks: vec![UplinkState {
+                kind: UplinkKind::KnownWifi,
+                interface: "wlan0".into(),
+                name: Some("Hotel".into()),
+                connectivity: sidecar_proto::Connectivity::Portal,
+                healthy: false,
+                active: false,
+                route_metric: 200,
+            }],
+            portal: Some(CaptivePortal {
+                interface: "wlan0".into(),
+                network: Some("Hotel".into()),
+                sign_in: None,
+            }),
+            usb: Some(UsbLink {
+                interface: "usb0".into(),
+                mode: UsbMode::Shared {
+                    address: "10.12.194.1".into(),
+                },
+                dashboard_address: Some("10.12.194.1".into()),
+            }),
+            ..Default::default()
+        };
+        assert_eq!(assess(&net), (false, None), "computer attached: hold");
+        let t0 = Instant::now();
+        let mut a = Auto::default();
+        decide(&mut a, false, true, t0, None);
+        assert_eq!(
+            decide(&mut a, false, true, t0 + AUTO_AFTER * 30, None),
+            AutoAction::Nothing
+        );
+
+        net.usb.as_mut().unwrap().mode = UsbMode::Down;
+        assert_eq!(assess(&net), (false, Some(AUTO_AFTER_PORTAL)));
+        let mut a = Auto::default();
+        decide(&mut a, false, true, t0, Some(AUTO_AFTER_PORTAL));
+        assert_eq!(
+            decide(
+                &mut a,
+                false,
+                true,
+                t0 + AUTO_AFTER,
+                Some(AUTO_AFTER_PORTAL)
+            ),
+            AutoAction::Nothing
+        );
+        assert_eq!(
+            decide(
+                &mut a,
+                false,
+                true,
+                t0 + AUTO_AFTER_PORTAL,
+                Some(AUTO_AFTER_PORTAL)
+            ),
+            AutoAction::Start
+        );
+
+        // Another uplink works: the portal doesn't matter.
+        net.uplinks[0].healthy = true;
+        assert_eq!(assess(&net), (true, Some(AUTO_AFTER)));
     }
 
     #[test]

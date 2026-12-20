@@ -10,10 +10,15 @@
 //!   leave only through a tunnel. Allowed besides: loopback, the USB link, the VPN daemons'
 //!   own traffic (so tunnels can reconnect), DHCP, link-local, and the local network (not
 //!   its DNS). If the tunnel drops, traffic is refused instead of leaking.
+//! - **Captive portal sign-in:** the sign-in proxy's port answers on the USB link only. While
+//!   a sign-in is open, the proxy's own traffic may leave through the portal network (also
+//!   past the kill switch, so the VPN can reconnect once signed in), and nowhere else.
 
 use std::collections::BTreeSet;
 
 use sidecar_proto::VpnProfileInfo;
+
+use crate::portal::{PROXY_CGROUP, PROXY_PORT};
 
 /// Firewall mark Sidecar puts on its WireGuard connections' encrypted packets.
 pub const WIREGUARD_FWMARK: u32 = 0x5c1de;
@@ -50,6 +55,9 @@ pub struct FirewallPlan {
     pub dashboard_on_networks: bool,
     /// `Some` while the kill switch holds: the daemon cgroups that exist right now.
     pub kill_switch: Option<Vec<String>>,
+    /// `Some(interface behind the portal)` while a sign-in is open and the proxy runs (its
+    /// cgroup exists, or `nft` would refuse the file).
+    pub portal: Option<String>,
 }
 
 /// Kernel interface names Sidecar will put in a ruleset (anything else is skipped, so a
@@ -97,6 +105,15 @@ impl FirewallPlan {
                  iifname != {{ {always} }} udp dport 443 drop\n"
             ));
         }
+        if safe_interface(&self.usb_interface) {
+            out.push_str(&format!(
+                "    # Captive portal sign-in proxy: only over the USB link.\n    \
+                 iifname != \"{}\" tcp dport {PROXY_PORT} drop\n",
+                self.usb_interface
+            ));
+        } else {
+            out.push_str(&format!("    tcp dport {PROXY_PORT} drop\n"));
+        }
         out.push_str("  }\n");
 
         out.push_str(&format!(
@@ -104,10 +121,25 @@ impl FirewallPlan {
              ip daddr {RESCUE_ADDRESS} tcp dport 80 redirect to :{RESCUE_PAGE_PORT}\n  }}\n"
         ));
 
-        if let Some(cgroups) = &self.kill_switch {
+        let portal = self
+            .portal
+            .as_deref()
+            .filter(|i| safe_interface(i) && safe_interface(&self.usb_interface));
+        if self.kill_switch.is_some() || portal.is_some() {
             out.push_str(
                 "  chain output {\n    type filter hook output priority filter; policy accept;\n",
             );
+        }
+        if let Some(iface) = portal {
+            out.push_str(&format!(
+                "    # Captive portal sign-in: the proxy talks to the portal network and the host,\n    \
+                 # nothing else (not the Pi's own services, not tunnels).\n    \
+                 socket cgroupv2 level 2 \"{PROXY_CGROUP}\" oifname {{ \"{iface}\", \"{}\" }} accept\n    \
+                 socket cgroupv2 level 2 \"{PROXY_CGROUP}\" reject\n",
+                self.usb_interface
+            ));
+        }
+        if let Some(cgroups) = &self.kill_switch {
             out.push_str(
                 "    # Kill switch: a full-tunnel VPN is on; nothing leaves outside a tunnel.\n",
             );
@@ -139,6 +171,8 @@ impl FirewallPlan {
                  ip6 daddr fc00::/7 accept\n    \
                  counter reject\n",
             );
+        }
+        if self.kill_switch.is_some() || portal.is_some() {
             out.push_str("  }\n");
         }
         out.push_str("}\n");
@@ -218,6 +252,7 @@ mod tests {
             usb_interface: "usb0".into(),
             dashboard_on_networks: false,
             kill_switch: None,
+            portal: None,
         };
         let r = p.render();
         assert!(r.contains(
@@ -248,6 +283,7 @@ mod tests {
                 "system.slice/NetworkManager.service".into(),
                 "system.slice/evil\" accept; #".into(),
             ]),
+            portal: None,
         };
         let r = p.render();
         assert!(r.contains("oifname \"usb0\" accept"));
@@ -271,9 +307,48 @@ mod tests {
             usb_interface: "x\" accept".into(),
             dashboard_on_networks: false,
             kill_switch: Some(vec![]),
+            portal: Some("wlan0\" accept".into()),
         }
         .render();
         assert!(!r.contains("x\" accept"));
+        assert!(!r.contains("wlan0\" accept"));
+    }
+
+    #[test]
+    fn portal_sign_in_rules() {
+        let base = FirewallPlan {
+            usb_interface: "usb0".into(),
+            dashboard_on_networks: false,
+            kill_switch: None,
+            portal: None,
+        };
+        let r = base.render();
+        assert!(r.contains("iifname != \"usb0\" tcp dport 8098 drop"));
+        assert!(!r.contains("sidecar-portal"));
+
+        let r = FirewallPlan {
+            portal: Some("wlan0".into()),
+            ..base.clone()
+        }
+        .render();
+        assert!(r.contains("chain output"));
+        assert!(r.contains(
+            "socket cgroupv2 level 2 \"system.slice/sidecar-portal.service\" oifname { \"wlan0\", \"usb0\" } accept"
+        ));
+        assert!(r.contains("\"system.slice/sidecar-portal.service\" reject"));
+        assert!(!r.contains("counter reject"), "no kill switch");
+
+        // With the kill switch: the portal exemption comes before the switch's rejects.
+        let r = FirewallPlan {
+            portal: Some("wlan0".into()),
+            kill_switch: Some(vec![]),
+            ..base
+        }
+        .render();
+        let exempt = r.find("sidecar-portal.service\" oifname").unwrap();
+        assert!(exempt < r.find("udp dport 53 reject").unwrap());
+        assert_eq!(r.matches("chain output").count(), 1);
+        assert!(r.trim_end().ends_with("counter reject\n  }\n}"));
     }
 
     #[test]
