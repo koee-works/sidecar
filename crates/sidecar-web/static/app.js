@@ -329,6 +329,12 @@ function statusTile(label, iconName) {
 }
 function setStatus(t, text, cls) { t.value.textContent = text; t.value.className = `value ${cls || ""}`; }
 
+// Two equal-width columns of stacked cards (see .columns in app.css). Pick the
+// split so both columns end up about the same height.
+function columns(left, right) {
+  return h("div", { class: "columns" }, h("div", { class: "stack" }, left), h("div", { class: "stack" }, right));
+}
+
 function renderHome(main) {
   const internet = statusTile("Internet", "globe");
   const tailscale = statusTile("Home network (Tailscale)", "house");
@@ -688,14 +694,14 @@ function renderNetwork(main) {
   main.append(h("div", { class: "page" },
     h("div", { class: "page-head" }, h("div", {}, h("h1", {}, "Network"),
       h("p", { class: "muted" }, "How the Sidecar reaches the internet and your home network."))),
-    h("div", { class: "grid" },
-      h("section", { class: "card", "aria-labelledby": "c-title" },
-        h("div", { class: "card-head" }, h("h2", { id: "c-title" }, icon("network"), "Connections")), conns),
-      h("section", { class: "card", "aria-labelledby": "t-title" },
+    columns(
+      [h("section", { class: "card", "aria-labelledby": "c-title" },
+        h("div", { class: "card-head" }, h("h2", { id: "c-title" }, icon("network"), "Connections")), conns)],
+      [h("section", { class: "card", "aria-labelledby": "t-title" },
         h("div", { class: "card-head" }, h("h2", { id: "t-title" }, icon("house"), "Tailscale"), tsBtn), ts),
       h("section", { class: "card", "aria-labelledby": "w-title" },
         h("div", { class: "card-head" }, h("h2", { id: "w-title" }, icon("wifi"), "Wi-Fi networks"), scanBtn), wifi),
-      vpnCard)));
+      vpnCard])));
 
   function refreshAll() { loadConns(); loadWifi(false); loadTs(); }
 
@@ -1177,12 +1183,12 @@ function renderSettings(main) {
   const account = h("div", {}, skeleton(2));
   main.append(h("div", { class: "page" },
     h("div", { class: "page-head" }, h("div", {}, h("h1", {}, "Settings"))),
-    h("div", { class: "grid" },
-      h("section", { class: "card", "aria-labelledby": "v-title" },
+    columns(
+      [h("section", { class: "card", "aria-labelledby": "v-title" },
         h("div", { class: "card-head" }, h("h2", { id: "v-title" }, "Vault")), vaultBox),
       h("section", { class: "card", "aria-labelledby": "a-title" },
-        h("div", { class: "card-head" }, h("h2", { id: "a-title" }, "Account")), account),
-      appearanceCard())));
+        h("div", { class: "card-head" }, h("h2", { id: "a-title" }, "Account")), account)],
+      [appearanceCard()])));
 
   const drawVault = () => {
     const st = vault.state;

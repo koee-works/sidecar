@@ -52,7 +52,11 @@ main:focus { outline: none; }
 }
 
 /* ---- building blocks ---- */
-.grid { display: grid; gap: var(--sc-layout-gap); grid-template-columns: repeat(auto-fit, minmax(20rem, 1fr)); align-items: start; }
+/* Card pages: two equal columns, each a stack of cards, so a short card never
+   leaves a hole beside a tall one. One full-width column on narrow screens. */
+.columns { display: grid; gap: var(--sc-layout-gap); grid-template-columns: repeat(2, minmax(0, 1fr)); align-items: start; }
+.columns > .stack { display: flex; flex-direction: column; gap: var(--sc-layout-gap); min-width: 0; }
+@media (max-width: 60rem) { .columns { grid-template-columns: minmax(0, 1fr); } }
 .card { background: var(--sc-color-surface); border: var(--sc-border-width-thin) solid var(--sc-color-border);
         border-radius: var(--sc-radius-md); padding: var(--sc-layout-card-pad); }
 .card-head { display: flex; justify-content: space-between; align-items: center; gap: var(--sc-space-3);
@@ -123,7 +127,8 @@ dl.facts dd { margin: 0; overflow-wrap: anywhere; }
 .status .value.ok::before { background: var(--sc-color-ok); }
 .status .value.warn::before { background: var(--sc-color-warn); }
 .status .value.bad::before { background: var(--sc-color-bad); }
-.tiles { display: grid; gap: var(--sc-layout-gap); grid-template-columns: repeat(auto-fill, minmax(13rem, 1fr)); }
+/* Same columns as .status-strip: tiles share the row equally, no empty tracks. */
+.tiles { display: grid; gap: var(--sc-layout-gap); grid-template-columns: repeat(auto-fit, minmax(13rem, 1fr)); }
 .tile { display: grid; gap: var(--sc-space-1); color: var(--sc-color-text); background: var(--sc-color-surface);
         border: var(--sc-border-width-thin) solid var(--sc-color-border); border-radius: var(--sc-radius-md); padding: var(--sc-layout-card-pad); }
 .tile:hover { border-color: var(--sc-color-accent); color: var(--sc-color-text); text-decoration: none; }
