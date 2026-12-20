@@ -5,12 +5,15 @@
 //! Access is limited by the socket's file mode (0660, group `sidecar`): run it from
 //! systemd with `Group=sidecar` so the socket gets that group.
 
+mod bluetooth;
 mod mock;
 mod netbird;
 mod netctl;
 mod netmock;
 mod network;
 mod nm;
+mod power;
+mod rescue;
 mod setup;
 mod tailscale;
 mod tsctl;
@@ -28,7 +31,10 @@ use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
 use tokio::net::{UnixListener, UnixStream};
 use tokio::sync::Semaphore;
 
-struct Config {
+/// Everything a request handler needs.
+pub type App = (Config, Arc<netctl::NetCtl>, Arc<rescue::Rescue>);
+
+pub struct Config {
     socket: PathBuf,
     tailscale_socket: PathBuf,
     authelia_users: PathBuf,
@@ -40,6 +46,10 @@ struct Config {
     zerotier_home: PathBuf,
     /// Mock mode only: whether setup has created a user.
     mock_user: std::sync::atomic::AtomicBool,
+    /// Leave the Bluetooth rescue remote out entirely.
+    no_bluetooth: bool,
+    /// Mock mode only: whether the Sidecar is asleep.
+    mock_sleeping: std::sync::atomic::AtomicBool,
 }
 
 fn parse_args() -> Result<Config> {
@@ -53,6 +63,8 @@ fn parse_args() -> Result<Config> {
         state_dir: "/var/lib/sidecar-helper".into(),
         zerotier_home: zerotier::DEFAULT_HOME.into(),
         mock_user: Default::default(),
+        mock_sleeping: Default::default(),
+        no_bluetooth: false,
     };
     let mut args = std::env::args().skip(1);
     while let Some(a) = args.next() {
@@ -68,6 +80,7 @@ fn parse_args() -> Result<Config> {
                 cfg.authelia_users = args.next().context("--authelia-users needs a path")?.into()
             }
             "--mock" => cfg.mock = true,
+            "--no-bluetooth" => cfg.no_bluetooth = true,
             "--netbird-socket" => {
                 cfg.netbird_socket = args.next().context("--netbird-socket needs a path")?.into()
             }
@@ -87,9 +100,11 @@ fn parse_args() -> Result<Config> {
             "-h" | "--help" => {
                 println!(
                     "usage: sidecar-helper [--socket PATH] [--tailscale-socket PATH] [--netbird-socket PATH]\n\
-                     [--authelia-users PATH] [--state-dir DIR] [--zerotier-dir DIR] [--confirm-seconds N] [--mock]\n\n\
+                     [--authelia-users PATH] [--state-dir DIR] [--zerotier-dir DIR] [--confirm-seconds N] [--mock]\n\
+                     [--no-bluetooth]\n\n\
                      --mock             simulate the system instead of touching it (for development)\n\
-                     --confirm-seconds  how long a network change waits for confirmation (default 60)"
+                     --confirm-seconds  how long a network change waits for confirmation (default 60)\n\
+                     --no-bluetooth     don't offer the Bluetooth rescue remote"
                 );
                 std::process::exit(0);
             }
@@ -121,7 +136,22 @@ async fn main() -> Result<()> {
     let net = netctl::NetCtl::new(backend, Duration::from_secs(cfg.confirm_secs));
     net.startup().await;
     tokio::spawn(net.clone().run());
-    let cfg = Arc::new((cfg, net));
+    let rescue = rescue::Rescue::new(&cfg.state_dir, cfg.mock);
+    let start_bluetooth = !cfg.mock && !cfg.no_bluetooth;
+    let cfg: Arc<App> = Arc::new((cfg, net, rescue));
+    tokio::spawn(rescue::Rescue::watch(cfg.clone()));
+    if start_bluetooth {
+        let app = cfg.clone();
+        let runner: bluetooth::Runner = Arc::new(move |command, phone| {
+            let app = app.clone();
+            Box::pin(async move {
+                app.2
+                    .command(&app, command, sidecar_proto::RescueVia::Bluetooth, phone)
+                    .await
+            })
+        });
+        tokio::spawn(cfg.2.bluetooth.clone().run(runner));
+    }
 
     let listener = bind(&cfg.0.socket)?;
     tracing::info!(socket = %cfg.0.socket.display(), mock = cfg.0.mock, "sidecar-helper listening");
@@ -170,7 +200,7 @@ fn bind(path: &Path) -> Result<UnixListener> {
     Ok(listener)
 }
 
-async fn handle(stream: UnixStream, cfg: &(Config, Arc<netctl::NetCtl>)) -> Result<()> {
+async fn handle(stream: UnixStream, cfg: &Arc<App>) -> Result<()> {
     let peer = stream.peer_cred().ok();
     let (read, mut write) = stream.into_split();
     let mut reader = BufReader::new(read.take(MAX_REQUEST_BYTES as u64));
@@ -197,10 +227,22 @@ async fn handle(stream: UnixStream, cfg: &(Config, Arc<netctl::NetCtl>)) -> Resu
     Ok(())
 }
 
-async fn perform(req: Request, (cfg, net): &(Config, Arc<netctl::NetCtl>)) -> Response {
+pub(crate) fn perform<'a>(
+    req: Request,
+    app: &'a Arc<App>,
+) -> std::pin::Pin<Box<dyn std::future::Future<Output = Response> + Send + 'a>> {
+    Box::pin(perform_inner(req, app))
+}
+
+async fn perform_inner(req: Request, app: &Arc<App>) -> Response {
+    let (cfg, net, _) = &**app;
     // Networking actions (status, joining Wi-Fi, VPNs, confirm/rollback) go to the
     // controller, which handles --mock itself.
     if let Some(r) = net.perform(&req).await {
+        return r;
+    }
+    // Phone rescue (commands, hotspot, Bluetooth pairing) handles --mock itself too.
+    if let Some(r) = rescue::Rescue::perform(app, &req).await {
         return r;
     }
     if cfg.mock {
@@ -217,6 +259,20 @@ async fn perform(req: Request, (cfg, net): &(Config, Arc<netctl::NetCtl>)) -> Re
                 }
             }
             Request::EndSignInSessions => Response::SignInSessionsEnded,
+            Request::PowerStatus => Response::PowerStatus {
+                sleeping: cfg.mock_sleeping.load(Ordering::SeqCst),
+            },
+            Request::Sleep | Request::Wake => {
+                cfg.mock_sleeping
+                    .store(req == Request::Sleep, Ordering::SeqCst);
+                Response::Done
+            }
+            // Pretend: a development machine shouldn't switch off.
+            Request::PowerOff | Request::Reboot => {
+                tracing::info!(action = %req, "mock: would power down now");
+                cfg.mock_sleeping.store(false, Ordering::SeqCst);
+                Response::Done
+            }
             other => mock::perform(other),
         };
     }
@@ -244,6 +300,17 @@ async fn perform(req: Request, (cfg, net): &(Config, Arc<netctl::NetCtl>)) -> Re
         Request::EndSignInSessions => setup::end_sign_in_sessions("authelia.service")
             .await
             .map(|()| Response::SignInSessionsEnded),
+        Request::PowerStatus => power::sleeping()
+            .await
+            .map(|sleeping| Response::PowerStatus { sleeping }),
+        Request::Sleep => power::set_sleeping(true).await.map(|()| Response::Done),
+        Request::Wake => power::set_sleeping(false).await.map(|()| Response::Done),
+        Request::PowerOff => power::schedule(power::Off::PowerOff)
+            .await
+            .map(|()| Response::Done),
+        Request::Reboot => power::schedule(power::Off::Reboot)
+            .await
+            .map(|()| Response::Done),
         other => Err(anyhow::anyhow!("unhandled action {other}")),
     };
     result.unwrap_or_else(|e| {

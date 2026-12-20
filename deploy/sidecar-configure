@@ -30,7 +30,8 @@ die() { echo "sidecar-configure: $*" >&2; exit 1; }
 [[ "$PI_IP" =~ ^[0-9.]+$ ]] || die "--pi-ip must be an IPv4 address"
 for f in caddy/Caddyfile.tmpl caddy/landing.html.tmpl authelia/configuration.yml.tmpl \
          systemd/sidecar-helper.service systemd/sidecar-web.service systemd/authelia-sidecar.conf \
-         systemd/sidecar-boot.service boot/sidecar-boot boot/sidecar-led; do
+         systemd/sidecar-boot.service systemd/sidecar-sleep.service boot/sidecar-boot boot/sidecar-led \
+         boot/sidecar-power; do
   [[ -f "$SHARE/$f" ]] || die "missing $SHARE/$f"
 done
 
@@ -99,8 +100,8 @@ printf 'SIDECAR_DOMAIN=%s\nSIDECAR_PI_IP=%s\n' "$DOMAIN" "$PI_IP" > /etc/sidecar
 
 # Boot checks (status LED, reset file) and the LED helper the services call.
 install -d -m 0755 /usr/local/lib/sidecar
-install -m 0755 "$SHARE/boot/sidecar-boot" "$SHARE/boot/sidecar-led" /usr/local/lib/sidecar/
-install -m 0644 "$SHARE/systemd/sidecar-boot.service" /etc/systemd/system/
+install -m 0755 "$SHARE/boot/sidecar-boot" "$SHARE/boot/sidecar-led" "$SHARE/boot/sidecar-power" /usr/local/lib/sidecar/
+install -m 0644 "$SHARE/systemd/sidecar-boot.service" "$SHARE/systemd/sidecar-sleep.service" /etc/systemd/system/
 install -m 0644 "$SHARE/systemd/sidecar-helper.service" /etc/systemd/system/
 install -m 0644 "$SHARE/systemd/sidecar-web.service" /etc/systemd/system/
 systemctl daemon-reload

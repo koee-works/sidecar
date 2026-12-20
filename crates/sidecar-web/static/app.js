@@ -333,14 +333,16 @@ function renderHome(main) {
   const internet = statusTile("Internet", "globe");
   const tailscale = statusTile("Home network (Tailscale)", "house");
   const vaultTile = statusTile("Vault", "lock");
+  const asleep = sleepBanner();
   main.append(h("div", { class: "page" },
     h("div", { class: "page-head" }, h("div", {}, h("h1", {}, "Home"), h("p", { class: "muted" }, "Your Sidecar at a glance."))),
+    asleep,
     h("div", { class: "status-strip" }, internet.el, tailscale.el, vaultTile.el),
     h("h3", {}, "Apps"),
     h("div", { class: "tiles" },
       h("a", { class: "tile", href: "#/notes" }, icon("notebook-pen", "sc-icon--lg"), h("strong", {}, "Notes"), h("span", {}, "Encrypted markdown notes")),
       h("a", { class: "tile", href: "#/network" }, icon("network", "sc-icon--lg"), h("strong", {}, "Network"), h("span", {}, "Wi-Fi, USB link and Tailscale")),
-      h("a", { class: "tile", href: "#/settings" }, icon("settings", "sc-icon--lg"), h("strong", {}, "Settings"), h("span", {}, "Vault and account")))));
+      h("a", { class: "tile", href: "#/settings" }, icon("settings", "sc-icon--lg"), h("strong", {}, "Settings"), h("span", {}, "Vault, account and power")))));
 
   api("GET", "/api/network").then((n) => {
     if (!n.primary) return setStatus(internet, "Offline", "warn");
@@ -361,7 +363,7 @@ function renderHome(main) {
     st === "unlocked" ? "ok" : "warn");
   vault.refresh().then(() => showVault(vault.state)).catch(() => setStatus(vaultTile, "Unknown", "warn"));
   vault.listeners.add(showVault);
-  return () => vault.listeners.delete(showVault);
+  return () => { vault.listeners.delete(showVault); asleep.dispose(); };
 }
 
 // ------------------------------------------------------------------ notes
@@ -682,6 +684,14 @@ function renderNetwork(main) {
   const vpnBox = h("div", {}, skeleton(2));
   const scanBtn = h("button", { type: "button", class: "ghost small" }, icon("refresh-cw"), "Scan again");
   const tsBtn = h("button", { type: "button", class: "ghost small" }, icon("refresh-cw"), "Refresh");
+  // Rescan Wi-Fi and reconnect saved networks that are down or have no internet.
+  const reconnectBtn = h("button", { type: "button", class: "ghost small", title: "Reconnect saved networks that are down or have no internet", onclick: async () => {
+    reconnectBtn.disabled = true; reconnectBtn.setAttribute("aria-busy", "true");
+    try { const r = await api("POST", "/api/rescue/command", { cmd: "refresh" }); toast(r.message); }
+    catch (e) { toast(e.message); }
+    reconnectBtn.disabled = false; reconnectBtn.removeAttribute("aria-busy");
+    setTimeout(refreshAll, 3000);
+  } }, icon("rotate-ccw"), "Reconnect");
   const vpnCard = h("section", { class: "card", "aria-labelledby": "v-title", hidden: true },
     h("div", { class: "card-head" }, h("h2", { id: "v-title" }, icon("shield-check"), "VPN profiles")), vpnBox);
 
@@ -690,7 +700,7 @@ function renderNetwork(main) {
       h("p", { class: "muted" }, "How the Sidecar reaches the internet and your home network."))),
     h("div", { class: "grid" },
       h("section", { class: "card", "aria-labelledby": "c-title" },
-        h("div", { class: "card-head" }, h("h2", { id: "c-title" }, icon("network"), "Connections")), conns),
+        h("div", { class: "card-head" }, h("h2", { id: "c-title" }, icon("network"), "Connections"), reconnectBtn), conns),
       h("section", { class: "card", "aria-labelledby": "t-title" },
         h("div", { class: "card-head" }, h("h2", { id: "t-title" }, icon("house"), "Tailscale"), tsBtn), ts),
       h("section", { class: "card", "aria-labelledby": "w-title" },
@@ -1173,6 +1183,8 @@ function appearanceCard() {
 }
 
 function renderSettings(main) {
+  const pCard = powerCard();
+  const rCard = rescueCard();
   const vaultBox = h("div", {}, skeleton(2));
   const account = h("div", {}, skeleton(2));
   main.append(h("div", { class: "page" },
@@ -1182,7 +1194,7 @@ function renderSettings(main) {
         h("div", { class: "card-head" }, h("h2", { id: "v-title" }, "Vault")), vaultBox),
       h("section", { class: "card", "aria-labelledby": "a-title" },
         h("div", { class: "card-head" }, h("h2", { id: "a-title" }, "Account")), account),
-      appearanceCard())));
+      appearanceCard(), pCard, rCard)));
 
   const drawVault = () => {
     const st = vault.state;
@@ -1229,7 +1241,7 @@ function renderSettings(main) {
     if (account.lastChild && me.logout_url) account.lastChild.style.marginTop = "16px";
   }).catch((e) => account.replaceChildren(errorBox(e)));
 
-  return () => vault.listeners.delete(drawVault);
+  return () => { vault.listeners.delete(drawVault); pCard.dispose(); rCard.dispose(); };
 }
 
 async function lockVault() {
@@ -1238,6 +1250,243 @@ async function lockVault() {
     vault.set("locked");
     toast("Vault locked.");
   } catch (e) { toast(e.message); }
+}
+
+// ------------------------------------------------------------------ phone rescue
+
+/**
+ * The Bluetooth remote page, published from this repository to GitHub Pages so a phone can
+ * open it over its own mobile data (.github/workflows/remote-page.yml). The dashboard also
+ * serves a copy at /remote/ for testing.
+ */
+const REMOTE_URL = "https://koee-works.github.io/sidecar/remote/";
+
+/**
+ * Settings card for reaching the Sidecar from a phone when its network is broken: the
+ * Bluetooth remote (pair phones, use a phone's internet) and the rescue Wi-Fi hotspot.
+ */
+function rescueCard() {
+  const body = h("div", {}, skeleton(3));
+  let timer = null;
+  let showPassword = false;
+
+  const toggle = (id, label, hint, checked, onchange) => {
+    const box = h("input", { type: "checkbox", id, checked: checked ? true : null });
+    box.addEventListener("change", async () => {
+      box.disabled = true;
+      try { draw(await onchange(box.checked)); } catch (e) { box.checked = !box.checked; toast(e.message); }
+      box.disabled = false;
+    });
+    return h("div", { class: "toggle" }, h("label", { class: "inline", for: id }, box, h("span", {}, label, h("span", { class: "hint" }, hint))));
+  };
+  const busyButton = (label, ic, cls, fn) => {
+    const b = h("button", { type: "button", class: cls, onclick: async () => {
+      b.disabled = true; b.setAttribute("aria-busy", "true");
+      try { await fn(); } catch (e) { toast(e.message); }
+      b.disabled = false; b.removeAttribute("aria-busy");
+    } }, ic ? icon(ic) : null, label);
+    return b;
+  };
+  const load = async () => draw(await api("GET", "/api/rescue"));
+
+  function bluetoothPart(bt) {
+    if (!bt.available) {
+      return [h("h3", {}, icon("bluetooth"), " Bluetooth remote"),
+        h("p", { class: "muted" }, "No Bluetooth adapter found. The Pi 4's built-in one appears once Bluetooth is running.")];
+    }
+    const phones = h("ul", { class: "list" });
+    for (const d of bt.devices) {
+      const tags = [d.connected ? h("span", { class: "tag ok" }, "Connected") : null,
+        d.sharing_internet ? h("span", { class: "tag ok" }, "Sharing internet") : null];
+      const share = d.can_share_internet
+        ? busyButton(d.sharing_internet ? "Stop using its internet" : "Use its internet", "globe", "ghost small", async () => {
+          const r = await api("POST", "/api/rescue/command", { cmd: "phone_internet", on: !d.sharing_internet, address: d.address });
+          toast(r.message); await load();
+        })
+        : null;
+      const forget = busyButton("Forget", "x", "danger small", async () => {
+        draw(await api("POST", "/api/rescue/forget", { address: d.address })); toast(`${d.name || d.address} forgotten.`);
+      });
+      phones.append(h("li", {}, h("div", { class: "name" }, icon("smartphone"), " ", d.name || d.address, " ", ...tags),
+        h("div", { class: "row" }, share, forget)));
+    }
+    if (!bt.devices.length) phones.append(h("li", { class: "muted" }, "No phones paired yet."));
+
+    let pairing;
+    if (bt.pairing_open) {
+      pairing = h("div", { class: "confirm", role: "status" },
+        h("strong", {}, bt.passkey ? `Type ${bt.passkey} on your phone` : "Waiting for your phone…"),
+        h("p", { class: "muted" }, bt.passkey
+          ? "Then confirm on the phone. This code only works for this pairing."
+          : `On your Android phone, open the Sidecar remote in Chrome and tap Connect. ${bt.pairing_secs_left} seconds left.`),
+        h("div", { class: "row" },
+          h("a", { class: "button ghost", href: REMOTE_URL, target: "_blank", rel: "noopener" }, icon("external-link"), "Open the remote page"),
+          busyButton("Stop pairing", null, "ghost", async () => draw(await api("POST", "/api/rescue/pairing", { open: false })))));
+    } else {
+      pairing = h("div", { class: "row" },
+        busyButton("Pair a phone", "bluetooth", "", async () => draw(await api("POST", "/api/rescue/pairing", { open: true }))),
+        h("a", { class: "button ghost", href: REMOTE_URL, target: "_blank", rel: "noopener" }, icon("external-link"), "Remote page"));
+    }
+    return [
+      h("h3", {}, icon("bluetooth"), " Bluetooth remote"),
+      toggle("rescue-bt", "Let paired phones fix the network over Bluetooth",
+        "Refresh or undo network changes, join Wi-Fi, use the phone's internet, sleep, restart. Phones can't see your notes or files.",
+        bt.enabled, (on) => api("PUT", "/api/rescue/settings", { bluetooth: on })),
+      phones, pairing];
+  }
+
+  function hotspotPart(hs) {
+    const pw = h("code", {}, showPassword ? hs.password : "••••••••••••");
+    return [
+      h("h3", {}, icon("radio-tower"), " Rescue hotspot"),
+      h("p", { class: "muted" }, `A Wi-Fi network the Sidecar makes itself. Join it from any phone and open ${hs.url} for the same controls.`),
+      h("dl", { class: "facts" },
+        h("dt", {}, "State"), h("dd", { class: hs.active ? "ok" : "" }, hs.active ? "On" : "Off"),
+        h("dt", {}, "Network"), h("dd", {}, hs.ssid),
+        h("dt", {}, "Password"), h("dd", {}, pw, " ",
+          h("button", { type: "button", class: "ghost small", onclick: () => { showPassword = !showPassword; pw.textContent = showPassword ? hs.password : "••••••••••••"; } }, showPassword ? "Hide" : "Show"))),
+      toggle("rescue-auto", "Start it by itself after 2 minutes without internet",
+        "It stops again once internet is back, or after 10 minutes nobody uses it. While it's on, Wi-Fi can't be used for internet.",
+        hs.auto_start, (on) => api("PUT", "/api/rescue/settings", { auto_hotspot: on })),
+      h("div", { class: "row" }, busyButton(hs.active ? "Turn off" : "Turn on now", "radio-tower", hs.active ? "ghost" : "", async () => {
+        const r = await api("POST", "/api/rescue/command", { cmd: "hotspot", on: !hs.active });
+        toast(r.message); await load();
+      }))];
+  }
+
+  function draw(r) {
+    body.replaceChildren(...bluetoothPart(r.bluetooth), ...hotspotPart(r.hotspot));
+    // Poll while pairing, to show the passkey and pick up the new phone.
+    clearTimeout(timer);
+    if (r.bluetooth.pairing_open) timer = setTimeout(() => load().catch(() => {}), 2000);
+  }
+
+  load().catch((e) => body.replaceChildren(errorBox(e)));
+  const card = h("section", { class: "card rescue", "aria-labelledby": "r-title" },
+    h("div", { class: "card-head" }, h("h2", { id: "r-title" }, icon("life-buoy"), "Phone rescue")), body);
+  card.dispose = () => clearTimeout(timer);
+  return card;
+}
+
+// ------------------------------------------------------------------ power
+
+/**
+ * Shut down, restart, sleep and wake. Each asks first, in place, naming what happens. The
+ * vault locks before any of them except wake (the server does it too).
+ */
+const POWER = {
+  sleep: {
+    label: "Sleep", icon: "moon", busy: "Going to sleep…",
+    ask: "Put the Sidecar to sleep?",
+    detail: "Your vault locks, the processor slows down, and Wi-Fi turns off unless it's your internet connection. The USB link and Bluetooth stay on, so you can wake it here or from your phone.",
+  },
+  restart: {
+    label: "Restart", icon: "rotate-ccw", busy: "Restarting…",
+    ask: "Restart the Sidecar?",
+    detail: "Your vault locks and the dashboard goes away for about a minute. This page comes back by itself.",
+  },
+  shutdown: {
+    label: "Shut down", icon: "power", busy: "Shutting down…", danger: true,
+    ask: "Shut down the Sidecar?",
+    detail: "Your vault locks and the Sidecar switches off. To turn it back on, unplug it and plug it in again.",
+  },
+};
+
+const power = {
+  sleeping: false,
+  /** "shutdown" or "restart" once one has been sent, so the disconnected screen says so. */
+  expecting: null,
+  listeners: new Set(),
+  set(sleeping) {
+    if (sleeping === this.sleeping) return;
+    this.sleeping = sleeping;
+    for (const fn of this.listeners) fn(sleeping);
+  },
+  async refresh() { this.set(!!(await api("GET", "/api/power")).sleeping); },
+  async run(action) {
+    if (action !== "wake" && cleanup) { try { await cleanup(); } catch { /* ignore */ } cleanup = null; }
+    await api("POST", `/api/power/${action}`);
+    if (action === "shutdown" || action === "restart") {
+      this.expecting = action;
+      vault.set("locked");
+      showPoweringDown(action);
+      return;
+    }
+    if (action === "sleep") vault.set("locked");
+    this.set(action === "sleep");
+    toast(action === "sleep" ? "The Sidecar is asleep." : "The Sidecar is awake.");
+  },
+};
+
+/** A button that opens an inline "are you sure" panel naming the action. */
+function powerControl(action, slot) {
+  const p = POWER[action];
+  return h("button", { type: "button", class: p.danger ? "danger" : "ghost", onclick: () => {
+    const go = h("button", { type: "button", class: p.danger ? "danger" : "", onclick: async () => {
+      go.disabled = true; cancel.disabled = true;
+      go.setAttribute("aria-busy", "true");
+      go.textContent = p.busy;
+      try { await power.run(action); slot.replaceChildren(); } catch (e) {
+        slot.replaceChildren(errorBox(e));
+      }
+    } }, p.label);
+    const cancel = h("button", { type: "button", class: "ghost", onclick: () => slot.replaceChildren() }, "Cancel");
+    slot.replaceChildren(h("div", { class: "confirm", role: "group", "aria-label": p.ask },
+      h("strong", {}, p.ask), h("p", { class: "muted" }, p.detail), h("div", { class: "row" }, go, cancel)));
+    cancel.focus();
+  } }, icon(p.icon), p.label);
+}
+
+function wakeButton() {
+  return h("button", { type: "button", onclick: async (ev) => {
+    const b = ev.currentTarget;
+    b.disabled = true; b.setAttribute("aria-busy", "true");
+    try { await power.run("wake"); } catch (e) { toast(e.message); b.disabled = false; b.removeAttribute("aria-busy"); }
+  } }, icon("sun"), "Wake up");
+}
+
+function powerCard() {
+  const body = h("div", {}, skeleton(2));
+  const draw = () => {
+    const slot = h("div", {});
+    body.replaceChildren(
+      h("dl", { class: "facts" },
+        h("dt", {}, "State"), h("dd", { class: power.sleeping ? "warn" : "ok" }, power.sleeping ? "Asleep" : "Awake")),
+      h("div", { class: "row power-row" },
+        power.sleeping ? wakeButton() : powerControl("sleep", slot),
+        powerControl("restart", slot), powerControl("shutdown", slot)),
+      slot);
+  };
+  power.refresh().then(draw).catch((e) => body.replaceChildren(errorBox(e)));
+  power.listeners.add(draw);
+  const card = h("section", { class: "card", "aria-labelledby": "p-title" },
+    h("div", { class: "card-head" }, h("h2", { id: "p-title" }, "Power")), body);
+  card.dispose = () => power.listeners.delete(draw);
+  return card;
+}
+
+/** Shown on Home while asleep. */
+function sleepBanner() {
+  const el = h("div", { class: "banner sleep-banner", role: "status", hidden: true });
+  const draw = () => {
+    el.hidden = !power.sleeping;
+    el.replaceChildren(h("strong", {}, "The Sidecar is asleep."),
+      h("span", { class: "muted" }, " Wi-Fi may be off and the vault is locked."), h("div", { class: "row" }, wakeButton()));
+  };
+  power.refresh().then(draw).catch(() => {});
+  power.listeners.add(draw);
+  el.dispose = () => power.listeners.delete(draw);
+  return el;
+}
+
+function showPoweringDown(action) {
+  const restart = action === "restart";
+  $("#main").replaceChildren(h("div", { class: "gate" }, h("div", { class: "card", role: "status" },
+    h("h1", {}, restart ? "Restarting the Sidecar" : "Shutting down the Sidecar"),
+    h("p", { class: "muted" }, restart
+      ? "This page reconnects by itself once it's back, usually within a minute."
+      : "Wait until the green light stops flashing, then it's safe to unplug. To turn it back on, plug it in again."))));
+  $("#lock-btn").hidden = true;
 }
 
 // ------------------------------------------------------------------ unplugged
@@ -1254,6 +1503,12 @@ function hideEverything() {
   if (cleanup) { try { cleanup(); } catch { /* the server is gone anyway */ } cleanup = null; }
   vault.listeners.clear();
   for (const el of document.querySelectorAll("textarea, input")) el.value = "";
+  if (power.expecting) {
+    showPoweringDown(power.expecting);
+    $("#who").textContent = "";
+    statusBar.disconnected(power.expecting === "restart" ? "Sidecar restarting" : "Sidecar off");
+    return;
+  }
   $("#main").replaceChildren(h("div", { class: "gate" }, h("div", { class: "card", role: "alert" },
     h("h1", {}, "Sidecar disconnected"),
     h("p", { class: "muted" }, "Your notes and files are hidden because the Sidecar stopped answering. Plug it back in and this page signs you in again."))));
@@ -1388,12 +1643,12 @@ const statusBar = (() => {
       document.addEventListener("visibilitychange", () => { if (!document.hidden && !gone) { network(); tailscale(); } });
     },
     refresh() { network(); tailscale(); },
-    disconnected() {
+    disconnected(label = "Sidecar not responding") {
       for (const t of timers) clearInterval(t);
       timers = [];
       for (const id of ["net", "ts", "vpn", "vault"]) set(id, "–", "");
       for (const id of ["down", "up"]) { const el = $(`#sb-${id} .sb-text`); if (el) el.textContent = "–"; }
-      set("link", "Sidecar not responding", "bad");
+      set("link", label, "bad");
     },
   };
 })();

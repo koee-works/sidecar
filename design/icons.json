@@ -55,6 +55,12 @@
     "shield",
     "shield-off",
     "signal",
-    "cable"
+    "cable",
+    "power",
+    "rotate-ccw",
+    "bluetooth",
+    "radio-tower",
+    "life-buoy",
+    "smartphone"
   ]
 }

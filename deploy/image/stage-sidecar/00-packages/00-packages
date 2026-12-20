@@ -5,3 +5,4 @@ rpi-usb-gadget
 curl
 ca-certificates
 nftables
+bluez

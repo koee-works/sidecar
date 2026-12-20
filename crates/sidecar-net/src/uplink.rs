@@ -18,6 +18,8 @@ use sidecar_proto::{Connectivity, UplinkKind, UplinkState};
 /// NetworkManager device types (NMDeviceType).
 pub const NM_DEVICE_ETHERNET: u32 = 1;
 pub const NM_DEVICE_WIFI: u32 = 2;
+/// A phone sharing its internet over Bluetooth (PAN).
+pub const NM_DEVICE_BT: u32 = 5;
 
 /// NetworkManager metered values (NMMetered).
 pub const NM_METERED_YES: u32 = 1;
@@ -84,6 +86,7 @@ pub fn classify(d: &DeviceFacts<'_>) -> Option<UplinkKind> {
             Some(UplinkKind::PhoneHotspot)
         }
         NM_DEVICE_ETHERNET => Some(UplinkKind::Ethernet),
+        NM_DEVICE_BT => Some(UplinkKind::PhoneHotspot),
         _ => None,
     }
 }
@@ -361,6 +364,12 @@ mod tests {
             ..eth.clone()
         };
         assert_eq!(classify(&tether), Some(UplinkKind::PhoneHotspot));
+        let bt_pan = DeviceFacts {
+            device_type: NM_DEVICE_BT,
+            interface: "AA:BB:CC:DD:EE:FF",
+            ..Default::default()
+        };
+        assert_eq!(classify(&bt_pan), Some(UplinkKind::PhoneHotspot));
         let other = DeviceFacts {
             device_type: 14,
             ..Default::default()

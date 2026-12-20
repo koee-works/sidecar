@@ -76,6 +76,9 @@ pub fn router(state: Arc<AppState>) -> Router {
         .route("/api/wifi", get(wifi))
         .route("/api/wifi/connect", post(wifi_connect))
         .route("/api/tailscale", get(tailscale))
+        .route("/api/power", get(crate::power::status))
+        .route("/api/power/{action}", post(crate::power::act))
+        .merge(crate::rescue::dashboard_routes())
         .merge(crate::net_api::routes())
         .merge(state.hostlink.clone().router())
         .layer(middleware::from_fn_with_state(state.clone(), require_user));
