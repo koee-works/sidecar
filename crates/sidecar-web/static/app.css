@@ -303,6 +303,7 @@ button.icon-only.armed { width: auto; padding: 0 var(--sc-space-2); color: var(-
 @media (max-width: 40rem) {
   .file-list-head, .file-list > li { grid-template-columns: var(--sc-size-icon-sm) minmax(0, 1fr) 4.5rem 5.5rem; }
   .file-date { display: none; }
+}
 
 /* Split view needs room for two columns; narrower screens get the editor alone. */
 @media (max-width: 64rem) {

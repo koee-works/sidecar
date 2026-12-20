@@ -1275,6 +1275,45 @@ mod tests {
         }
     }
 
+    /// Braces in the stylesheets balance and never close more than they opened. A missing
+    /// `}` after an `@media` block silently scopes every later rule to that media query.
+    #[test]
+    fn stylesheets_balance_braces() {
+        for (name, src) in [
+            ("tokens.css", TOKENS_CSS),
+            ("sidecar.css", SIDECAR_CSS),
+            ("app.css", APP_CSS),
+        ] {
+            let mut depth = 0i32;
+            let mut rest = src;
+            while let Some(i) = rest.find(['{', '}', '/', '"']) {
+                let c = rest.as_bytes()[i];
+                rest = &rest[i + 1..];
+                match c {
+                    b'/' if rest.starts_with('*') => {
+                        let end = rest
+                            .find("*/")
+                            .unwrap_or_else(|| panic!("{name}: unclosed comment"));
+                        rest = &rest[end + 2..];
+                    }
+                    b'"' => {
+                        let end = rest
+                            .find('"')
+                            .unwrap_or_else(|| panic!("{name}: unclosed string"));
+                        rest = &rest[end + 1..];
+                    }
+                    b'{' => depth += 1,
+                    b'}' => {
+                        depth -= 1;
+                        assert!(depth >= 0, "{name} has an extra }}");
+                    }
+                    _ => {}
+                }
+            }
+            assert_eq!(depth, 0, "{name} has {depth} unclosed {{");
+        }
+    }
+
     /// Every `var(--sc-…)` in the stylesheets and page code names a token that exists, and
     /// every icon the page uses is in the sprite.
     #[test]
