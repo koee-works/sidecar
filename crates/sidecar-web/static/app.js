@@ -222,7 +222,7 @@ function vaultGate(onOpen) {
         vault.hasRecoveryKey ? h("button", { type: "button", class: "link", onclick: recoverForm }, "Forgot it? Use your recovery key") : null));
     card.replaceChildren(
       h("h1", {}, "Vault locked"),
-      h("p", { class: "muted" }, `Notes are encrypted. Unlock the vault to open them. It locks again after ${vault.idleMinutes} minutes without use.`),
+      h("p", { class: "muted" }, `Notes and files are encrypted. Unlock the vault to open them. It locks again after ${vault.idleMinutes} minutes without use.`),
       form);
     setTimeout(() => pass.focus(), 0);
   }
@@ -272,7 +272,7 @@ function vaultGate(onOpen) {
 
 // ------------------------------------------------------------------ router
 
-const routes = { home: renderHome, notes: renderNotes, network: renderNetwork, settings: renderSettings };
+const routes = { home: renderHome, notes: renderNotes, files: renderFiles, network: renderNetwork, settings: renderSettings };
 let cleanup = null;
 
 function currentRoute() {
@@ -354,6 +354,7 @@ function renderHome(main) {
     h("h3", {}, "Apps"),
     h("div", { class: "tiles" },
       h("a", { class: "tile", href: "#/notes" }, icon("notebook-pen", "sc-icon--lg"), h("strong", {}, "Notes"), h("span", {}, "Encrypted markdown notes")),
+      h("a", { class: "tile", href: "#/files" }, icon("folder", "sc-icon--lg"), h("strong", {}, "Files"), h("span", {}, "Encrypted files, and this computer's")),
       h("a", { class: "tile", href: "#/network" }, icon("network", "sc-icon--lg"), h("strong", {}, "Network"), h("span", {}, "Wi-Fi, USB link and Tailscale")),
       h("a", { class: "tile", href: "#/settings" }, icon("settings", "sc-icon--lg"), h("strong", {}, "Settings"), h("span", {}, "Vault, account and power")))));
 
@@ -1664,6 +1665,703 @@ const statusBar = (() => {
     },
   };
 })();
+
+// ------------------------------------------------------------------ files
+//
+// Two panes side by side, each showing one place:
+// - "Sidecar": the owner's files, encrypted in the vault (/api/files).
+// - "Transfer area": the plain, flat folder the /host/ page and LocalSend use (/api/host/files).
+// - "This computer": a folder on the host, reached only through the browser. Where the
+//   browser has folder access (Chrome, Edge), the pane can browse and save into the folder
+//   the owner picks, after the browser asks them. Elsewhere it shows files they pick, and
+//   files copied to it are downloaded. Nothing is installed on the host either way.
+// Copy sends the selection to the folder open in the other pane.
+
+const FILE_TYPES = {
+  // Only these open in the browser; everything else downloads. Mirrors inline_type() on
+  // the server, so a file can never run as a page on Sidecar's address.
+  pdf: "application/pdf", png: "image/png", jpg: "image/jpeg", jpeg: "image/jpeg", gif: "image/gif",
+  webp: "image/webp", webm: "video/webm", mp4: "video/mp4",
+  txt: "text/plain", md: "text/plain", markdown: "text/plain", log: "text/plain", csv: "text/plain",
+};
+function fileExt(name) { const i = name.lastIndexOf("."); return i > 0 ? name.slice(i + 1).toLowerCase() : ""; }
+function viewable(name) { return FILE_TYPES[fileExt(name)] || null; }
+function fileIcon(e) {
+  if (e.kind === "folder") return "folder";
+  const t = viewable(e.name) || "";
+  return t.startsWith("image/") ? "file-image" : t.startsWith("video/") ? "file-video" : t.startsWith("text/") || t === "application/pdf" ? "file-text" : "file";
+}
+function fmtSize(n) {
+  if (n === null || n === undefined) return "";
+  if (n < 1000) return `${n} B`;
+  const units = ["KB", "MB", "GB", "TB"];
+  let v = n, i = -1;
+  do { v /= 1000; i++; } while (v >= 1000 && i < units.length - 1);
+  return `${v < 10 ? v.toFixed(1) : Math.round(v)} ${units[i]}`;
+}
+function fmtDate(ms) {
+  if (!ms) return "";
+  const d = new Date(ms);
+  const sameYear = d.getFullYear() === new Date().getFullYear();
+  return d.toLocaleDateString(undefined, sameYear ? { month: "short", day: "numeric" } : { year: "numeric", month: "short", day: "numeric" }) +
+    (Date.now() - ms < 86400000 ? ` ${d.toLocaleTimeString(undefined, { hour: "2-digit", minute: "2-digit" })}` : "");
+}
+
+/** Starts a download of a same-origin URL without leaving the page. */
+function downloadUrl(url) {
+  const a = h("a", { href: url, download: "", hidden: true });
+  document.body.append(a);
+  a.click();
+  a.remove();
+}
+
+/** PUT a file with upload progress (fetch can't report it). */
+function putFile(url, file, onProgress, signal) {
+  return new Promise((resolve, reject) => {
+    const xhr = new XMLHttpRequest();
+    xhr.open("PUT", url);
+    xhr.upload.onprogress = (e) => { if (e.lengthComputable && onProgress) onProgress(e.loaded / e.total); };
+    xhr.onload = () => {
+      let data = null;
+      try { data = JSON.parse(xhr.responseText); } catch { /* not JSON */ }
+      if (xhr.status >= 200 && xhr.status < 300) return resolve(data);
+      if (data && data.code === "vault_locked") vault.set("locked");
+      reject(new ApiError((data && data.error) || `The upload failed (${xhr.status}).`, xhr.status, data));
+    };
+    xhr.onerror = () => reject(new ApiError("The connection to Sidecar dropped.", 0));
+    xhr.onabort = () => reject(new ApiError("Stopped.", 0, { code: "aborted" }));
+    if (signal) signal.addEventListener("abort", () => xhr.abort(), { once: true });
+    xhr.send(file);
+  });
+}
+
+// ---- remembered host folder (IndexedDB holds the handle; the browser asks again on use)
+
+const hostMemory = {
+  db() {
+    return new Promise((resolve, reject) => {
+      const r = indexedDB.open("sidecar-files", 1);
+      r.onupgradeneeded = () => r.result.createObjectStore("handles");
+      r.onsuccess = () => resolve(r.result);
+      r.onerror = () => reject(r.error);
+    });
+  },
+  async get() {
+    try {
+      const db = await this.db();
+      return await new Promise((resolve) => {
+        const q = db.transaction("handles").objectStore("handles").get("host");
+        q.onsuccess = () => resolve(q.result || null);
+        q.onerror = () => resolve(null);
+      });
+    } catch { return null; }
+  },
+  async set(handle) {
+    try {
+      const db = await this.db();
+      db.transaction("handles", "readwrite").objectStore("handles").put(handle, "host");
+    } catch { /* private window: just don't remember */ }
+  },
+};
+
+// ---- places: each one lists, and some can write. Folder refs are opaque to the pane.
+
+const hasFolderAccess = typeof window.showDirectoryPicker === "function";
+
+function vaultPlace() {
+  return {
+    id: "vault", label: "Sidecar", icon: "hard-drive", canMkdir: true, canRename: true, canUpload: true, canMove: true,
+    root: null,
+    async list(folder) {
+      const r = await api("GET", `/api/files${folder ? `?folder=${encodeURIComponent(folder)}` : ""}`);
+      return {
+        path: r.path.map((e) => ({ ref: e.id, name: e.name })),
+        entries: r.entries.map((e) => ({ ref: e.id, key: e.id, name: e.name, kind: e.kind, size: e.kind === "file" ? e.size : null, modified: e.modified })),
+        footer: `${fmtSize(r.used_bytes)} used${r.free_bytes !== null && r.free_bytes !== undefined ? ` · ${fmtSize(r.free_bytes)} free` : ""} · encrypted`,
+      };
+    },
+    url(e, inline) { return `/api/files/${encodeURIComponent(e.ref)}/content${inline ? "?inline=1" : ""}`; },
+    async mkdir(folder, name, renameIfTaken) {
+      const e = await api("POST", "/api/files/folders", { parent: folder, name, rename_if_taken: !!renameIfTaken });
+      return e.id;
+    },
+    async rename(e, name) { await api("PATCH", `/api/files/${encodeURIComponent(e.ref)}`, { name }); },
+    async move(e, folder) { await api("PATCH", `/api/files/${encodeURIComponent(e.ref)}`, { parent: folder }); },
+    async remove(e) { await api("DELETE", `/api/files/${encodeURIComponent(e.ref)}`); },
+    upload(folder, name, file, onProgress, signal) {
+      const q = new URLSearchParams({ name });
+      if (folder) q.set("parent", folder);
+      return putFile(`/api/files/upload?${q}`, file, onProgress, signal);
+    },
+  };
+}
+
+function transferPlace() {
+  const url = (name) => `/api/host/files/${encodeURIComponent(name)}`;
+  return {
+    id: "transfer", label: "Transfer area", icon: "inbox", canUpload: true, flat: true,
+    root: null,
+    async list() {
+      const r = await api("GET", "/api/host/files");
+      return {
+        path: [],
+        entries: r.files.map((f) => ({ ref: f.name, key: f.name, name: f.name, kind: "file", size: f.size, modified: f.modified_unix * 1000 })),
+        footer: `${fmtSize(r.used_bytes)} of ${fmtSize(r.max_total_bytes)} used · not encrypted · shared with the This computer page`,
+      };
+    },
+    url(e, inline) { return url(e.name) + (inline ? "?inline=true" : ""); },
+    async remove(e) { await api("DELETE", url(e.name)); },
+    upload(_folder, name, file, onProgress, signal) { return putFile(url(name), file, onProgress, signal); },
+  };
+}
+
+/** A host folder through the File System Access API (Chrome, Edge). Refs are handles. */
+function hostPlace(rootHandle) {
+  async function freeName(dir, name, isDir) {
+    const exists = async (n) => {
+      try { await (isDir ? dir.getDirectoryHandle(n) : dir.getFileHandle(n)); return true; }
+      catch { return false; }
+    };
+    if (!(await exists(name))) return name;
+    const i = name.lastIndexOf(".");
+    const [stem, ext] = !isDir && i > 0 ? [name.slice(0, i), name.slice(i)] : [name, ""];
+    for (let n = 1; n < 1000; n++) {
+      const c = `${stem} (${n})${ext}`;
+      if (!(await exists(c))) return c;
+    }
+    throw new Error(`Too many copies of “${name}”.`);
+  }
+  return {
+    id: "host", label: "This computer", icon: "laptop", canMkdir: true, canRename: false, writable: true,
+    root: rootHandle, rootName: rootHandle.name,
+    async list(dir, parents) {
+      const entries = [];
+      for await (const [name, handle] of dir.entries()) {
+        if (handle.kind === "directory") {
+          entries.push({ ref: handle, key: `d:${name}`, name, kind: "folder", size: null, modified: null, parent: dir });
+        } else {
+          let size = null, modified = null;
+          try { const f = await handle.getFile(); size = f.size; modified = f.lastModified; } catch { /* locked or gone */ }
+          entries.push({ ref: handle, key: `f:${name}`, name, kind: "file", size, modified, parent: dir });
+        }
+      }
+      entries.sort((a, b) => (a.kind !== b.kind ? (a.kind === "folder" ? -1 : 1) : a.name.localeCompare(b.name, undefined, { sensitivity: "base", numeric: true })));
+      return { path: parents.map((d) => ({ ref: d, name: d.name })), entries, footer: "On this computer · Sidecar sees only this folder, and only while this page is open" };
+    },
+    async file(e) { return e.ref.getFile(); },
+    async view(e) {
+      const type = viewable(e.name);
+      const f = await e.ref.getFile();
+      const url = URL.createObjectURL(new Blob([f], { type }));
+      window.open(url, "_blank", "noopener");
+      setTimeout(() => URL.revokeObjectURL(url), 60000);
+    },
+    async mkdir(dir, name, renameIfTaken) {
+      if (!renameIfTaken) {
+        try { await dir.getDirectoryHandle(name); throw new ApiError(`There's already something called “${name}” in that folder.`, 409); }
+        catch (e) { if (e instanceof ApiError) throw e; }
+      }
+      return dir.getDirectoryHandle(await freeName(dir, name, true), { create: true });
+    },
+    async remove(e) { await e.parent.removeEntry(e.name, { recursive: true }); },
+    /** Saves a download (a fetch Response) into `dir` under a free name. */
+    async save(dir, name, res, onProgress, signal) {
+      const fh = await dir.getFileHandle(await freeName(dir, name, false), { create: true });
+      const w = await fh.createWritable();
+      const total = Number(res.headers.get("content-length")) || 0;
+      let done = 0;
+      const counter = new TransformStream({ transform(chunk, ctl) { done += chunk.byteLength; if (total && onProgress) onProgress(done / total); ctl.enqueue(chunk); } });
+      try {
+        await res.body.pipeThrough(counter).pipeTo(w, { signal });
+      } catch (e) {
+        try { await dir.removeEntry(fh.name); } catch { /* already gone */ }
+        throw signal && signal.aborted ? new ApiError("Stopped.", 0, { code: "aborted" }) : e;
+      }
+    },
+  };
+}
+
+/** Files the owner picked in a browser without folder access. Read-only; saving downloads. */
+function pickedPlace(files) {
+  // Folder picks carry their path in webkitRelativePath: build a tree from it.
+  let root = { name: "Picked files", dirs: new Map(), files: [] };
+  for (const f of files) {
+    const parts = (f.webkitRelativePath || f.name).split("/");
+    let node = root;
+    for (const p of parts.slice(0, -1)) {
+      if (!node.dirs.has(p)) node.dirs.set(p, { name: p, dirs: new Map(), files: [] });
+      node = node.dirs.get(p);
+    }
+    node.files.push(f);
+  }
+  // A picked folder: show its contents, under its own name.
+  if (!root.files.length && root.dirs.size === 1) root = [...root.dirs.values()][0];
+  return {
+    id: "host", label: "This computer", icon: "laptop", picked: true,
+    root, rootName: root.name,
+    async list(node, parents) {
+      const entries = [
+        ...[...node.dirs.values()].map((d) => ({ ref: d, key: `d:${d.name}`, name: d.name, kind: "folder", size: null, modified: null })),
+        ...node.files.map((f, i) => ({ ref: f, key: `f:${i}:${f.name}`, name: f.name, kind: "file", size: f.size, modified: f.lastModified })),
+      ].sort((a, b) => (a.kind !== b.kind ? (a.kind === "folder" ? -1 : 1) : a.name.localeCompare(b.name, undefined, { sensitivity: "base", numeric: true })));
+      return { path: parents.map((d) => ({ ref: d, name: d.name })), entries, footer: "Files you picked · copies to this side are downloaded" };
+    },
+    async file(e) { return e.ref; },
+    async view(e) {
+      const url = URL.createObjectURL(new Blob([e.ref], { type: viewable(e.name) }));
+      window.open(url, "_blank", "noopener");
+      setTimeout(() => URL.revokeObjectURL(url), 60000);
+    },
+  };
+}
+
+/** The host before a folder is chosen. It can still receive copies (as downloads). */
+function hostNothingPlace() {
+  return { id: "host", label: "This computer", icon: "laptop", empty: true, root: null, async list() { return { path: [], entries: [] }; } };
+}
+
+// ---- the page
+
+function renderFiles(main) {
+  const status = h("div", { class: "files-progress", hidden: true, role: "status", "aria-live": "polite" });
+  const left = filePane("vault");
+  const right = filePane("host");
+  left.other = right; right.other = left;
+  const info = fold("files-about", "How Sidecar keeps your files",
+    h("dl", { class: "facts" },
+      h("dt", {}, "Sidecar"), h("dd", {}, "Encrypted with your vault key, names included. Locking the vault hides them."),
+      h("dt", {}, "Transfer area"), h("dd", {}, "A plain drop box shared with the This computer page and LocalSend. Not encrypted, so move files to Sidecar to keep them."),
+      h("dt", {}, "This computer"), h("dd", {},
+        hasFolderAccess
+          ? "Your browser asks before Sidecar can see a folder here, and Sidecar sees only that folder, only while this page is open."
+          : "This browser can't open folders for Sidecar. Pick files or a folder to copy them in; copies to this computer go to your Downloads folder. Chrome and Edge can open folders.")));
+  const card = h("section", { class: "card files-card", "aria-label": "Files" },
+    h("div", { class: "file-panes" }, left.el, right.el), status, info);
+  main.append(h("div", { class: "page" },
+    h("div", { class: "page-head" }, h("div", {}, h("h1", {}, "Files"),
+      h("p", { class: "muted" }, "Your files on Sidecar, and on this computer when the browser allows it."))),
+    sections(card)));
+
+  // One copy at a time; the progress strip below the panes shows it.
+  let job = null;
+  function progress(text, frac) {
+    status.hidden = false;
+    const bar = h("div", { class: "files-bar" }, h("span", { style: undefined }));
+    bar.firstChild.style.width = `${Math.round((frac || 0) * 100)}%`;
+    status.replaceChildren(h("span", { class: "files-progress-text" }, text), bar,
+      h("button", { type: "button", class: "ghost small", onclick: () => job && job.abort() }, "Stop"));
+  }
+  function done(msg) { status.hidden = true; status.replaceChildren(); if (msg) toast(msg); }
+
+  async function run(label, fn) {
+    if (job) { toast("Wait for the copy in progress to finish."); return; }
+    job = new AbortController();
+    try { await fn(job.signal); }
+    catch (e) { if (!(e.body && e.body.code === "aborted")) toast(e.message || String(e)); else toast("Stopped."); }
+    finally { job = null; done(); left.refresh(); right.refresh(); }
+  }
+
+  /** Copy (or move, within Sidecar) the selection of `from` into the folder open in `to`. */
+  function copy(from, to, items) {
+    return run("copy", async (signal) => {
+      const src = from.place, dst = to.place;
+      let n = 0, skipped = 0;
+      const total = items.length;
+      async function one(item, folder) {
+        if (signal.aborted) throw new ApiError("Stopped.", 0, { code: "aborted" });
+        if (item.kind === "folder") {
+          if (!dst.canMkdir || src.flat) { skipped++; return; }
+          const sub = await dst.mkdir(folder, item.name, true);
+          const parents = [];
+          const { entries } = await src.list(item.ref, parents);
+          for (const c of entries) await one(c, sub);
+          return;
+        }
+        n++;
+        const tick = (f) => progress(total > 1 || item !== items[0] ? `Copying ${item.name} (file ${n})` : `Copying ${item.name}`, f);
+        tick(0);
+        if (src.id === "transfer" && dst.id === "vault") {
+          await api("POST", "/api/files/from-transfer", { name: item.name, parent: folder });
+        } else if (src.id === "vault" && dst.id === "transfer") {
+          await api("POST", `/api/files/${encodeURIComponent(item.ref)}/to-transfer`);
+        } else if (dst.id === "host" && !dst.writable) {
+          downloadUrl(src.url(item, false));
+        } else if (dst.id === "host") {
+          const res = await fetch(src.url(item, false), { credentials: "same-origin", signal });
+          if (!res.ok) throw new ApiError(`Sidecar couldn't read “${item.name}” (${res.status}).`, res.status);
+          await dst.save(folder, item.name, res, tick, signal);
+        } else if (src.id === "host") {
+          await dst.upload(folder, item.name, await src.file(item), tick, signal);
+        } else {
+          throw new ApiError("Copying between these two places isn't possible.", 0);
+        }
+      }
+      for (const item of items) await one(item, to.folder);
+      const where = dst.id === "host" && !dst.writable ? "your Downloads folder" : to.where();
+      done(`Copied ${n} file${n === 1 ? "" : "s"} to ${where}.${skipped ? ` ${skipped} folder${skipped === 1 ? "" : "s"} skipped: the transfer area holds files only.` : ""}`);
+    });
+  }
+
+  function move(from, to, items) {
+    return run("move", async () => {
+      for (const item of items) await from.place.move(item, to.folder);
+      toast(`Moved ${items.length} item${items.length === 1 ? "" : "s"} to ${to.where()}.`);
+    });
+  }
+
+  /** Files dropped from the desktop, or chosen with Upload. */
+  function upload(pane, files) {
+    const list = [...files];
+    if (!list.length) return;
+    return run("upload", async (signal) => {
+      let n = 0;
+      for (const f of list) {
+        n++;
+        await pane.place.upload(pane.folder, f.name, f, (fr) => progress(`Uploading ${f.name} (${n} of ${list.length})`, fr), signal);
+      }
+      toast(`Uploaded ${n} file${n === 1 ? "" : "s"} to ${pane.where()}.`);
+    });
+  }
+
+  function filePane(start) {
+    const pane = { place: null, folder: null, parents: [], entries: [], selected: new Set(), other: null };
+    const switcher = h("div", { class: "segmented", role: "group", "aria-label": "Place" });
+    const crumbs = h("div", { class: "crumbs", role: "navigation", "aria-label": "Folder" });
+    const tools = h("div", { class: "row file-tools" });
+    const selbar = h("div", { class: "file-selbar", hidden: true });
+    const body = h("div", { class: "file-body" });
+    const foot = h("div", { class: "meta file-foot" });
+    const fileInput = h("input", { type: "file", multiple: true, hidden: true, onchange: () => { upload(pane, fileInput.files); fileInput.value = ""; } });
+    pane.el = h("div", { class: "file-pane" }, h("div", { class: "file-head" }, switcher, tools), crumbs, selbar, body, foot, fileInput);
+
+    const places = [["vault", "Sidecar", "hard-drive"], ["transfer", "Transfer area", "inbox"], ["host", "This computer", "laptop"]];
+    const hostState = { place: null };
+
+    function where() {
+      const p = pane.place;
+      const trail = pane.trail || [];
+      const tail = trail.length ? trail[trail.length - 1].name : (p.rootName || "");
+      return tail ? `${p.label} › ${tail}` : p.label;
+    }
+    pane.where = where;
+
+    async function setPlace(id) {
+      if (id === "vault") pane.place = vaultPlace();
+      else if (id === "transfer") pane.place = transferPlace();
+      else pane.place = hostState.place || hostNothingPlace();
+      pane.folder = pane.place.root;
+      pane.trail = [];
+      pane.parents = pane.place.id === "host" && pane.place.root ? [pane.place.root] : [];
+      switcher.replaceChildren(...places.map(([pid, label, ic]) => h("button", {
+        type: "button", "aria-pressed": String(pid === id), onclick: () => setPlace(pid),
+      }, icon(ic), label)));
+      await refresh();
+    }
+
+    function setHost(place) {
+      hostState.place = place;
+      setPlace("host");
+    }
+
+    async function openHostFolder(handle) {
+      try {
+        if (!handle) {
+          handle = await window.showDirectoryPicker({ id: "sidecar-files", mode: "readwrite" });
+        } else if ((await handle.requestPermission({ mode: "readwrite" })) !== "granted") {
+          return;
+        }
+        hostMemory.set(handle);
+        setHost(hostPlace(handle));
+      } catch (e) {
+        if (e && e.name === "AbortError") return; // closed the picker
+        toast(e.message || String(e));
+      }
+    }
+
+    async function hostEmpty() {
+      const pickFolder = h("input", { type: "file", webkitdirectory: true, hidden: true, onchange: () => pickFolder.files.length && setHost(pickedPlace(pickFolder.files)) });
+      const pickFiles = h("input", { type: "file", multiple: true, hidden: true, onchange: () => pickFiles.files.length && setHost(pickedPlace(pickFiles.files)) });
+      const remembered = hasFolderAccess ? await hostMemory.get() : null;
+      const actions = hasFolderAccess
+        ? [h("button", { type: "button", onclick: () => openHostFolder(null) }, icon("folder-open"), "Open a folder"),
+          remembered ? h("button", { type: "button", class: "ghost", onclick: () => openHostFolder(remembered) }, `Reopen “${remembered.name}”`) : null]
+        : [h("button", { type: "button", onclick: () => pickFolder.click() }, icon("folder-open"), "Choose a folder"),
+          h("button", { type: "button", class: "ghost", onclick: () => pickFiles.click() }, "Choose files")];
+      body.replaceChildren(h("div", { class: "file-empty" },
+        icon("laptop", "sc-icon--lg"),
+        h("p", {}, hasFolderAccess
+          ? "Open a folder on this computer to browse it here. Your browser asks first, and Sidecar sees only that folder."
+          : "This browser can't open folders for Sidecar, but you can pick files or a folder to copy in. Files copied here are downloaded."),
+        h("div", { class: "row" }, actions), pickFolder, pickFiles));
+      foot.textContent = hasFolderAccess ? "" : "Copies to this side go to your Downloads folder.";
+    }
+
+    async function refresh() {
+      const p = pane.place;
+      if (!p) return;
+      pane.selected.clear();
+      renderTools();
+      if (p.id === "vault") {
+        await vault.refresh().catch(() => {});
+        if (vault.state !== "unlocked") {
+          crumbs.replaceChildren(); foot.textContent = ""; renderSel();
+          body.replaceChildren(vaultGate(() => refresh()));
+          return;
+        }
+      }
+      if (p.empty) { crumbs.replaceChildren(); renderSel(); return hostEmpty(); }
+      if (!body.firstChild || body.querySelector(".gate, .file-empty")) body.replaceChildren(skeleton(4));
+      try {
+        const r = await p.list(pane.folder, pane.parents);
+        if (pane.place !== p) return; // switched while loading
+        pane.entries = r.entries;
+        pane.trail = r.path;
+        foot.textContent = r.footer || "";
+        renderCrumbs(r.path);
+        renderList();
+      } catch (e) {
+        if (e.status === 404 && pane.folder !== p.root) { pane.folder = p.root; pane.parents = p.root ? [p.root] : []; return refresh(); }
+        body.replaceChildren(errorBox(e));
+      }
+    }
+    pane.refresh = () => refresh();
+
+    function go(ref, parents) {
+      pane.folder = ref;
+      pane.parents = parents;
+      refresh();
+    }
+
+    function renderCrumbs(path) {
+      const p = pane.place;
+      const items = [];
+      const rootLabel = p.id === "host" ? (p.rootName || p.label) : p.label;
+      // Host paths are handles from the root down; Sidecar paths are folder entries.
+      const trail = p.id === "host" ? path.slice(1) : path;
+      items.push(trail.length
+        ? h("button", { type: "button", class: "link", onclick: () => go(p.root, p.root ? [p.root] : []) }, rootLabel)
+        : h("span", { "aria-current": "page" }, rootLabel));
+      trail.forEach((c, i) => {
+        items.push(icon("chevron-right", "crumb-sep"));
+        const last = i === trail.length - 1;
+        const parents = p.id === "host" ? path.slice(0, i + 2).map((x) => x.ref) : [];
+        items.push(last ? h("span", { "aria-current": "page" }, c.name)
+          : h("button", { type: "button", class: "link", onclick: () => go(c.ref, parents) }, c.name));
+      });
+      crumbs.replaceChildren(...items);
+    }
+
+    function up() {
+      const p = pane.place;
+      if (p.id === "host" || p.picked) {
+        if (pane.parents.length <= 1) return;
+        const parents = pane.parents.slice(0, -1);
+        go(parents[parents.length - 1], parents);
+      } else if (pane.folder) {
+        api("GET", `/api/files?folder=${encodeURIComponent(pane.folder)}`).then((r) => {
+          go(r.folder.parent || null, []);
+        }).catch((e) => toast(e.message));
+      }
+    }
+
+    function renderTools() {
+      const p = pane.place;
+      const atRoot = p.id === "host" || p.picked ? pane.parents.length <= 1 : !pane.folder;
+      tools.replaceChildren(...[
+        p.flat || p.empty || (p.id === "vault" && vault.state !== "unlocked") ? null : iconButton("corner-left-up", "Up one folder", up, atRoot),
+        p.canMkdir && !p.empty && (p.id !== "vault" || vault.state === "unlocked") ? iconButton("folder-plus", "New folder", newFolder) : null,
+        p.canUpload && (p.id !== "vault" || vault.state === "unlocked") ? iconButton("upload", "Upload files from this computer", () => fileInput.click()) : null,
+        p.id === "host" && !p.empty ? iconButton("x", hasFolderAccess ? "Close this folder" : "Clear picked files", () => { hostState.place = null; setPlace("host"); }) : null,
+        p.empty ? null : iconButton("refresh-cw", "Refresh", () => refresh())].filter(Boolean));
+    }
+
+    function iconButton(ic, label, onclick, disabled) {
+      return h("button", { type: "button", class: "ghost small icon-only", title: label, "aria-label": label, onclick, disabled: !!disabled }, icon(ic));
+    }
+
+    function renderList() {
+      const p = pane.place;
+      if (!pane.entries.length) {
+        body.replaceChildren(h("div", { class: "file-empty" },
+          icon(p.id === "transfer" ? "inbox" : "folder-open", "sc-icon--lg"),
+          h("p", {}, p.id === "transfer" ? "The transfer area is empty."
+            : p.picked ? "Nothing here."
+            : p.canUpload ? "This folder is empty. Drop files here, or copy them from the other side." : "This folder is empty.")));
+        renderSel();
+        return;
+      }
+      const all = h("input", { type: "checkbox", "aria-label": "Select all", onchange: () => {
+        pane.selected.clear();
+        if (all.checked) for (const e of pane.entries) pane.selected.add(e.key);
+        renderList();
+      } });
+      all.checked = pane.selected.size === pane.entries.length;
+      all.indeterminate = pane.selected.size > 0 && !all.checked;
+      const rows = pane.entries.map((e) => row(e));
+      body.replaceChildren(h("div", { class: "file-list-head meta" }, all, h("span", {}, "Name"), h("span", { class: "file-size" }, "Size"), h("span", { class: "file-date" }, "Modified"), h("span", {})),
+        h("ul", { class: "file-list", "aria-label": `Files in ${where()}` }, rows));
+      renderSel();
+    }
+
+    function row(e) {
+      const p = pane.place;
+      const check = h("input", { type: "checkbox", "aria-label": `Select ${e.name}`, onchange: () => {
+        if (check.checked) pane.selected.add(e.key); else pane.selected.delete(e.key);
+        renderList();
+      } });
+      check.checked = pane.selected.has(e.key);
+      const name = h("button", { type: "button", class: "file-name", title: e.name, onclick: () => openEntry(e) },
+        icon(fileIcon(e)), h("span", { class: "name" }, e.name));
+      const actions = h("div", { class: "file-actions" },
+        e.kind === "file" && p.url ? iconButton("download", `Download ${e.name}`, () => downloadUrl(p.url(e, false))) : null,
+        p.canRename ? iconButton("pencil", `Rename ${e.name}`, () => rename(li, e)) : null,
+        p.remove ? deleteButton(e) : null);
+      const li = h("li", { class: pane.selected.has(e.key) ? "selected" : undefined },
+        check, name,
+        h("span", { class: "meta file-size" }, e.kind === "folder" ? "" : fmtSize(e.size)),
+        h("span", { class: "meta file-date" }, fmtDate(e.modified)),
+        actions);
+      return li;
+    }
+
+    function openEntry(e) {
+      const p = pane.place;
+      if (e.kind === "folder") {
+        if (p.id === "host" || p.picked) go(e.ref, [...pane.parents, e.ref]);
+        else go(e.ref, []);
+        return;
+      }
+      if (!viewable(e.name)) {
+        if (p.url) downloadUrl(p.url(e, false));
+        else toast(`Sidecar can't show “${e.name}”. Open it from this computer's own file explorer.`);
+        return;
+      }
+      if (p.url) window.open(p.url(e, true), "_blank", "noopener");
+      else p.view(e).catch((err) => toast(err.message));
+    }
+
+    function deleteButton(e) {
+      const b = iconButton("trash-2", `Delete ${e.name}`, async () => {
+        // Two clicks: the first arms the button, as in Notes. No browser dialog.
+        if (b.dataset.armed !== "1") {
+          b.dataset.armed = "1";
+          b.classList.add("armed");
+          b.replaceChildren(icon("trash-2"), e.kind === "folder" ? "Delete folder?" : "Delete?");
+          setTimeout(() => { if (b.isConnected) { b.dataset.armed = ""; b.classList.remove("armed"); b.replaceChildren(icon("trash-2")); } }, 4000);
+          return;
+        }
+        try {
+          await pane.place.remove(e);
+          toast(`Deleted “${e.name}”.`);
+        } catch (err) { toast(err.message); }
+        refresh();
+        if (pane.other.place && pane.other.place.id === pane.place.id) pane.other.refresh();
+      });
+      return b;
+    }
+
+    function inlineName(initial, onSave, onCancel) {
+      const input = h("input", { type: "text", value: initial, "aria-label": "Name", maxlength: "200" });
+      let finished = false;
+      const finish = async (save) => {
+        if (finished) return;
+        finished = true;
+        if (save && input.value.trim() && input.value.trim() !== initial) {
+          try { await onSave(input.value.trim()); }
+          catch (err) { toast(err.message); finished = false; input.focus(); return; }
+        } else onCancel();
+      };
+      input.addEventListener("keydown", (ev) => {
+        if (ev.key === "Enter") { ev.preventDefault(); finish(true); }
+        if (ev.key === "Escape") { ev.preventDefault(); finish(false); }
+      });
+      input.addEventListener("blur", () => finish(true));
+      // Call once the input is in the page.
+      input.start = () => { input.focus(); const dot = initial.lastIndexOf("."); input.setSelectionRange(0, dot > 0 ? dot : initial.length); };
+      return input;
+    }
+
+    function rename(li, e) {
+      const slot = li.querySelector(".file-name");
+      const input = inlineName(e.name, async (name) => {
+        await pane.place.rename(e, name);
+        refresh();
+      }, () => refresh());
+      slot.replaceWith(h("div", { class: "file-name editing" }, icon(fileIcon(e)), input));
+      input.start();
+    }
+
+    function newFolder() {
+      const list = body.querySelector(".file-list") || (() => { const ul = h("ul", { class: "file-list" }); body.replaceChildren(ul); return ul; })();
+      const input = inlineName("", async (name) => {
+        await pane.place.mkdir(pane.folder, name, false);
+        refresh();
+      }, () => refresh());
+      input.placeholder = "Folder name";
+      list.prepend(h("li", { class: "selected" }, h("span"), h("div", { class: "file-name editing" }, icon("folder"), input), h("span"), h("span"), h("span")));
+      input.start();
+    }
+
+    function renderSel() {
+      const n = pane.selected.size;
+      selbar.hidden = n === 0;
+      if (!n) { selbar.replaceChildren(); return; }
+      const items = pane.entries.filter((e) => pane.selected.has(e.key));
+      const other = pane.other;
+      const op = other.place;
+      const p = pane.place;
+      let target = null;
+      if (op && p.id === "vault" && op.id === "vault") {
+        target = h("button", { type: "button", class: "small", onclick: () => move(pane, other, items) }, icon("folder-input"), `Move to ${other.where()}`);
+      } else if (op && !(p.id === "host" && op.id === "host") && !(p.id === "transfer" && op.id === "transfer") &&
+                 !(op.id === "vault" && vault.state !== "unlocked")) {
+        const dest = op.id === "host" && !op.writable ? "Downloads" : other.where();
+        target = h("button", { type: "button", class: "small", onclick: () => copy(pane, other, items) }, icon("copy"), `Copy to ${dest}`);
+      }
+      const del = p.remove ? h("button", { type: "button", class: "danger small", onclick: async () => {
+        if (del.dataset.armed !== "1") {
+          del.dataset.armed = "1";
+          del.textContent = `Delete ${n} item${n === 1 ? "" : "s"}?`;
+          setTimeout(() => { if (del.isConnected) { del.dataset.armed = ""; del.textContent = "Delete"; } }, 4000);
+          return;
+        }
+        let failed = 0;
+        for (const e of items) { try { await p.remove(e); } catch { failed++; } }
+        toast(failed ? `${failed} item${failed === 1 ? "" : "s"} couldn't be deleted.` : `Deleted ${n} item${n === 1 ? "" : "s"}.`);
+        refresh();
+      } }, "Delete") : null;
+      selbar.replaceChildren(...[h("span", { class: "meta" }, `${n} selected`), target,
+        p.id === "host" && op && op.id === "host" ? h("span", { class: "meta" }, "Pick Sidecar on the other side to copy.") : null,
+        del, h("button", { type: "button", class: "ghost small", onclick: () => { pane.selected.clear(); renderList(); } }, "Clear")].filter(Boolean));
+    }
+
+    // Files dragged in from the desktop upload into Sidecar places.
+    pane.el.addEventListener("dragover", (ev) => {
+      if (!pane.place || !pane.place.canUpload || !ev.dataTransfer || ![...ev.dataTransfer.types].includes("Files")) return;
+      ev.preventDefault();
+      pane.el.classList.add("drop");
+    });
+    pane.el.addEventListener("dragleave", (ev) => { if (!pane.el.contains(ev.relatedTarget)) pane.el.classList.remove("drop"); });
+    pane.el.addEventListener("drop", (ev) => {
+      pane.el.classList.remove("drop");
+      if (!pane.place || !pane.place.canUpload) return;
+      ev.preventDefault();
+      const files = [...ev.dataTransfer.files].filter((f) => f.size > 0 || f.type);
+      if (!files.length) { toast("Drop files, not folders. To copy a folder, open it on the other side."); return; }
+      upload(pane, files);
+    });
+
+    // Re-render when the vault locks or unlocks elsewhere.
+    const onVault = () => { if (pane.place && pane.place.id === "vault") refresh(); else renderSel(); };
+    vault.listeners.add(onVault);
+    pane.dispose = () => vault.listeners.delete(onVault);
+
+    setPlace(start);
+    return pane;
+  }
+
+  return () => { if (job) job.abort(); left.dispose(); right.dispose(); };
+}
 
 // ------------------------------------------------------------------ start
 

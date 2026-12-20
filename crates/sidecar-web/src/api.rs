@@ -80,6 +80,7 @@ pub fn router(state: Arc<AppState>) -> Router {
         .route("/api/power/{action}", post(crate::power::act))
         .merge(crate::rescue::dashboard_routes())
         .merge(crate::net_api::routes())
+        .merge(crate::files_api::routes())
         .merge(state.hostlink.clone().router())
         .layer(middleware::from_fn_with_state(state.clone(), require_user));
     // Static files the browser fetches without cookies when installing the app. They hold
@@ -634,6 +635,7 @@ mod tests {
                 },
                 Duration::from_secs(600),
             ),
+            files: crate::files::Files::new(&tmp.path().join("vault")),
             prefs: crate::prefs::PrefsStore::new(tmp.path().join("prefs.json")),
             hostlink: sidecar_hostlink::HostLink::new(
                 sidecar_hostlink::TransferStore::new(tmp.path().join("transfer"), 1_000, 10_000),
@@ -822,6 +824,178 @@ mod tests {
         assert!(v.get("recovery_key").is_none());
         let (_, v) = send(&app, "GET", "/api/vault", None, false).await;
         assert_eq!(v["state"], "uninitialized");
+    }
+
+    async fn raw(
+        app: &Router,
+        method: &str,
+        uri: &str,
+        body: Vec<u8>,
+    ) -> (StatusCode, axum::http::HeaderMap, Vec<u8>) {
+        let req = axum::http::Request::builder()
+            .method(method)
+            .uri(uri)
+            .header("Remote-User", "karl")
+            .header("Sec-Fetch-Site", "same-origin")
+            .header("content-length", body.len())
+            .body(Body::from(body))
+            .unwrap();
+        let res = app.clone().oneshot(req).await.unwrap();
+        let (status, headers) = (res.status(), res.headers().clone());
+        let bytes = res.into_body().collect().await.unwrap().to_bytes().to_vec();
+        (status, headers, bytes)
+    }
+
+    #[tokio::test]
+    async fn files_flow() {
+        let (tmp, app) = app(true);
+        let (s, v) = send(&app, "GET", "/api/files", None, false).await;
+        assert_eq!(s, StatusCode::LOCKED, "{v}");
+        send(
+            &app,
+            "POST",
+            "/api/vault/setup",
+            Some(json!({"passphrase": "correct horse battery"})),
+            true,
+        )
+        .await;
+
+        let (s, folder) = send(
+            &app,
+            "POST",
+            "/api/files/folders",
+            Some(json!({"name": "Trip", "parent": null})),
+            true,
+        )
+        .await;
+        assert_eq!(s, StatusCode::CREATED, "{folder}");
+        let fid = folder["id"].as_str().unwrap().to_string();
+        let (s, _) = send(
+            &app,
+            "POST",
+            "/api/files/folders",
+            Some(json!({"name": "trip"})),
+            true,
+        )
+        .await;
+        assert_eq!(s, StatusCode::CONFLICT);
+
+        // Writes need a same-origin request, like every other write.
+        let (s, _) = send(
+            &app,
+            "POST",
+            "/api/files/folders",
+            Some(json!({"name": "X"})),
+            false,
+        )
+        .await;
+        assert_eq!(s, StatusCode::FORBIDDEN);
+
+        let data = vec![42u8; 200_000];
+        let (s, _, b) = raw(
+            &app,
+            "PUT",
+            &format!("/api/files/upload?parent={fid}&name=ticket%20%C3%A9.pdf"),
+            data.clone(),
+        )
+        .await;
+        assert_eq!(s, StatusCode::CREATED, "{}", String::from_utf8_lossy(&b));
+        let file: serde_json::Value = serde_json::from_slice(&b).unwrap();
+        let id = file["id"].as_str().unwrap().to_string();
+
+        let (s, v) = send(
+            &app,
+            "GET",
+            &format!("/api/files?folder={fid}"),
+            None,
+            false,
+        )
+        .await;
+        assert_eq!(s, StatusCode::OK);
+        assert_eq!(v["entries"][0]["name"], "ticket é.pdf");
+        assert_eq!(v["path"][0]["name"], "Trip");
+
+        let (s, h, b) = raw(
+            &app,
+            "GET",
+            &format!("/api/files/{id}/content?inline=1"),
+            vec![],
+        )
+        .await;
+        assert_eq!(s, StatusCode::OK);
+        assert_eq!(b, data);
+        assert_eq!(h["content-type"], "application/pdf");
+        assert!(h["content-disposition"]
+            .to_str()
+            .unwrap()
+            .starts_with("inline"));
+
+        // Pages never render inline.
+        let (_, _, b) = raw(
+            &app,
+            "PUT",
+            "/api/files/upload?name=x.html",
+            b"<script>".to_vec(),
+        )
+        .await;
+        let html: serde_json::Value = serde_json::from_slice(&b).unwrap();
+        let (_, h, _) = raw(
+            &app,
+            "GET",
+            &format!(
+                "/api/files/{}/content?inline=1",
+                html["id"].as_str().unwrap()
+            ),
+            vec![],
+        )
+        .await;
+        assert_eq!(h["content-type"], "application/octet-stream");
+        assert!(h["content-disposition"]
+            .to_str()
+            .unwrap()
+            .starts_with("attachment"));
+
+        // Rename and move to the top level.
+        let (s, v) = send(
+            &app,
+            "PATCH",
+            &format!("/api/files/{id}"),
+            Some(json!({"name": "t.pdf", "parent": null})),
+            true,
+        )
+        .await;
+        assert_eq!(s, StatusCode::OK, "{v}");
+        assert!(v["parent"].is_null());
+
+        // Copy out to the transfer area and back in.
+        let (s, v) = send(
+            &app,
+            "POST",
+            &format!("/api/files/{}/to-transfer", html["id"].as_str().unwrap()),
+            None,
+            true,
+        )
+        .await;
+        assert_eq!(s, StatusCode::CREATED, "{v}");
+        assert_eq!(
+            std::fs::read(tmp.path().join("transfer/x.html")).unwrap(),
+            b"<script>"
+        );
+        let (s, v) = send(
+            &app,
+            "POST",
+            "/api/files/from-transfer",
+            Some(json!({"name": "x.html", "parent": fid, "remove": true})),
+            true,
+        )
+        .await;
+        assert_eq!(s, StatusCode::CREATED, "{v}");
+        assert!(!tmp.path().join("transfer/x.html").exists());
+
+        let (s, v) = send(&app, "DELETE", &format!("/api/files/{fid}"), None, true).await;
+        assert_eq!((s, v["deleted"].as_u64()), (StatusCode::OK, Some(2)));
+        let (s, _) = send(&app, "GET", "/api/files/..%2Fvault/content", None, false).await;
+        assert_eq!(s, StatusCode::NOT_FOUND);
     }
 
     #[tokio::test]

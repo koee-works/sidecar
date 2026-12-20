@@ -6,6 +6,8 @@
 //! App data (notes, ...) is encrypted in the vault, which the user unlocks separately.
 
 mod api;
+mod files;
+mod files_api;
 mod helper;
 mod net_api;
 mod notes;
@@ -34,6 +36,8 @@ pub struct AppState {
     /// Development only: allow first-boot setup from any address, not just the USB link.
     pub setup_any_address: bool,
     pub vault: Vault,
+    /// The owner's files, encrypted in the vault.
+    pub files: files::Files,
     pub prefs: PrefsStore,
     /// Connection to the host computer: transfer area, clipboard shelf, links to open.
     pub hostlink: sidecar_hostlink::HostLink,
@@ -62,6 +66,17 @@ async fn main() -> Result<()> {
         .await
         .with_context(|| format!("preparing {}", hostlink.store.dir().display()))?;
 
+    let vault_dir = data_dir.join("vault");
+    let vault = Vault::new(
+        vault_dir.clone(),
+        KdfParams::default(),
+        Duration::from_secs(idle_minutes.max(1) * 60),
+    );
+    let files = files::Files::new(&vault_dir);
+    if let Err(e) = files.prepare() {
+        tracing::warn!("files: could not clear unfinished uploads: {e}");
+    }
+
     let state = Arc::new(AppState {
         helper_socket: env_or("SIDECAR_HELPER_SOCKET", sidecar_proto::DEFAULT_SOCKET_PATH).into(),
         logout_url: std::env::var("SIDECAR_LOGOUT_URL")
@@ -69,11 +84,8 @@ async fn main() -> Result<()> {
             .filter(|s| !s.is_empty()),
         require_remote_user: env_or("SIDECAR_REQUIRE_REMOTE_USER", "1") != "0",
         setup_any_address: env_or("SIDECAR_SETUP_ANY_ADDRESS", "0") == "1",
-        vault: Vault::new(
-            data_dir.join("vault"),
-            KdfParams::default(),
-            Duration::from_secs(idle_minutes.max(1) * 60),
-        ),
+        vault,
+        files,
         prefs: PrefsStore::new(data_dir.join("prefs.json")),
         hostlink,
     });

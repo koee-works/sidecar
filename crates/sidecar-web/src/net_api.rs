@@ -359,6 +359,7 @@ mod tests {
                 },
                 Duration::from_secs(600),
             ),
+            files: crate::files::Files::new(&tmp.join("vault")),
             prefs: crate::prefs::PrefsStore::new(tmp.join("prefs.json")),
             hostlink: sidecar_hostlink::HostLink::new(
                 sidecar_hostlink::TransferStore::new(tmp.join("transfer"), 1_000, 10_000),

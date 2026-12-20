@@ -461,6 +461,179 @@ impl Vault {
         names.sort();
         Ok(names)
     }
+
+    /// Path of a large file and the name its chunks are bound to.
+    fn blob_path(&self, app: &str, name: &str) -> Result<(PathBuf, String)> {
+        if !is_safe_name(app) || !is_safe_name(name) {
+            bail!("invalid file name");
+        }
+        let rel = format!("{app}/{name}{BLOB_EXT}");
+        Ok((self.dir.join(&rel), rel))
+    }
+
+    /// Starts encrypting a large file in chunks. Takes a copy of the data key, so a file
+    /// that is being written when the vault locks still finishes.
+    pub fn blob_sealer(&self, app: &str, name: &str) -> Result<(PathBuf, BlobSealer), VaultError> {
+        let key = self.key()?;
+        let (path, rel) = self.blob_path(app, name)?;
+        let mut prefix = [0u8; STREAM_PREFIX_LEN];
+        random(&mut prefix)?;
+        Ok((
+            path,
+            BlobSealer {
+                cipher: cipher(&key),
+                prefix,
+                counter: 0,
+                aad: rel.into_bytes(),
+                finished: false,
+            },
+        ))
+    }
+
+    /// Starts decrypting a large file written by [`Vault::blob_sealer`].
+    pub fn blob_opener(&self, app: &str, name: &str) -> Result<(PathBuf, BlobOpener), VaultError> {
+        let key = self.key()?;
+        let (path, rel) = self.blob_path(app, name)?;
+        Ok((
+            path,
+            BlobOpener {
+                cipher: cipher(&key),
+                prefix: None,
+                counter: 0,
+                aad: rel.into_bytes(),
+                finished: false,
+            },
+        ))
+    }
+}
+
+// ------------------------------------------------------------------ large files
+//
+// Files too big to hold in memory are encrypted in chunks (the STREAM construction):
+//
+//   "SCF1" || prefix(19) || chunk_0 || chunk_1 || ... || chunk_n
+//   chunk_i = XChaCha20-Poly1305(data key, nonce = prefix || i (u32 BE) || last (u8),
+//                                aad = "<app>/<name>.scf", plaintext_i)
+//
+// Every chunk but the last holds exactly STREAM_CHUNK bytes of plaintext; the last holds
+// fewer (possibly none). The counter stops chunks being reordered, the last flag stops the
+// file being cut short, and the name in the AAD stops files being swapped.
+
+/// Plaintext bytes per chunk.
+pub const STREAM_CHUNK: usize = 64 * 1024;
+/// Ciphertext bytes of a full chunk.
+pub const STREAM_SEALED_CHUNK: usize = STREAM_CHUNK + 16;
+const STREAM_MAGIC: &[u8; 4] = b"SCF1";
+const STREAM_PREFIX_LEN: usize = 19;
+/// Bytes before the first chunk.
+pub const STREAM_HEADER_LEN: usize = STREAM_MAGIC.len() + STREAM_PREFIX_LEN;
+pub const BLOB_EXT: &str = ".scf";
+
+fn stream_nonce(prefix: &[u8; STREAM_PREFIX_LEN], counter: u32, last: bool) -> XNonce {
+    let mut n = [0u8; NONCE_LEN];
+    n[..STREAM_PREFIX_LEN].copy_from_slice(prefix);
+    n[STREAM_PREFIX_LEN..STREAM_PREFIX_LEN + 4].copy_from_slice(&counter.to_be_bytes());
+    n[NONCE_LEN - 1] = u8::from(last);
+    XNonce::from(n)
+}
+
+/// Encrypts one large file, chunk by chunk.
+pub struct BlobSealer {
+    cipher: XChaCha20Poly1305,
+    prefix: [u8; STREAM_PREFIX_LEN],
+    counter: u32,
+    aad: Vec<u8>,
+    finished: bool,
+}
+
+impl BlobSealer {
+    /// The bytes that start the file.
+    pub fn header(&self) -> Vec<u8> {
+        let mut h = Vec::with_capacity(STREAM_HEADER_LEN);
+        h.extend_from_slice(STREAM_MAGIC);
+        h.extend_from_slice(&self.prefix);
+        h
+    }
+
+    /// Seals the next chunk. All but the last must be exactly [`STREAM_CHUNK`] bytes and
+    /// the last must be shorter.
+    pub fn seal(&mut self, chunk: &[u8], last: bool) -> Result<Vec<u8>> {
+        if self.finished {
+            bail!("file already finished");
+        }
+        if (last && chunk.len() >= STREAM_CHUNK) || (!last && chunk.len() != STREAM_CHUNK) {
+            bail!("wrong chunk size");
+        }
+        let nonce = stream_nonce(&self.prefix, self.counter, last);
+        let out = self
+            .cipher
+            .encrypt(
+                &nonce,
+                Payload {
+                    msg: chunk,
+                    aad: &self.aad,
+                },
+            )
+            .map_err(|_| anyhow!("encryption failed"))?;
+        self.counter = self
+            .counter
+            .checked_add(1)
+            .ok_or_else(|| anyhow!("file too large"))?;
+        self.finished = last;
+        Ok(out)
+    }
+}
+
+/// Decrypts one large file, chunk by chunk.
+pub struct BlobOpener {
+    cipher: XChaCha20Poly1305,
+    prefix: Option<[u8; STREAM_PREFIX_LEN]>,
+    counter: u32,
+    aad: Vec<u8>,
+    finished: bool,
+}
+
+impl BlobOpener {
+    /// Reads the file's first [`STREAM_HEADER_LEN`] bytes.
+    pub fn read_header(&mut self, header: &[u8]) -> Result<()> {
+        let rest = header
+            .strip_prefix(STREAM_MAGIC.as_slice())
+            .ok_or_else(|| anyhow!("not a Sidecar file"))?;
+        self.prefix = Some(
+            rest.try_into()
+                .map_err(|_| anyhow!("file header is damaged"))?,
+        );
+        Ok(())
+    }
+
+    /// Opens the next chunk. A full-size chunk ([`STREAM_SEALED_CHUNK`] bytes) is never the
+    /// last; anything shorter is. Fails if the chunk was altered, moved or swapped.
+    pub fn open(&mut self, sealed: &[u8]) -> Result<Zeroizing<Vec<u8>>> {
+        let prefix = self.prefix.as_ref().ok_or_else(|| anyhow!("no header"))?;
+        if self.finished {
+            bail!("data after the end of the file");
+        }
+        let last = sealed.len() < STREAM_SEALED_CHUNK;
+        let nonce = stream_nonce(prefix, self.counter, last);
+        let plain = self
+            .cipher
+            .decrypt(
+                &nonce,
+                Payload {
+                    msg: sealed,
+                    aad: &self.aad,
+                },
+            )
+            .map_err(|_| anyhow!("the file failed its integrity check"))?;
+        self.counter = self.counter.wrapping_add(1);
+        self.finished = last;
+        Ok(Zeroizing::new(plain))
+    }
+
+    /// True once the last chunk has been opened. A file that ends before this was cut short.
+    pub fn finished(&self) -> bool {
+        self.finished
+    }
 }
 
 /// The vault is locked.
@@ -670,6 +843,78 @@ mod tests {
 
     fn vault(dir: &Path) -> Vault {
         Vault::new(dir, fast(), Duration::from_secs(600))
+    }
+
+    fn seal_all(v: &Vault, name: &str, data: &[u8]) -> Vec<u8> {
+        let (_, mut s) = v.blob_sealer("files", name).unwrap();
+        let mut out = s.header();
+        let mut chunks = data.chunks(STREAM_CHUNK).peekable();
+        let mut sealed_last = false;
+        while let Some(c) = chunks.next() {
+            if c.len() == STREAM_CHUNK {
+                out.extend(s.seal(c, false).unwrap());
+            } else {
+                assert!(chunks.peek().is_none());
+                out.extend(s.seal(c, true).unwrap());
+                sealed_last = true;
+            }
+        }
+        if !sealed_last {
+            out.extend(s.seal(&[], true).unwrap());
+        }
+        out
+    }
+
+    fn open_all(v: &Vault, name: &str, file: &[u8]) -> Result<Vec<u8>> {
+        let (_, mut o) = v.blob_opener("files", name).unwrap();
+        if file.len() < STREAM_HEADER_LEN {
+            bail!("short");
+        }
+        o.read_header(&file[..STREAM_HEADER_LEN])?;
+        let mut out = Vec::new();
+        for c in file[STREAM_HEADER_LEN..].chunks(STREAM_SEALED_CHUNK) {
+            out.extend_from_slice(&o.open(c)?);
+        }
+        if !o.finished() {
+            bail!("cut short");
+        }
+        Ok(out)
+    }
+
+    #[test]
+    fn large_files_round_trip_and_detect_tampering() {
+        let tmp = tempfile::tempdir().unwrap();
+        let v = vault(tmp.path());
+        v.setup("correct horse battery", VaultMode::Separate)
+            .unwrap();
+        for len in [0, 1, STREAM_CHUNK - 1, STREAM_CHUNK, STREAM_CHUNK * 2 + 7] {
+            let data: Vec<u8> = (0..len).map(|i| (i * 7 % 251) as u8).collect();
+            let file = seal_all(&v, "abc", &data);
+            assert_eq!(open_all(&v, "abc", &file).unwrap(), data, "len {len}");
+        }
+        let data = vec![9u8; STREAM_CHUNK * 2 + 10];
+        let file = seal_all(&v, "abc", &data);
+        // Bound to its name.
+        assert!(open_all(&v, "other", &file).is_err());
+        // Cut short at a chunk boundary.
+        assert!(open_all(&v, "abc", &file[..STREAM_HEADER_LEN + STREAM_SEALED_CHUNK]).is_err());
+        // Chunks swapped.
+        let mut swapped = file.clone();
+        let (a, b) = (STREAM_HEADER_LEN, STREAM_HEADER_LEN + STREAM_SEALED_CHUNK);
+        let first = file[a..b].to_vec();
+        swapped.copy_within(b..b + STREAM_SEALED_CHUNK, a);
+        swapped[b..b + STREAM_SEALED_CHUNK].copy_from_slice(&first);
+        assert!(open_all(&v, "abc", &swapped).is_err());
+        // A flipped bit.
+        let mut flipped = file.clone();
+        flipped[STREAM_HEADER_LEN + 5] ^= 1;
+        assert!(open_all(&v, "abc", &flipped).is_err());
+        // Locked vault: no sealer.
+        v.lock();
+        assert!(matches!(
+            v.blob_sealer("files", "x"),
+            Err(VaultError::Locked)
+        ));
     }
 
     #[test]
