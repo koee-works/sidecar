@@ -1276,7 +1276,7 @@ mod tests {
     }
 
     /// Every `var(--sc-…)` in the stylesheets and page code names a token that exists, and
-    /// every `icons.svg#name` the page uses is in the sprite.
+    /// every icon the page uses is in the sprite.
     #[test]
     fn design_references_exist() {
         let defined: std::collections::HashSet<&str> = TOKENS_CSS
@@ -1299,7 +1299,13 @@ mod tests {
                     "{name} uses undefined token --sc-{token}"
                 );
             }
-            for used in src.split("icons.svg#").skip(1) {
+            // `icons.svg#name` in markup, `icon("name"` and `icon: "name"` in the JS modules.
+            let refs = src
+                .split("icons.svg#")
+                .skip(1)
+                .chain(src.split("icon(\"").skip(1))
+                .chain(src.split("icon: \"").skip(1));
+            for used in refs {
                 let icon: String = used
                     .chars()
                     .take_while(|c| c.is_ascii_alphanumeric() || *c == '-')

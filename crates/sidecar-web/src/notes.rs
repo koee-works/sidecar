@@ -151,21 +151,52 @@ pub fn delete(vault: &Vault, id: &str) -> Result<()> {
 }
 
 /// First line of text with markdown markers stripped, up to 120 characters.
+/// Keep in step with firstLine() in static/app.js.
 fn preview(body: &str) -> String {
     let line = body
         .lines()
-        .map(|l| {
-            l.trim()
-                .trim_start_matches(['#', '>', '-', '*', ' '])
-                .trim()
-        })
+        .map(preview_line)
         .find(|l| !l.is_empty())
-        .unwrap_or("");
+        .unwrap_or_default();
     let mut s: String = line.chars().take(120).collect();
     if line.chars().count() > 120 {
         s.push('…');
     }
     s
+}
+
+/// One line without its markdown markers: headings, quotes, list and task markers, bold,
+/// strikethrough and code marks. Code fences, rules and table rules come out empty.
+fn preview_line(raw: &str) -> String {
+    let l = raw.trim();
+    if l.starts_with("```") || l.starts_with("~~~") || l.chars().all(|c| "-*_|:= \t".contains(c)) {
+        return String::new();
+    }
+    let mut l = l.trim_start_matches(['#', '>', ' ', '\t']);
+    let digits = l.len() - l.trim_start_matches(|c: char| c.is_ascii_digit()).len();
+    let marker = if l.starts_with(['-', '*', '+']) {
+        1
+    } else if digits > 0 && l[digits..].starts_with(['.', ')']) {
+        digits + 1
+    } else {
+        0
+    };
+    if marker > 0 && l[marker..].starts_with([' ', '\t']) {
+        l = l[marker..].trim_start();
+    }
+    for task in ["[ ]", "[x]", "[X]"] {
+        if let Some(rest) = l.strip_prefix(task) {
+            if rest.starts_with([' ', '\t']) {
+                l = rest.trim_start();
+            }
+        }
+    }
+    l.replace("**", "")
+        .replace("__", "")
+        .replace("~~", "")
+        .replace('`', "")
+        .trim()
+        .to_string()
 }
 
 /// Renders markdown to HTML that is safe to insert into the page: raw HTML in the note is
@@ -253,6 +284,17 @@ mod tests {
             body: body.into(),
             base_updated: base,
         }
+    }
+
+    #[test]
+    fn preview_strips_markers() {
+        assert_eq!(preview("```\ncode\n```"), "code");
+        assert_eq!(preview("\n# Title"), "Title");
+        assert_eq!(preview("- [ ] **Buy** milk"), "Buy milk");
+        assert_eq!(preview("---\n12. ~~old~~ `new`"), "old new");
+        assert_eq!(preview("| a | b |"), "| a | b |");
+        assert_eq!(preview("-5 degrees"), "-5 degrees");
+        assert_eq!(preview("2024 was good"), "2024 was good");
     }
 
     #[test]

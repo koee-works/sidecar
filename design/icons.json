@@ -72,6 +72,23 @@
     "pencil",
     "trash-2",
     "corner-left-up",
-    "inbox"
+    "inbox",
+    "heading-1",
+    "heading-2",
+    "heading-3",
+    "bold",
+    "italic",
+    "strikethrough",
+    "code",
+    "link",
+    "list",
+    "list-ordered",
+    "list-todo",
+    "text-quote",
+    "square-code",
+    "table",
+    "minus",
+    "eye",
+    "columns-2"
   ]
 }
