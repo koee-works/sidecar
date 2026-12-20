@@ -1,0 +1,35 @@
+[Unit]
+Description=Sidecar captive portal sign-in proxy (runs only while a sign-in is open)
+After=network.target sidecar-helper.service
+# Started by sidecar-portal.path; exits by itself when the session file is removed.
+
+[Service]
+ExecStart=/usr/local/bin/sidecar-portal --session /run/sidecar-portal/session.json
+# Its own user: it handles a hotel's web pages, so it gets nothing else. It can't reach the
+# helper's socket, the vault, or the dashboard (the firewall pins its traffic to the portal
+# network and the USB link; see sidecar_net::firewall).
+User=sidecar-portal
+Group=sidecar-portal
+# Binding sockets to the portal network's interface (SO_BINDTODEVICE).
+AmbientCapabilities=CAP_NET_RAW
+CapabilityBoundingSet=CAP_NET_RAW
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectKernelModules=yes
+ProtectKernelTunables=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+ProtectClock=yes
+ProtectHostname=yes
+RestrictAddressFamilies=AF_INET AF_UNIX
+RestrictNamespaces=yes
+RestrictRealtime=yes
+LockPersonality=yes
+MemoryDenyWriteExecute=yes
+SystemCallArchitectures=native
+SystemCallFilter=@system-service
+MemoryMax=64M
+Restart=no

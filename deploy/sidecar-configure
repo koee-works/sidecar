@@ -31,13 +31,15 @@ die() { echo "sidecar-configure: $*" >&2; exit 1; }
 for f in caddy/Caddyfile.tmpl caddy/landing.html.tmpl authelia/configuration.yml.tmpl \
          systemd/sidecar-helper.service systemd/sidecar-web.service systemd/authelia-sidecar.conf \
          systemd/sidecar-boot.service systemd/sidecar-sleep.service boot/sidecar-boot boot/sidecar-led \
-         boot/sidecar-power; do
+         boot/sidecar-power systemd/sidecar-portal.service systemd/sidecar-portal.path; do
   [[ -f "$SHARE/$f" ]] || die "missing $SHARE/$f"
 done
 
 # Service user for the web app; the helper's socket belongs to its group.
 getent group sidecar >/dev/null || groupadd --system sidecar
 id sidecar >/dev/null 2>&1 || useradd --system --gid sidecar --home-dir /nonexistent --shell /usr/sbin/nologin sidecar
+# The captive portal sign-in proxy runs as its own user, outside group sidecar.
+id sidecar-portal >/dev/null 2>&1 || useradd --system --user-group --home-dir /nonexistent --shell /usr/sbin/nologin sidecar-portal
 
 install -d -m 0755 /etc/sidecar
 if [[ ! -f /etc/sidecar/sidecar.env ]]; then
@@ -94,6 +96,21 @@ EOF_DNSMASQ
 install -m 0644 "$SHARE/systemd/sidecar-firewall.service" /etc/systemd/system/
 install -m 0644 "$SHARE/systemd/sidecar-firewall.path" /etc/systemd/system/
 
+# Captive portals: NetworkManager's connectivity check is what notices a hotel or cafe
+# sign-in page (connectivity "portal"). Checking every 60 s finds one within a minute; the
+# helper asks for extra checks while a sign-in is open. The sign-in proxy's start page uses
+# the same URL (keep in step with sidecar_net::portal::PROBE_URL / PROBE_RESPONSE).
+install -d /etc/NetworkManager/conf.d
+cat > /etc/NetworkManager/conf.d/90-sidecar-connectivity.conf <<'EOF_NMCONN'
+[connectivity]
+enabled=true
+uri=http://network-test.debian.org/nm
+response=NetworkManager is online
+interval=60
+EOF_NMCONN
+# The sign-in proxy: started by its path unit while a sign-in is open (see docs/networking.md).
+install -m 0644 "$SHARE/systemd/sidecar-portal.service" "$SHARE/systemd/sidecar-portal.path" /etc/systemd/system/
+
 # Addresses for the SIDECAR USB drive's start and help pages (deploy/gadget/build-drive.sh).
 # Derived from the flags above, so always rewritten.
 printf 'SIDECAR_DOMAIN=%s\nSIDECAR_PI_IP=%s\n' "$DOMAIN" "$PI_IP" > /etc/sidecar/host.env
@@ -105,5 +122,5 @@ install -m 0644 "$SHARE/systemd/sidecar-boot.service" "$SHARE/systemd/sidecar-sl
 install -m 0644 "$SHARE/systemd/sidecar-helper.service" /etc/systemd/system/
 install -m 0644 "$SHARE/systemd/sidecar-web.service" /etc/systemd/system/
 systemctl daemon-reload
-systemctl enable sidecar-boot sidecar-helper sidecar-web sidecar-firewall.path sidecar-firewall.service authelia caddy >/dev/null
+systemctl enable sidecar-boot sidecar-helper sidecar-web sidecar-firewall.path sidecar-firewall.service sidecar-portal.path authelia caddy >/dev/null
 echo "sidecar-configure: configured for https://sidecar.$DOMAIN/"

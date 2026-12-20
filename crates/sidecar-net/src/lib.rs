@@ -8,6 +8,7 @@
 //! - [`zerotier`]: ZeroTier network state and the post-join route check.
 //! - [`address`]: a stable dashboard address across the USB link's shared and client modes.
 //! - [`firewall`]: the nftables table for dashboard reachability and the VPN kill switch.
+//! - [`portal`]: signing in to captive portals through a proxy on the USB link.
 //! - [`cidr`]: small IPv4/IPv6 prefix helper used by the others.
 //!
 //! The privileged helper (`sidecar-helper`) feeds these with what NetworkManager and
@@ -18,6 +19,7 @@ pub mod change;
 pub mod cidr;
 pub mod firewall;
 pub mod openvpn;
+pub mod portal;
 pub mod uplink;
 pub mod vpn;
 pub mod zerotier;

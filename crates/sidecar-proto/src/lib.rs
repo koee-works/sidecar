@@ -113,6 +113,9 @@ pub enum Request {
         #[serde(default)]
         kill_switch: Option<bool>,
     },
+    /// Open (or close) a sign-in session for the network behind a captive portal: the
+    /// portal's page can then be opened in the host's browser through the Sidecar.
+    PortalSignIn { open: bool },
     /// First-boot setup: has a sign-in user been created yet?
     SetupStatus,
     /// First-boot setup: create the first sign-in user. Refused once any user exists.
@@ -589,6 +592,7 @@ impl std::fmt::Display for Request {
                 "rescue_settings(auto_hotspot={auto_hotspot:?}, bluetooth={bluetooth:?})"
             ),
             Request::BluetoothPairing { open } => write!(f, "bluetooth_pairing(open={open})"),
+            Request::PortalSignIn { open } => write!(f, "portal_sign_in(open={open})"),
             Request::BluetoothForget { address } => write!(f, "bluetooth_forget({address})"),
             Request::NetSettingsSet {
                 dashboard_on_networks,
@@ -642,6 +646,8 @@ pub enum Response {
     },
     RescueReply(RescueReply),
     RescueStatus(RescueSummary),
+    /// A captive portal sign-in session is open.
+    PortalSignIn(PortalSignIn),
     Error {
         message: String,
     },
@@ -755,6 +761,30 @@ pub struct NetworkSummary {
     /// The VPN kill switch, when it is holding.
     #[serde(default)]
     pub kill_switch: Option<KillSwitchState>,
+    /// A network that wants a sign-in on its web page, and the sign-in session if open.
+    #[serde(default)]
+    pub portal: Option<CaptivePortal>,
+}
+
+/// A network behind a captive portal (hotel or cafe sign-in page).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CaptivePortal {
+    pub interface: String,
+    /// The network's name, such as the Wi-Fi network.
+    #[serde(default)]
+    pub network: Option<String>,
+    /// Open while the user is signing in.
+    #[serde(default)]
+    pub sign_in: Option<PortalSignIn>,
+}
+
+/// An open sign-in session.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PortalSignIn {
+    /// Open this in the host's browser: the portal's page, fetched through the Sidecar.
+    pub url: String,
+    /// Seconds until the session closes by itself.
+    pub expires_in_secs: u64,
 }
 
 /// User network settings, kept by the helper.

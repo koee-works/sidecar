@@ -22,7 +22,7 @@ over the USB cable) offers Wi-Fi setup.
   loses carrier). With no current uplink, the best healthy one is used straight away.
 - **Healthy** means activated, a default route, and NetworkManager connectivity `full` (or
   `unknown`, in case its connectivity check is off). A link behind a **captive portal** is
-  reported in `captive_portal` and not used; signing in through it is a later step.
+  reported in `captive_portal` and `portal`, and not used until someone signs in (section 6).
 - **Classification**: Wi-Fi that NetworkManager marks metered (Android hotspots announce
   this) is a phone hotspot; so is a USB-tethered phone (`rndis_host`, `cdc_ether`,
   `cdc_ncm`, `ipheth`). `usb0` is host sharing; the gadget's own bridge ports are ignored.
@@ -184,6 +184,54 @@ helper still runs no programs: `sidecar-firewall.path` sees the file change and
 table. Daemon cgroups that don't exist are left out, because `nft` refuses the whole file
 otherwise; a restarted daemon gets a new cgroup, and the next tick reloads the rules.
 
+## 6. Captive portals (hotel and cafe sign-in pages)
+
+Some networks join fine but answer every web request with their own page until someone
+accepts terms or enters a room number. Sidecar signs in to them **from the host's browser,
+over the Pi's connection**, so the login belongs to the Pi and the host's own connection is
+never touched.
+
+1. **Detect.** NetworkManager's connectivity check (enabled by `sidecar-configure` in
+   `/etc/NetworkManager/conf.d/90-sidecar-connectivity.conf`, every 60 s, against
+   `http://network-test.debian.org/nm`) reports `portal`. The supervisor doesn't use the
+   link, and `network_status` reports `portal {interface, network, sign_in}`.
+2. **Open the page.** The Network page shows "*Network* wants you to sign in" with **Open
+   sign-in page**. That calls `POST /api/net/portal {open: true}` (helper `portal_sign_in`),
+   which writes `/run/sidecar-portal/session.json` (interface, the Pi's addresses there, that
+   network's DNS servers, refused ranges, expiry; nothing secret). `sidecar-portal.path`
+   starts `sidecar-portal`, and a new tab opens `http://<USB address>:8098/`.
+3. **The proxy** (`crates/sidecar-portal`, rules in `sidecar-net/src/portal.rs`):
+   - fetches the probe URL; a portal intercepts it, so the tab lands on the sign-in page;
+   - fetches each page with sockets bound to the portal's interface (`SO_BINDTODEVICE`)
+     and names resolved through that network's DNS server, never the VPN's;
+   - maps pages to `/_p/<scheme>/<host>/<path>` and rewrites links, `Location`, form
+     actions and cookies (path-scoped per site, `Secure`/`Domain` dropped) so the browser
+     stays on the proxy; script-made `/x` requests go back to their site by `Referer`
+     (or a cookie naming the last site);
+   - refuses destinations on the Pi, the USB link, Tailscale's range, loopback, link-local
+     and multicast; refuses requests that name it by host name (DNS rebinding); refuses
+     HTTPS sign-in pages whose certificate doesn't check out;
+   - is a separate origin (port 8098) and user from the dashboard, serves no scripts of its
+     own, and runs only while a sign-in is open.
+4. **Finish.** While the session is open the helper asks NetworkManager to re-check every
+   6 s. When the network lets the Pi through, the session closes, the uplink is used, and the
+   page shows "Signed in". Otherwise it closes after 10 minutes or on **Stop**.
+
+**Firewall.** Port 8098 answers on the USB link only. While a sign-in is open (and the
+proxy's cgroup exists), the proxy's own traffic may leave through the portal's interface
+and the USB link, nothing else. With the **kill switch** holding, that exemption comes
+before the switch's rejects: only the sign-in page goes around the VPN, and tunnels reconnect
+once the network lets traffic through.
+
+**Rescue hotspot.** A portal-only outage counts as offline, but the hotspot (which takes the
+Wi-Fi radio, and with it the portal network) waits: indefinitely while a computer is on the
+USB cable to sign in from, 10 minutes otherwise.
+
+**Limits.** Rewriting is best effort. Plain forms and redirects (most portals) work; pages
+that build absolute URLs in scripts, need IPv6, or use `__Secure-` cookies may not. The
+fallback is the host sharing its internet over USB, or another network. Developing: see
+"Developing without a Pi" (`--portal-session`, and `sidecar-portal --dev`).
+
 ## Developing without a Pi
 
 ```sh
@@ -191,8 +239,13 @@ cargo run -p sidecar-helper -- --mock --socket /tmp/sidecar/helper.sock --confir
 ```
 
 The mock is stateful: joins, VPN profiles, confirmation and rollback all behave. Magic
-inputs: password `wrongpassword` fails; SSID `Captive Cafe` lands behind a portal; an SSID
-starting with `Dead` joins without internet.
+inputs: password `wrongpassword` fails; SSID `Captive Cafe` lands behind a portal (and
+"signs in" 15 s after a sign-in is opened); an SSID starting with `Dead` joins without internet.
+
+To try the sign-in proxy, give the mock helper `--portal-session /tmp/sidecar/portal.json` and
+run `cargo run -p sidecar-portal -- --dev --session /tmp/sidecar/portal.json --listen
+127.0.0.1:8098 --probe-url <a test page>`. `--dev` allows loopback destinations, uses the
+system resolver, and doesn't bind to an interface.
 
 ## Check on the Pi
 
@@ -225,3 +278,9 @@ starting with `Dead` joins without internet.
 14. Kill switch: with a WireGuard full tunnel on, stop the tunnel's server; the Pi's traffic
     stops (no leak on wlan0), the dashboard still works over USB, and the tunnel reconnects
     by itself. Same for a Tailscale exit node and an OpenVPN provider.
+15. Captive portal: on a real hotel or cafe network, NetworkManager reports `portal` within a
+    minute; **Open sign-in page** shows the portal's page in the host's browser; signing in
+    there brings the uplink up within ~10 s; the session file disappears and
+    `sidecar-portal` exits. Check `SO_BINDTODEVICE` works with `CAP_NET_RAW` under the unit's
+    sandbox, that the firewall loads with the proxy's cgroup rules, and the same with a
+    WireGuard full tunnel and the kill switch on (the tunnel reconnects after sign-in).
