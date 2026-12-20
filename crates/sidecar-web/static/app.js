@@ -329,6 +329,19 @@ function statusTile(label, iconName) {
 }
 function setStatus(t, text, cls) { t.value.textContent = text; t.value.className = `value ${cls || ""}`; }
 
+// Section pages: full-width sections, one per row (see .sections in app.css).
+function sections(...cards) { return h("div", { class: "sections" }, cards); }
+// A section's own parts side by side; wraps to one column when narrow.
+function subgrid(...parts) { return h("div", { class: "subgrid" }, parts.map((p) => h("div", {}, p))); }
+// A part of a section that opens to show more. Remembers being open across
+// refreshes, which redraw the section.
+const openFolds = new Set();
+function fold(key, title, ...content) {
+  const d = h("details", { class: "fold", open: openFolds.has(key) }, h("summary", {}, icon("chevron-right"), title), content);
+  d.addEventListener("toggle", () => { if (d.open) openFolds.add(key); else openFolds.delete(key); });
+  return d;
+}
+
 function renderHome(main) {
   const internet = statusTile("Internet", "globe");
   const tailscale = statusTile("Home network (Tailscale)", "house");
@@ -698,7 +711,7 @@ function renderNetwork(main) {
   main.append(h("div", { class: "page" },
     h("div", { class: "page-head" }, h("div", {}, h("h1", {}, "Network"),
       h("p", { class: "muted" }, "How the Sidecar reaches the internet and your home network."))),
-    h("div", { class: "grid" },
+    sections(
       h("section", { class: "card", "aria-labelledby": "c-title" },
         h("div", { class: "card-head" }, h("h2", { id: "c-title" }, icon("network"), "Connections"), reconnectBtn), conns),
       h("section", { class: "card", "aria-labelledby": "t-title" },
@@ -745,25 +758,24 @@ function renderNetwork(main) {
 
       if (n.usb) parts.push(usbLine(n.usb));
 
-      if (Array.isArray(n.uplinks) && n.uplinks.length) {
-        parts.push(h("h3", {}, "Ways to the internet"));
-        parts.push(h("ul", { class: "list" }, n.uplinks.map((u) => {
+      const ways = Array.isArray(n.uplinks) && n.uplinks.length ? [h("h3", {}, "Ways to the internet"),
+        h("ul", { class: "list" }, n.uplinks.map((u) => {
           const name = h("span", { class: "name" }, UPLINK[u.kind] || u.kind, u.name ? h("span", { class: "meta" }, `  ${u.name}`) : null);
           if (u.active) name.append(h("span", { class: "tag ok" }, "In use"));
           const state = !u.healthy ? ["No internet", "warn"] : u.connectivity === "portal" ? ["Sign-in page", "warn"] : ["Working", "ok"];
           return h("li", {}, name, h("span", { class: `meta ${state[1]}` }, state[0]));
-        })));
-      }
+        }))] : null;
+      const safety = n.settings ? settingsToggles(n.settings, ks) : null;
+      if (ways || safety) parts.push(subgrid(ways, safety));
 
-      parts.push(h("h3", {}, "Interfaces"));
-      parts.push(n.interfaces.length ? h("ul", { class: "list" }, n.interfaces.map((i) => {
-        const up = i.state === "connected";
-        const name = h("span", { class: "name" }, KIND[i.kind] || i.kind, h("span", { class: "meta" }, `  ${i.name}`));
-        if (i.name === n.primary) name.append(h("span", { class: "tag ok" }, "Internet"));
-        const detail = up ? [i.connection, i.ipv4[0]].filter(Boolean).join(" · ") : i.state;
-        return h("li", {}, name, h("span", { class: `meta ${up ? "" : "muted"}` }, detail));
-      })) : h("p", { class: "empty" }, "No network interfaces found."));
-      if (n.settings) parts.push(...settingsToggles(n.settings, ks));
+      parts.push(fold("net-interfaces", `Interfaces · ${n.interfaces.length}`,
+        n.interfaces.length ? h("ul", { class: "list" }, n.interfaces.map((i) => {
+          const up = i.state === "connected";
+          const name = h("span", { class: "name" }, KIND[i.kind] || i.kind, h("span", { class: "meta" }, `  ${i.name}`));
+          if (i.name === n.primary) name.append(h("span", { class: "tag ok" }, "Internet"));
+          const detail = up ? [i.connection, i.ipv4[0]].filter(Boolean).join(" · ") : i.state;
+          return h("li", {}, name, h("span", { class: `meta ${up ? "" : "muted"}` }, detail));
+        })) : h("p", { class: "empty" }, "No network interfaces found.")));
       conns.replaceChildren(...parts);
 
       if (Array.isArray(n.vpn)) renderVpn(n.vpn);
@@ -858,7 +870,7 @@ function renderNetwork(main) {
   }
 
   function zerotierForm() {
-    const details = h("details", { class: "wg" }, h("summary", {}, "Join a ZeroTier network"));
+    const details = fold("zerotier-join", "Join a ZeroTier network");
     const id = h("input", { type: "text", id: "zt-id", maxlength: "16", autocomplete: "off", spellcheck: "false", class: "mono" });
     const allowDefault = h("input", { type: "checkbox", id: "zt-default" });
     const err = h("div", { class: "error-text", role: "alert" });
@@ -914,7 +926,7 @@ function renderNetwork(main) {
   }
 
   function importForm() {
-    const details = h("details", { class: "wg" }, h("summary", {}, "Add a VPN profile"));
+    const details = fold("vpn-add", "Add a VPN profile");
     const kind = h("select", { id: "vpn-kind" },
       h("option", { value: "wireguard" }, "WireGuard (.conf)"),
       h("option", { value: "openvpn" }, "OpenVPN (.ovpn)"));
@@ -1048,13 +1060,11 @@ function renderNetwork(main) {
       }
       if (dl.childElementCount) parts.push(dl);
       parts.push(tailscaleActions(s));
-      if (s.peers.length) {
-        parts.push(h("h3", {}, `Devices · ${s.peers.filter((p) => p.online).length} online`));
-        parts.push(h("ul", { class: "list" }, s.peers.map((p) => h("li", {},
+      const devices = s.peers.length ? [h("h3", {}, `Devices · ${s.peers.filter((p) => p.online).length} online`),
+        h("ul", { class: "list" }, s.peers.map((p) => h("li", {},
           h("span", { class: "name" }, p.hostname),
-          h("span", { class: `meta ${p.online ? "ok" : ""}` }, `${p.os} · ${p.ips[0] || ""} · ${p.online ? "online" : "offline"}`)))));
-      }
-      ts.replaceChildren(...parts);
+          h("span", { class: `meta ${p.online ? "ok" : ""}` }, `${p.os} · ${p.ips[0] || ""} · ${p.online ? "online" : "offline"}`))))] : null;
+      ts.replaceChildren(devices ? subgrid(parts, devices) : h("div", {}, parts));
     } catch (e) {
       ts.replaceChildren(errorBox(e));
     } finally { tsBtn.disabled = false; }
@@ -1085,7 +1095,7 @@ function renderNetwork(main) {
 
   // Tailscale's client can sign in to a self-hosted Headscale server instead.
   function headscaleForm() {
-    const details = h("details", { class: "wg" }, h("summary", {}, "Use your own server (Headscale)"));
+    const details = fold("ts-headscale", "Use your own server (Headscale)");
     const server = h("input", { type: "text", id: "hs-url", placeholder: "https://headscale.example.com", autocomplete: "off", spellcheck: "false" });
     const key = h("input", { type: "password", id: "hs-key", autocomplete: "off" });
     const err = h("div", { class: "error-text", role: "alert" });
@@ -1149,7 +1159,7 @@ function appearanceCard() {
     const dark = cur.mode === "dark" || (cur.mode === "system" && matchMedia("(prefers-color-scheme: dark)").matches);
     const modes = [["system", "Match computer", "monitor-smartphone"], ["light", "Light", "sun"], ["dark", "Dark", "moon"]];
     const densities = [["dense", "Dense"], ["standard", "Standard"], ["comfy", "Comfy"]];
-    box.replaceChildren(
+    box.replaceChildren(subgrid([
       h("div", { class: "field" }, h("div", { class: "label", id: "mode-label" }, "Mode"),
         h("div", { class: "segmented", role: "group", "aria-labelledby": "mode-label" },
           modes.map(([id, label, ic]) => h("button", {
@@ -1162,7 +1172,7 @@ function appearanceCard() {
             type: "button", "aria-pressed": String((cur.density || "standard") === id),
             onclick: () => pick({ ...cur, density: id }),
           }, label))),
-        h("div", { class: "hint" }, "How much fits on screen: smaller controls and text, or more room to tap.")),
+        h("div", { class: "hint" }, "How much fits on screen: smaller controls and text, or more room to tap."))],
       h("div", { class: "field" }, h("div", { class: "label", id: "theme-label" }, "Theme"),
         h("div", { class: "theme-grid", role: "radiogroup", "aria-labelledby": "theme-label" },
           themes.map((t) => {
@@ -1172,7 +1182,7 @@ function appearanceCard() {
               type: "button", class: "theme-option", role: "radio", "aria-checked": String(cur.palette === t.id),
               onclick: () => pick({ ...cur, palette: t.id }),
             }, sw, h("span", { class: "theme-name" }, t.label), cur.palette === t.id ? icon("check") : null);
-          }))),
+          })))),
       err);
   }
 
@@ -1189,7 +1199,7 @@ function renderSettings(main) {
   const account = h("div", {}, skeleton(2));
   main.append(h("div", { class: "page" },
     h("div", { class: "page-head" }, h("div", {}, h("h1", {}, "Settings"))),
-    h("div", { class: "grid" },
+    sections(
       h("section", { class: "card", "aria-labelledby": "v-title" },
         h("div", { class: "card-head" }, h("h2", { id: "v-title" }, "Vault")), vaultBox),
       h("section", { class: "card", "aria-labelledby": "a-title" },
@@ -1205,13 +1215,15 @@ function renderSettings(main) {
         h("dt", {}, "Locks after"), h("dd", {}, `${vault.idleMinutes} minutes without use`),
         st === "uninitialized" ? null : [
           h("dt", {}, "Unlocks with"), h("dd", {}, vault.mode === "account" ? "Your account password" : "A separate vault passphrase"),
-          h("dt", {}, "Recovery key"), h("dd", { class: vault.hasRecoveryKey ? "ok" : "warn" }, vault.hasRecoveryKey ? "Made" : "None yet")],
-        h("dt", {}, "Encryption"), h("dd", {}, "XChaCha20-Poly1305, key from your password (Argon2id)")),
-      h("div", { class: "row" },
+          h("dt", {}, "Recovery key"), h("dd", { class: vault.hasRecoveryKey ? "ok" : "warn" }, vault.hasRecoveryKey ? "Made" : "None yet")]),
+      h("div", { class: "row vault-actions" },
         st === "unlocked" ? h("button", { type: "button", class: "ghost", onclick: lockVault }, "Lock now") :
           h("a", { class: "button ghost", href: "#/notes" }, st === "locked" ? "Unlock" : "Set up"),
-        st === "unlocked" ? newKeyButton() : null));
-    vaultBox.lastChild.style.marginTop = "16px";
+        st === "unlocked" ? newKeyButton() : null),
+      fold("vault-crypto", "How your notes are protected",
+        h("dl", { class: "facts" },
+          h("dt", {}, "Encryption"), h("dd", {}, "XChaCha20-Poly1305"),
+          h("dt", {}, "Key"), h("dd", {}, "Made from your password or passphrase with Argon2id. Kept only in memory while unlocked."))));
   };
   // Two clicks, because the old key stops working.
   const newKeyButton = () => {
