@@ -53,7 +53,8 @@ install -m 0644 "$tmp/authelia.sysusers.conf" "$F/authelia/authelia.sysusers.con
 rm -rf "$tmp"
 
 # Templates and scripts used on the device at first boot.
-cp -r "$DEPLOY/caddy" "$DEPLOY/authelia" "$DEPLOY/systemd" "$DEPLOY/boot" "$F/deploy/"
+cp -r "$DEPLOY/caddy" "$DEPLOY/authelia" "$DEPLOY/systemd" "$DEPLOY/boot" "$DEPLOY/guacd" "$F/deploy/"
+install -m 0644 "$DEPLOY/versions.env" "$F/deploy/versions.env"
 install -m 0755 "$DEPLOY/sidecar-configure" "$F/deploy/sidecar-configure"
 install -m 0755 "$HERE/firstboot.sh" "$F/firstboot.sh"
 install -m 0644 "$HERE/sidecar-firstboot.service" "$F/sidecar-firstboot.service"

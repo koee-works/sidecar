@@ -54,7 +54,7 @@ die() { echo "Error: $*" >&2; exit 1; }
 # ---------------------------------------------------------------------------
 step "Installing packages"
 apt-get update -q
-apt-get install -y -q caddy curl ca-certificates build-essential pkg-config network-manager network-manager-openvpn nftables bluez guacd
+apt-get install -y -q caddy curl ca-certificates build-essential pkg-config network-manager network-manager-openvpn nftables bluez
 
 if [[ $SKIP_GADGET -eq 0 ]]; then
   step "Enabling USB gadget networking (rpi-usb-gadget)"
@@ -108,6 +108,11 @@ sudo -u "$SUDO_USER" bash -lc "source '$BUILD_HOME/.cargo/env' 2>/dev/null || tr
 install -m 0755 "$REPO/target/release/sidecar-helper" /usr/local/bin/sidecar-helper
 install -m 0755 "$REPO/target/release/sidecar-web" /usr/local/bin/sidecar-web
 install -m 0755 "$REPO/target/release/sidecar-portal" /usr/local/bin/sidecar-portal
+
+step "Building guacd $GUACD_VERSION (remote desktop for the Remote page; a few minutes)"
+if ! "$DEPLOY/guacd/build-guacd.sh" "$DEPLOY/versions.env" "$DEPLOY"; then
+  echo "note: guacd didn't build, so remote desktop (RDP, VNC) is off; SSH still works"
+fi
 
 step "Installing Authelia $AUTHELIA_VERSION"
 if [[ "$(/usr/local/bin/authelia --version 2>/dev/null || true)" != *"v$AUTHELIA_VERSION"* ]]; then

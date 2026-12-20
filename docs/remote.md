@@ -41,17 +41,24 @@ Sidecar does the connecting. With the Sidecar's VPN up (Tailscale and friends, s
   Trusted keys are listed under Trusted servers. A changed key is refused outright, as
   OpenSSH does; remove the old key on purpose to connect again.
 - **RDP certificates:** Windows uses a self-signed certificate unless someone set up another,
-  so "Accept the computer's own certificate" is on by default. The Debian guacd (1.3.0) has
-  no certificate pinning. Over Tailscale the connection is also inside the VPN's encryption.
+  so "Accept the computer's own certificate" is on by default. Sidecar doesn't pin RDP
+  certificates yet (guacd 1.6 could, as a later addition). Over Tailscale the connection is also inside the VPN's encryption.
 - **WebSockets** are GET requests, which the CSRF middleware lets through, so both session
   endpoints check `Sec-Fetch-Site`/`Origin` themselves. Another site can't open a session with
   the owner's cookie.
 
 ## guacd
 
-- Debian package `guacd` (1.3.0 on bookworm and trixie), with its RDP and VNC plugins.
-  `deploy/systemd/guacd-sidecar.conf` pins it to `127.0.0.1:4822`, sandboxes it and caps its
-  memory at 1 GB.
+- Debian dropped the `guacd` package after bullseye, so `deploy/guacd/build-guacd.sh` builds
+  guacamole-server 1.6.0 from source (pinned by SHA-256 in `deploy/versions.env`) with RDP
+  and VNC only, into `/usr/local`. The image build and `install.sh` both run it; it skips the
+  build when the same version and patches are already installed. A few minutes on a Pi 4.
+- `deploy/guacd/patches/` holds fixes from guacamole-server's main branch that 1.6.0 lacks.
+  0001: with FreeRDP 3.31 or newer, guacd 1.6.0 crashes in `gdi_init_ex()` on every RDP
+  connection because it starts its display before FreeRDP is ready. Drop a patch once a
+  release includes it.
+- `deploy/systemd/guacd.service` runs it as user `guacd` on `127.0.0.1:4822` only, sandboxed,
+  memory capped at 1 GB, with a private `HOME` in `/var/lib/guacd` for FreeRDP's own files.
 - `sidecar-web` does guacd's handshake itself (`select`, `args`, `size`, `connect`), so the
   browser never sees the arguments, then passes whole Guacamole instructions both ways and
   answers the browser's keep-alive pings.
@@ -60,8 +67,7 @@ Sidecar does the connecting. With the Sidecar's VPN up (Tailscale and friends, s
 - Remote screens are sized in CSS pixels, not device pixels: a little softer on high-DPI
   laptops, up to four times less work for the Pi.
 - Without guacd, SSH still works and the page says remote desktop is off.
-- Later: guacamole-server 1.5+ (newer FreeRDP, certificate pinning, audio) would need building
-  from source for the image.
+- Later: RDP certificate pinning and optional audio, both possible with guacd 1.6.
 
 ## Limits
 
@@ -92,7 +98,7 @@ session opens.
 
 ## Hardware checklist
 
-- [ ] `guacd` installs from the image and listens on 127.0.0.1:4822 only.
+- [ ] `guacd` builds in the image and listens on 127.0.0.1:4822 only.
 - [ ] RDP to Windows 11 Pro (NLA), and VNC to macOS Screen Sharing.
 - [ ] Memory and CPU of guacd during a 1080p RDP session over the USB link.
 - [ ] SSH and RDP to a home machine over Tailscale, with the kill switch on.
