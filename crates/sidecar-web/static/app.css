@@ -303,6 +303,7 @@ button.icon-only.armed { width: auto; padding: 0 var(--sc-space-2); color: var(-
 @media (max-width: 40rem) {
   .file-list-head, .file-list > li { grid-template-columns: var(--sc-size-icon-sm) minmax(0, 1fr) 4.5rem 5.5rem; }
   .file-date { display: none; }
+}
 
 /* Split view needs room for two columns; narrower screens get the editor alone. */
 @media (max-width: 64rem) {
@@ -439,3 +440,50 @@ input.mono { font-family: var(--sc-font-family-mono); letter-spacing: .02em; }
 .rescue h3:first-child { margin-top: 0; }
 .rescue ul.list .row { margin-top: 0; }
 .banner.sleep-banner { margin: 0 0 var(--sc-space-3); }
+
+/* ---- remote (SSH, RDP, VNC) ---- */
+.remote-notice { margin-bottom: var(--sc-layout-gap); }
+.remote-quick { display: grid; grid-template-columns: max-content minmax(0, 1fr) max-content; gap: var(--sc-space-2); margin-bottom: var(--sc-layout-stack); }
+.remote-quick select { width: auto; }
+.remote-editor { border-top: var(--sc-border-width-thin) solid var(--sc-color-border-subtle); padding-top: var(--sc-space-2); margin-bottom: var(--sc-layout-gap); }
+.remote-editor h3 { margin-top: var(--sc-space-2); }
+.remote-editor label > input, .remote-editor label > select { margin-top: var(--sc-space-1); }
+.remote-check { display: flex; gap: var(--sc-space-2); align-items: flex-start; color: var(--sc-color-text); margin-bottom: var(--sc-layout-stack); }
+.remote-check input { margin-top: 0.2em; }
+.remote-name { min-width: 0; padding: var(--sc-space-1) 0; }
+.remote-name .tag { margin-left: var(--sc-space-2); }
+.remote-fp { font-family: var(--sc-font-family-mono); white-space: normal; overflow-wrap: anywhere; }
+.remote-keytext { font-family: var(--sc-font-family-mono); font-size: var(--sc-type-caption-size); margin-top: var(--sc-space-1); }
+.remote-help-text { font-size: var(--sc-type-body-sm-size); line-height: var(--sc-type-body-sm-leading); letter-spacing: var(--sc-type-body-sm-tracking); }
+.remote-help-list { margin: 0; padding-left: var(--sc-space-5); font-size: var(--sc-type-body-sm-size); line-height: var(--sc-type-body-sm-leading); letter-spacing: var(--sc-type-body-sm-tracking); }
+.remote-help-list li + li { margin-top: var(--sc-space-2); }
+.remote-list button.armed, .card button.armed { background: var(--sc-color-bad-subtle); }
+
+.remote-session { display: flex; flex-direction: column; gap: var(--sc-space-2); min-height: 24rem;
+                  height: calc(100dvh - var(--sc-size-statusbar) - 2 * var(--sc-layout-page-pad)); }
+.remote-bar { display: flex; align-items: center; gap: var(--sc-space-3); flex-wrap: wrap; min-height: var(--sc-size-control-md); }
+.remote-title { display: flex; align-items: center; gap: var(--sc-space-2); min-width: 0; }
+.remote-title .tag { margin-left: 0; }
+.remote-tools { margin-left: auto; }
+.remote-stage-wrap { position: relative; flex: 1; min-height: 0; overflow: hidden;
+                     border: var(--sc-border-width-thin) solid var(--sc-color-border); border-radius: var(--sc-radius-md); background: var(--sc-color-surface); }
+.remote-stage { position: absolute; inset: 0; }
+.remote-stage.is-term { padding: var(--sc-space-2) var(--sc-space-1) var(--sc-space-1) var(--sc-space-3); }
+.remote-stage.is-term .xterm { height: 100%; }
+/* xterm.css paints the viewport black; the rows below the last full line would show it. */
+.remote-stage.is-term .xterm .xterm-viewport { background-color: transparent !important; }
+.remote-stage.is-desktop { display: grid; place-items: center; background: var(--sc-color-surface-sunken); }
+.remote-display { outline: none; cursor: none; }
+.remote-display:focus-visible { outline: var(--sc-focus-width) solid var(--sc-color-focus-ring); outline-offset: calc(-1 * var(--sc-focus-width)); }
+.remote-overlay { position: absolute; inset: 0; z-index: var(--sc-z-overlay); display: grid; place-items: center; padding: var(--sc-space-4);
+                  background: var(--sc-color-scrim); overflow: auto; }
+.remote-overlay[hidden] { display: none; }
+.remote-ask { width: min(100%, 34rem); box-shadow: var(--sc-shadow-overlay); }
+.remote-ask h2 { margin-bottom: var(--sc-layout-stack); }
+.remote-ask dl.facts { margin-bottom: var(--sc-layout-stack); }
+.remote-session:fullscreen { height: 100vh; padding: var(--sc-space-2); background: var(--sc-color-bg); }
+.remote-session:fullscreen .remote-stage-wrap { border-radius: 0; }
+@media (max-width: 48rem) {
+  .remote-quick { grid-template-columns: 1fr; }
+  .remote-session { height: calc(100dvh - var(--sc-size-statusbar) - var(--sc-size-control-lg) - 4 * var(--sc-layout-page-pad)); }
+}

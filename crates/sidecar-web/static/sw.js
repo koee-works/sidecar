@@ -5,7 +5,7 @@
 // data are never stored on the host computer.
 "use strict";
 
-const CACHE = "sidecar-shell-v2";
+const CACHE = "sidecar-shell-v3";
 const SHELL = [
   "/", "/assets/app.css", "/assets/icon.svg", "/assets/icon-192.png",
   // The dashboard's ES modules (keep in step with JS_MODULES in src/api.rs; a test checks).
@@ -24,6 +24,10 @@ const SHELL = [
   "/assets/js/pages/files.js",
   "/assets/js/pages/network.js",
   "/assets/js/pages/settings.js",
+  "/assets/js/pages/remote.js",
+  "/assets/js/remote/session.js",
+  "/assets/js/remote/terminal.js",
+  "/assets/js/remote/desktop.js",
 ];
 
 self.addEventListener("install", (event) => {

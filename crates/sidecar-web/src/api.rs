@@ -42,6 +42,40 @@ const JS_MODULES: &[(&str, &str)] = js_modules![
     "pages/files.js",
     "pages/network.js",
     "pages/settings.js",
+    "pages/remote.js",
+    "remote/session.js",
+    "remote/terminal.js",
+    "remote/desktop.js",
+];
+/// Third-party browser code for the Remote page (xterm.js, guacamole-common-js), copied in
+/// by design/build_vendor.py and loaded only when a session opens. Served at
+/// /assets/vendor/<name>.
+const VENDOR: &[(&str, &str, &str)] = &[
+    (
+        "xterm.mjs",
+        "text/javascript; charset=utf-8",
+        include_str!("../static/vendor/xterm.mjs"),
+    ),
+    (
+        "addon-fit.mjs",
+        "text/javascript; charset=utf-8",
+        include_str!("../static/vendor/addon-fit.mjs"),
+    ),
+    (
+        "addon-webgl.mjs",
+        "text/javascript; charset=utf-8",
+        include_str!("../static/vendor/addon-webgl.mjs"),
+    ),
+    (
+        "guacamole-common.mjs",
+        "text/javascript; charset=utf-8",
+        include_str!("../static/vendor/guacamole-common.mjs"),
+    ),
+    (
+        "xterm.css",
+        "text/css; charset=utf-8",
+        include_str!("../static/vendor/xterm.css"),
+    ),
 ];
 const APP_CSS: &str = include_str!("../static/app.css");
 /// Design tokens, generated from design/tokens.json by design/build_tokens.py.
@@ -72,6 +106,7 @@ pub fn router(state: Arc<AppState>) -> Router {
     let protected = Router::new()
         .route("/", get(index))
         .route("/assets/js/{*path}", get(js_module))
+        .route("/assets/vendor/{name}", get(vendor_file))
         .route("/assets/app.css", get(app_css))
         .route("/assets/tokens.css", get(|| async { css(TOKENS_CSS) }))
         .route("/assets/sidecar.css", get(|| async { css(SIDECAR_CSS) }))
@@ -104,6 +139,7 @@ pub fn router(state: Arc<AppState>) -> Router {
         .merge(crate::rescue::dashboard_routes())
         .merge(crate::net_api::routes())
         .merge(crate::files_api::routes())
+        .merge(crate::remote_api::routes())
         .merge(state.hostlink.clone().router())
         .layer(middleware::from_fn_with_state(state.clone(), require_user));
     // Static files the browser fetches without cookies when installing the app. They hold
@@ -175,6 +211,15 @@ async fn js_module(Path(path): Path<String>) -> Response {
             *src,
         )
             .into_response(),
+        None => StatusCode::NOT_FOUND.into_response(),
+    }
+}
+
+async fn vendor_file(Path(name): Path<String>) -> Response {
+    match VENDOR.iter().find(|(n, _, _)| *n == name) {
+        Some((_, content_type, src)) => {
+            ([(header::CONTENT_TYPE, *content_type)], *src).into_response()
+        }
         None => StatusCode::NOT_FOUND.into_response(),
     }
 }
@@ -668,6 +713,7 @@ mod tests {
                 sidecar_hostlink::TransferStore::new(tmp.path().join("transfer"), 1_000, 10_000),
                 sidecar_hostlink::LinkSources::for_interface("usb-test"),
             ),
+            sessions: crate::remote::Sessions::default(),
         });
         (tmp, router(state))
     }
@@ -1319,6 +1365,137 @@ mod tests {
                 );
             }
         }
+    }
+
+    #[tokio::test]
+    async fn remote_api() {
+        let (_t, app) = app(true);
+        // Locked (here: not set up) vault: nothing to show.
+        let (s, v) = send(&app, "GET", "/api/remote", None, false).await;
+        assert_eq!(s, StatusCode::LOCKED, "{v}");
+        let body = json!({ "passphrase": "correct horse battery" });
+        let (s, _) = send(&app, "POST", "/api/vault/setup", Some(body), true).await;
+        assert_eq!(s, StatusCode::OK);
+
+        let conn = json!({ "kind": "ssh", "host": "nas.local", "username": "karl",
+                           "auth": "password", "password": "hunter2" });
+        // Writes need a same-origin request, like everything else.
+        let (s, _) = send(
+            &app,
+            "POST",
+            "/api/remote/connections",
+            Some(conn.clone()),
+            false,
+        )
+        .await;
+        assert_eq!(s, StatusCode::FORBIDDEN);
+        let (s, c) = send(&app, "POST", "/api/remote/connections", Some(conn), true).await;
+        assert_eq!(s, StatusCode::CREATED, "{c}");
+        assert_eq!(c["has_password"], true);
+        assert_eq!(c["port"], 22);
+        let (s, v) = send(&app, "GET", "/api/remote", None, false).await;
+        assert_eq!(s, StatusCode::OK);
+        assert!(
+            !v.to_string().contains("hunter2"),
+            "saved passwords never go to the browser"
+        );
+        assert_eq!(v["connections"].as_array().unwrap().len(), 1);
+
+        let (s, k) = send(
+            &app,
+            "POST",
+            "/api/remote/keys",
+            Some(json!({"name": "Test"})),
+            true,
+        )
+        .await;
+        assert_eq!(s, StatusCode::CREATED);
+        assert!(k["public"].as_str().unwrap().starts_with("ssh-ed25519 "));
+        let (_, v) = send(&app, "GET", "/api/remote", None, false).await;
+        assert!(
+            !v.to_string().contains("PRIVATE KEY"),
+            "private keys never go to the browser"
+        );
+
+        // A ticket for the saved connection, then the WebSocket checks.
+        let id = c["id"].as_str().unwrap();
+        let (s, t) = send(
+            &app,
+            "POST",
+            "/api/remote/sessions",
+            Some(json!({ "id": id })),
+            true,
+        )
+        .await;
+        assert_eq!(s, StatusCode::OK, "{t}");
+        let ticket = t["ticket"].as_str().unwrap();
+        let ws = |site: &'static str, uri: String| {
+            axum::http::Request::builder()
+                .uri(uri)
+                .header("Remote-User", "karl")
+                .header("Sec-Fetch-Site", site)
+                .header("Connection", "upgrade")
+                .header("Upgrade", "websocket")
+                .header("Sec-WebSocket-Version", "13")
+                .header("Sec-WebSocket-Key", "dGhlIHNhbXBsZSBub25jZQ==")
+                .body(Body::empty())
+                .unwrap()
+        };
+        // Another site can't open a session with the owner's cookie.
+        let res = app
+            .clone()
+            .oneshot(ws("cross-site", format!("/api/remote/ssh?ticket={ticket}")))
+            .await
+            .unwrap();
+        assert_eq!(res.status(), StatusCode::FORBIDDEN);
+        // An SSH ticket doesn't open a desktop, and unknown tickets are refused.
+        let res = app
+            .clone()
+            .oneshot(ws(
+                "same-origin",
+                format!("/api/remote/desktop?ticket={ticket}"),
+            ))
+            .await
+            .unwrap();
+        assert_ne!(res.status(), StatusCode::SWITCHING_PROTOCOLS);
+        let res = app
+            .clone()
+            .oneshot(ws("same-origin", "/api/remote/ssh?ticket=nope".into()))
+            .await
+            .unwrap();
+        assert_ne!(res.status(), StatusCode::SWITCHING_PROTOCOLS);
+
+        // Desktops need the password up front when it's asked each time.
+        let quick = json!({ "quick": { "kind": "rdp", "host": "pc", "auth": "ask" } });
+        let (s, _) = send(&app, "POST", "/api/remote/sessions", Some(quick), true).await;
+        assert_eq!(s, StatusCode::BAD_REQUEST);
+        let quick =
+            json!({ "quick": { "kind": "rdp", "host": "pc", "auth": "ask" }, "password": "x" });
+        let (s, _) = send(&app, "POST", "/api/remote/sessions", Some(quick), true).await;
+        assert_eq!(s, StatusCode::OK);
+
+        let (s, _) = send(
+            &app,
+            "DELETE",
+            &format!("/api/remote/connections/{id}"),
+            None,
+            true,
+        )
+        .await;
+        assert_eq!(s, StatusCode::NO_CONTENT);
+        let (s, _) = send(&app, "DELETE", "/api/remote/connections/../x", None, true).await;
+        assert_ne!(s, StatusCode::NO_CONTENT);
+    }
+
+    #[tokio::test]
+    async fn serves_vendor_files() {
+        let (_t, app) = app(true);
+        for (name, _, _) in VENDOR {
+            let (s, _) = send(&app, "GET", &format!("/assets/vendor/{name}"), None, false).await;
+            assert_eq!(s, StatusCode::OK, "{name}");
+        }
+        let (s, _) = send(&app, "GET", "/assets/vendor/../api.rs", None, false).await;
+        assert_eq!(s, StatusCode::NOT_FOUND);
     }
 
     #[tokio::test]

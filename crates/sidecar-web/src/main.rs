@@ -8,14 +8,18 @@
 mod api;
 mod files;
 mod files_api;
+mod guac;
 mod helper;
 mod net_api;
 mod notes;
 mod power;
 mod prefs;
+mod remote;
+mod remote_api;
 mod rescue;
 mod security;
 mod setup;
+mod ssh;
 mod traffic;
 mod vault;
 
@@ -41,6 +45,8 @@ pub struct AppState {
     pub prefs: PrefsStore,
     /// Connection to the host computer: transfer area, clipboard shelf, links to open.
     pub hostlink: sidecar_hostlink::HostLink,
+    /// Remote (SSH, RDP, VNC): tickets waiting for their WebSocket, open session count.
+    pub sessions: remote::Sessions,
 }
 
 #[tokio::main]
@@ -88,6 +94,7 @@ async fn main() -> Result<()> {
         files,
         prefs: PrefsStore::new(data_dir.join("prefs.json")),
         hostlink,
+        sessions: remote::Sessions::default(),
     });
     if !state.require_remote_user {
         tracing::warn!("SIDECAR_REQUIRE_REMOTE_USER=0: requests without a signed-in user are allowed (development only)");
@@ -115,6 +122,16 @@ async fn main() -> Result<()> {
                 Ok(_) | Err(RecvError::Lagged(_)) => {}
                 Err(RecvError::Closed) => break,
             }
+        }
+    });
+
+    // Tickets carry passwords read from the vault; drop them when it locks. Open remote
+    // sessions watch the same signal and end themselves.
+    let mut locks = state.vault.lock_events();
+    let ticket_state = state.clone();
+    tokio::spawn(async move {
+        while locks.changed().await.is_ok() {
+            ticket_state.sessions.forget_tickets();
         }
     });
 

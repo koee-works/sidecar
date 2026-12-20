@@ -6,3 +6,4 @@ curl
 ca-certificates
 nftables
 bluez
+guacd

@@ -54,7 +54,7 @@ die() { echo "Error: $*" >&2; exit 1; }
 # ---------------------------------------------------------------------------
 step "Installing packages"
 apt-get update -q
-apt-get install -y -q caddy curl ca-certificates build-essential pkg-config network-manager network-manager-openvpn nftables bluez
+apt-get install -y -q caddy curl ca-certificates build-essential pkg-config network-manager network-manager-openvpn nftables bluez guacd
 
 if [[ $SKIP_GADGET -eq 0 ]]; then
   step "Enabling USB gadget networking (rpi-usb-gadget)"
@@ -160,6 +160,7 @@ sudo -u authelia env \
 # ---------------------------------------------------------------------------
 step "Starting services"
 systemctl restart sidecar-helper sidecar-web authelia caddy
+systemctl restart guacd 2>/dev/null || echo "note: guacd isn't running, so remote desktop (RDP, VNC) is off; SSH still works"
 systemctl start sidecar-firewall.path sidecar-portal.path
 systemctl reload NetworkManager || true
 sleep 2
