@@ -18,11 +18,10 @@ token set, so new apps (notes, files, networking, host tools) look like one prod
 
 ## Look
 
-A dense network-console style: cool neutral greys, one crisp blue accent, flat white (or
-charcoal) cards on a soft grey page, 4px corners on controls and 8px on cards, quiet dividers,
-coloured status dots with a word next to them, 13px rows and controls, and line icons in the
-sidebar, card titles and buttons. Inspired by the UniFi console's design language; no
-Ubiquiti assets, names or fonts are used.
+Radix: Radix Colors scales (slate gray, indigo accent by default) and Radix Themes sizes,
+spacing, radius, shadows and components, rebuilt in plain CSS. The full rules, the token →
+Radix step table and the component map are in [ui-standard.md](ui-standard.md); read that
+before changing any UI.
 
 ## Using them in a page
 
@@ -31,12 +30,10 @@ Ubiquiti assets, names or fonts are used.
 <link rel="stylesheet" href="/assets/sidecar.css">
 ```
 
-Then use `var(--sc-…)` for any value and the `sc-` classes for common parts:
-`sc-topbar`, `sc-sidebar` + `sc-nav-item`, `sc-card` + `sc-card-header` + `sc-card-title`,
-`sc-stat`, `sc-btn` (`--primary`, `--outline`, `--quiet`, `--danger`, `--icon`, `--sm`),
-`sc-field` + `sc-input`, `sc-list` + `sc-row-main`, `sc-dl`, `sc-status` (`--ok`, `--warn`,
-`--bad`, `--info`), `sc-tag` (same modifiers plus `--accent`), `sc-notice`, `sc-meta`,
-`sc-muted`, `sc-truncate`.
+Then use `var(--sc-…)` for any value and the components in `sidecar.css` (see the table in
+[ui-standard.md](ui-standard.md#components)): `sc-btn` with Radix variants and sizes,
+`sc-card`, `sc-badge`, `sc-callout`, `sc-input`, `sc-switch`, `sc-segmented`, `sc-list`,
+`sc-dl`, `sc-status`, `sc-progress`, `sc-skeleton`, `sc-popover`, `sc-dialog`.
 
 Icons:
 
@@ -49,42 +46,40 @@ In `static/js/core.js`, `icon("wifi")` builds the same element. To add one, put 
 `design/icons.json` and run `python3 design/build_icons.py`. A Rust test fails if a page
 uses an icon that is not in the sprite.
 
-Rules of thumb:
+Rules of thumb (the full list is in [ui-standard.md](ui-standard.md)):
 
 - Never write a hex colour, px font size or one-off spacing in app CSS. If a token is missing,
-  add it to `tokens.json` instead.
+  add it to `tokens.json` instead. `design/lint_ui.py` fails CI otherwise.
 - Use semantic colour names (`--sc-color-surface`, `--sc-color-bad`), never palette steps.
   Palette values are deliberately not exported.
-- Cards use a border, not a shadow. Shadows (`--sc-shadow-raised`, `--sc-shadow-overlay`) are
-  for menus and dialogs that float above the page.
+- Cards use a border, not a shadow. Shadows (`--sc-shadow-1..6`) are for things that float.
 - Status colour is never the only signal: pair it with a word ("Connected", "Offline").
 - Animate with `--sc-motion-duration-*` so reduced-motion users get 0ms automatically.
 
 ## Groups
 
-- **color**: surfaces (`bg`, `surface`, `surface-raised`, `surface-sunken`, `surface-hover`,
-  `surface-selected`), borders (`border`, `border-subtle`, `border-control`), text (`text`,
-  `text-muted`, `text-disabled`), accent (`accent` and `accent-hover` for text and icons,
-  `accent-fill` and `accent-fill-hover` for buttons, `accent-subtle`, `on-accent`,
-  `focus-ring`), status (`ok`, `warn`, `bad`, `info`, each with `-subtle`; `on-bad`,
-  `neutral-dot`), `scrim`.
-- **font**: `family-sans` (Inter when the host has it, else the system UI font; nothing is
-  downloaded), `family-mono`, sizes `xs` 11 · `sm` 12 · `md` 13 · `base` 14 · `lg` 16 ·
-  `xl` 20 · `2xl` 24 · `3xl` 32 (in rem), weights `regular` and `semibold`, `leading-*`.
-- **type**: roles that set size, line height, weight and letter spacing together. Use the
-  role, not a raw size: `display` 32, `title` 22, `heading` 17, `subheading` 14, `stat` 24,
-  `body` 14, `body-sm` 13, `label` 13 medium, `caption` 12, `overline` 11 uppercase, `code`.
-  Large text is tightened (down to -0.022em), small caps text opened up (+0.06em). In CSS:
-  `font-size: var(--sc-type-body-sm-size); line-height: var(--sc-type-body-sm-leading); …`,
-  or the classes `.sc-text-<role>`. Headings map to roles: `h1` title, `h2` subheading,
-  `h3` overline, `h4` label. Weights: regular 400, medium 500 (labels, buttons, nav),
-  semibold 600 (headings, active nav), bold 700 (rare).
-- **layout**: `page-pad`, `gap`, `card-pad`, `stack`, `row-pad`. These follow density.
-- **space**: 4px grid, `space-0-5` (2px) to `space-16` (64px).
-- **size**: control heights, minimum target, icon sizes, sidebar, content and prose widths.
-- **radius**: `sm` 4 (controls, badges), `md` 8 (cards, dialogs), `lg`, `xl`, `pill`.
+- **palette**: the Radix Colors scales (12 steps, light and dark). Not exported as CSS.
+- **color**: semantic colours, each one Radix step (table in ui-standard.md): surfaces
+  (`bg`, `surface`, `surface-raised`, `surface-sunken`, `surface-field`, `surface-hover`,
+  `surface-active`, `surface-selected`), borders (`border`, `border-subtle`,
+  `border-control`), text (`text`, `text-muted`, `text-disabled`), accent (`accent`,
+  `accent-hover`, `accent-fill`, `accent-fill-hover`, `accent-subtle`,
+  `accent-subtle-hover`, `on-accent`, `focus-ring`), status (`ok`, `warn`, `bad`, `info`,
+  each with `-subtle`; `on-bad`, `neutral-dot`), `scrim`.
+- **scaling**: the Radix Themes scaling factor (density sets it).
+- **font**: families (Inter when the host has it, else the system font; nothing is
+  downloaded), Radix `size-1..9`, `line-height-1..9`, `letter-spacing-1..9`, weights
+  `light` `regular` `medium` `bold`, and `leading-prose` for long-form reading.
+- **type**: roles that set size, line height, weight and letter spacing together, each a
+  Radix text size: `display` 7, `title` 6, `heading` 4, `subheading` 3, `stat` 6, `body` 2,
+  `label` 2 medium, `caption` 1, `code`. Classes `.sc-text-<role>`.
+- **layout**: `page-pad`, `gap`, `card-pad`, `stack`, `row-pad`, built from the space scale.
+- **space**: Radix `space-1..9` (4 to 64px).
+- **size**: control heights (Radix sizes 1 to 3), row, icons, sidebar, content and prose widths.
+- **radius**: Radix `radius-1..6` and `full`.
+- **shadow**: Radix `shadow-1..6`.
 - **icon**: `stroke` width for Lucide icons.
-- **border-width**, **focus**, **shadow**, **motion**, **z** (layering).
+- **border-width**, **focus**, **motion**, **z** (layering).
 - **breakpoint**: `sm` 30rem · `md` 48rem · `lg` 64rem · `xl` 80rem, as literals for `@media`.
 
 ## Themes
@@ -106,15 +101,15 @@ default; the build lists any pair that falls short. `themes.json` (ids, labels, 
 is generated alongside `tokens.css`; the server only accepts palettes listed there.
 
 Palette credits: Gruvbox by Pavel Pertsev, Nord by Arctic Ice Studio, Catppuccin by the
-Catppuccin org, all MIT. A few colours are nudged darker or lighter to pass WCAG AA.
+Catppuccin org, all MIT. A few colours are nudged darker or lighter to pass WCAG AA. Radix
+Colors by WorkOS, MIT.
 
 ## Density
 
-`<html data-density="dense">` or `"comfy"` (standard is the base values). Density changes
-control heights, list row height, the status bar, the `layout` spacing, and the small text
-roles (`body`, `body-sm`, `label`, `caption`, `code`). Headings stay the same size. Users
-pick it in Settings → Appearance next to the theme; it's saved in the same prefs. To make a
-new value follow density, add it under `density.dense` and `density.comfy` in `tokens.json`.
+`<html data-density="dense">` or `"comfy"` (standard is the base values). Density is Radix
+Themes' `scaling`: dense sets `--sc-scaling` to 0.9 and comfy to 1.1, and every space, type,
+radius and control-size token multiplies by it. Users pick it in Settings → Appearance next
+to the theme; it's saved in the same prefs.
 
 ## Status bar
 
@@ -131,5 +126,5 @@ $EDITOR design/tokens.json
 python3 design/build_tokens.py        # rewrites tokens.css, fails if contrast drops below WCAG AA
 ```
 
-CI runs `python3 design/build_tokens.py --check`, so a stale `tokens.css` or an unreadable
-colour pair fails the build. A Rust test also fails if a stylesheet uses a token that does not exist.
+CI runs `python3 design/build_tokens.py --check` and `python3 design/lint_ui.py`, so a stale
+`tokens.css`, an unreadable colour pair or CSS that steps outside the Radix scales fails the build. A Rust test also fails if a stylesheet uses a token that does not exist.

@@ -20,6 +20,8 @@ jobs:
       - run: bash -n deploy/install.sh
       - name: Design tokens are up to date and pass contrast checks
         run: python3 design/build_tokens.py --check
+      - name: UI follows the Radix-based standard (docs/ui-standard.md)
+        run: python3 design/lint_ui.py
       - run: sudo apt-get install -y -q dosfstools mtools
       - run: deploy/gadget/test-gadget.sh
 

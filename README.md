@@ -22,6 +22,7 @@ AI will be an optional add-on module, never part of the core.
 - [Security model](docs/security.md)
 - [Architecture](docs/architecture.md)
 - [Host connection](docs/host-connection.md): USB link, trusted HTTPS, files, clipboard, printing, screen capture, links
+- [UI standard](docs/ui-standard.md): the Radix-based design language every screen follows
 
 ## Layout
 

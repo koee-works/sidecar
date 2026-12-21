@@ -19,7 +19,7 @@ export function rescueCard() {
   let showPassword = false;
 
   const toggle = (id, label, hint, checked, onchange) => {
-    const box = h("input", { type: "checkbox", id, checked: checked ? true : null });
+    const box = h("input", { type: "checkbox", role: "switch", class: "sc-switch", id, checked: checked ? true : null });
     box.addEventListener("change", async () => {
       box.disabled = true;
       try { draw(await onchange(box.checked)); } catch (e) { box.checked = !box.checked; toast(e.message); }

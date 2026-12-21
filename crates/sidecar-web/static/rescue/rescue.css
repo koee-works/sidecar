@@ -1,16 +1,17 @@
 /* Standalone styles for the rescue pages: they must work without the dashboard's assets
    (on the rescue hotspot, or hosted elsewhere as the Bluetooth remote). Colours follow the
-   Sidecar default theme. */
+   Sidecar default theme's Radix steps (slate + indigo); design/lint_ui.py checks that every
+   colour here is one of them. */
 :root {
   color-scheme: light dark;
-  --bg: #f5f7fa; --surface: #ffffff; --text: #1b2230; --muted: #5b6577; --border: #d9dee7;
-  --accent: #005fe0; --accent-text: #ffffff; --ok: #137333; --warn: #8a5a00; --bad: #b3261e;
-  --bad-subtle: #fdecea;
+  --bg: #f9f9fb; --surface: #ffffff; --text: #1c2024; --muted: #60646c; --border: #d9d9e0;
+  --accent: #3e63dd; --accent-text: #ffffff; --ok: #207650; --warn: #9b5c06; --bad: #ce2c31;
+  --bad-subtle: #feebec;
 }
 @media (prefers-color-scheme: dark) {
   :root {
-    --bg: #11151c; --surface: #1a2029; --text: #e6e9ef; --muted: #a3acbb; --border: #2c3542;
-    --accent: #005fe0; --ok: #6dd58c; --warn: #f2c14e; --bad: #ff8a80; --bad-subtle: #3a1f1d;
+    --bg: #111113; --surface: #18191b; --text: #edeef0; --muted: #b0b4ba; --border: #363a3f;
+    --accent: #3e63dd; --ok: #3dd68c; --warn: #ffca16; --bad: #ff9592; --bad-subtle: #3b1219;
   }
 }
 * { box-sizing: border-box; }
