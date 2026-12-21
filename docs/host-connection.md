@@ -29,7 +29,7 @@ Addresses, shared vs client mode, the stable hostname and DNS belong to the netw
 
 ### Stock gadget vs Sidecar gadget
 
-| | Stock (`rpi-usb-gadget`, default) | Sidecar gadget (`--gadget sidecar`, opt-in) |
+| | Stock (`rpi-usb-gadget` 1.0) | Sidecar gadget (image default; `--gadget sidecar` for install.sh) |
 | :-- | :-- | :-- |
 | How | `g_ether` kernel module | configfs, `deploy/gadget/sidecar-gadget.sh` |
 | Windows 10/11 | RNDIS; needs Raspberry Pi's driver (admin) | NCM with Microsoft OS descriptor `WINNCM`: Windows loads its built-in UsbNcm driver |
@@ -38,7 +38,12 @@ Addresses, shared vs client mode, the stable hostname and DNS belong to the netw
 | Interface on the Pi | `usb0` | `usb0`, so the stock NetworkManager profiles and ICS watcher are unchanged |
 
 The stock gadget needing a driver on Windows contradicts "nothing to install", which is why
-the Sidecar gadget exists. Raspberry Pi's own docs say Windows "has no built-in driver" for
+the Sidecar gadget exists, and why the flashed image uses it. (`rpi-usb-gadget` 1.1, in Raspberry
+Pi's git repository since November 2026 but not yet in Raspberry Pi OS as of December 2026,
+switches to a configfs RNDIS + ECM gadget with Microsoft OS descriptors, bridged as `usb0`.
+Sidecar's gadget handles it: `install-gadget.sh` masks `rpi-usb-gadget.service`, the script
+releases the controller from any other gadget, and its interface becomes `usbecm0`, the
+bridge port that 1.1's NetworkManager profiles expect.) Raspberry Pi's own docs say Windows "has no built-in driver" for
 their gadget; that is true of `g_ether`'s RNDIS, not of USB networking in general. Windows
 picks drivers for composite devices from Microsoft OS descriptors, and Windows 10 (2004 and
 later) and Windows 11 ship a class driver for NCM.
@@ -50,9 +55,12 @@ Functions (`/etc/sidecar/gadget.env`, `SIDECAR_GADGET_FUNCTION`):
   `RNDIS` / `5162001`. Microsoft is phasing RNDIS out, so this is a fallback only.
 - `ecm`: macOS and Linux only.
 
-Windows caches what it learned about a device per vendor ID, product ID and `bcdDevice`. When
-switching functions during testing, bump `bcdDevice` in the script, or remove the device in
-Device Manager ("Show hidden devices").
+Windows caches what it learned about a device per vendor ID, product ID and `bcdDevice`, so
+each function has its own `bcdDevice` (ncm 0x0101, rndis 0x0102, ecm 0x0103). After other
+changes to the descriptors, remove the device in Device Manager ("Show hidden devices").
+
+On the flashed image, `sidecar-usb.txt` on the boot partition picks the function (or `stock`)
+without SSH; see [getting-started.md](getting-started.md#the-usb-mode-switch).
 
 The gadget uses the Linux Foundation's composite-gadget IDs (`1d6b:0104`). A product needs its
 own USB vendor and product IDs.
@@ -91,7 +99,7 @@ Every OS mounts it with its own driver, and it works even when networking doesn'
 
 Limits: managed computers often block USB storage (then the drive just doesn't appear). macOS
 may warn "Disk Not Ejected Properly" when Sidecar is unplugged. The stock `g_ether` gadget can't
-show a drive, so this needs `--gadget sidecar`.
+show a drive, so this needs Sidecar's gadget (the image default, or `--gadget sidecar`).
 
 ### Lock on unplug
 

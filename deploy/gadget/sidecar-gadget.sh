@@ -22,6 +22,9 @@
 #   SIDECAR_GADGET_DRIVE     1 (default) to show the SIDECAR drive, 0 for network only
 #   SIDECAR_DRIVE_IMAGE      drive image (default /var/lib/sidecar-gadget/drive.img)
 #   SIDECAR_DRIVE_BUILDER    build script (default /usr/local/share/sidecar/gadget/build-drive.sh)
+#   SIDECAR_GADGET_IFNAME    name of the gadget's network interface. Default: usb0, or usbecm0
+#                            where rpi-usb-gadget 1.1+ runs usb0 as a bridge over usbecm0 and
+#                            usbrndis0 (found by its NetworkManager drop-in, RPI_GADGET_NM_CONF)
 #   GADGET_ROOT, UDC_DIR     for tests: write the tree into a plain folder instead of configfs
 set -euo pipefail
 
@@ -32,6 +35,13 @@ G="$GADGET_ROOT/sidecar"
 DRIVE="${SIDECAR_GADGET_DRIVE:-1}"
 DRIVE_IMAGE="${SIDECAR_DRIVE_IMAGE:-/var/lib/sidecar-gadget/drive.img}"
 DRIVE_BUILDER="${SIDECAR_DRIVE_BUILDER:-/usr/local/share/sidecar/gadget/build-drive.sh}"
+RPI_GADGET_NM_CONF="${RPI_GADGET_NM_CONF:-/usr/lib/NetworkManager/conf.d/90-rpi-usb-gadget.conf}"
+IFNAME="${SIDECAR_GADGET_IFNAME:-}"
+if [[ -z "$IFNAME" && -f "$RPI_GADGET_NM_CONF" ]]; then
+  # rpi-usb-gadget 1.1 made usb0 a bridge with "USB Gadget (ECM port)" for usbecm0: become that
+  # port, so its shared and client profiles keep working unchanged.
+  IFNAME=usbecm0
+fi
 DRY=0
 [[ "$GADGET_ROOT" == /sys/kernel/config/* ]] || DRY=1
 
@@ -69,11 +79,24 @@ start() {
     mountpoint -q /sys/kernel/config || mount -t configfs none /sys/kernel/config
   fi
   [[ -e "$G" ]] && stop
+  # Only one gadget can hold the controller. rpi-usb-gadget 1.1 builds its own at boot (its
+  # unit is masked where this gadget is installed); let go of any that got there first.
+  local other
+  for other in "$GADGET_ROOT"/*/UDC; do
+    [[ -f "$other" && "$other" != "$G/UDC" ]] || continue
+    [[ -n "$(cat "$other" 2>/dev/null)" ]] && w "$other" ""
+  done
 
   mkdir -p "$G"
   w "$G/idVendor" "$VENDOR_ID"
   w "$G/idProduct" "$PRODUCT_ID"
-  w "$G/bcdDevice" 0x0100
+  # Windows caches what it learned about a device per vendor ID, product ID and bcdDevice, so
+  # each function gets its own bcdDevice: switching functions then needs no cache clearing.
+  case "$FUNCTION" in
+    ncm) w "$G/bcdDevice" 0x0101 ;;
+    rndis) w "$G/bcdDevice" 0x0102 ;;
+    ecm) w "$G/bcdDevice" 0x0103 ;;
+  esac
   w "$G/bcdUSB" 0x0200
   # Composite device with an Interface Association Descriptor, as Windows expects.
   w "$G/bDeviceClass" 0xEF
@@ -97,6 +120,7 @@ start() {
   mkdir -p "$f"
   w "$f/host_addr" "$(mac host)"
   w "$f/dev_addr" "$(mac dev)"
+  [[ -n "$IFNAME" ]] && w "$f/ifname" "$IFNAME"
   case "$FUNCTION" in
     ncm)
       mkdir -p "$f/os_desc/interface.ncm"

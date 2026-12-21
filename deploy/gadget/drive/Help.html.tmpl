@@ -30,7 +30,7 @@ driver to this computer's network settings.</p>
 <tr><th>What you see</th><th>Likely cause</th><th>What to try</th></tr>
 <tr><td>No lights on Sidecar</td><td>No power</td><td>Another port or cable; a powered USB hub</td></tr>
 <tr><td>Lights, but no new network adapter (you're reading this, so the cable carries data)</td><td>The network part didn't start, or this computer blocks USB network adapters</td><td>Wait a minute and replug. On a managed computer, network adapters may be blocked: reach Sidecar over Wi-Fi or Tailscale instead</td></tr>
-<tr><td>Adapter with a warning icon (Windows Device Manager)</td><td>No driver loaded; old Windows or a stale entry</td><td>Update Windows; in Device Manager remove the device (View, Show hidden devices) and replug</td></tr>
+<tr><td>Adapter with a warning icon (Windows Device Manager)</td><td>No driver loaded; old Windows or a stale entry</td><td>Shut Sidecar down, put its card in a computer, open <code>sidecar-usb.txt</code> on the <b>bootfs</b> drive and change <code>usb=ncm</code> to <code>usb=rndis</code>. Or update Windows</td></tr>
 <tr><td>Adapter appears and disappears; red light flashing</td><td>Not enough power</td><td>A USB-C port, a shorter cable, or a powered hub</td></tr>
 <tr><td>Adapter fine, page won't load</td><td>A VPN or security software on this computer blocks local networks; a proxy; or another Sidecar is plugged in</td><td>Pause this computer's VPN or allow local network access; try <code>http://__PI_IP__/</code>; unplug the other device</td></tr>
 <tr><td>The name won't open but the address does</td><td>This computer uses its own DNS (company DNS, DNS over HTTPS)</td><td>Use <code>http://__PI_IP__/</code>; the installed app remembers the address</td></tr>

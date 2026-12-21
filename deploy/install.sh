@@ -65,27 +65,17 @@ if [[ $SKIP_GADGET -eq 0 ]]; then
   rpi-usb-gadget on
 fi
 
-# Driver-free gadget (opt-in until tested on hardware). rpi-usb-gadget stays installed for its
-# NetworkManager profiles and ICS watcher; only its g_ether module is replaced.
+# Driver-free gadget (the image's default; opt-in here). rpi-usb-gadget stays installed for its
+# NetworkManager profiles and ICS watcher; only the gadget itself is replaced.
 if [[ $SKIP_GADGET -eq 0 && "$GADGET_KIND" == sidecar ]]; then
   step "Installing the driver-free Sidecar USB gadget"
   apt-get install -y -q dosfstools mtools
-  install -m 0755 "$DEPLOY/gadget/sidecar-gadget.sh" /usr/local/sbin/sidecar-gadget
-  install -d -m 0755 /usr/local/share/sidecar/gadget/drive
-  install -m 0755 "$DEPLOY/gadget/build-drive.sh" /usr/local/share/sidecar/gadget/
-  install -m 0644 "$DEPLOY/gadget/drive/"* /usr/local/share/sidecar/gadget/drive/
-  install -m 0644 "$DEPLOY/gadget/sidecar-gadget.service" "$DEPLOY/gadget/sidecar-gadget-drive.service" \
-    "$DEPLOY/gadget/sidecar-gadget-drive.path" /etc/systemd/system/
-  install -d -m 0755 /etc/sidecar
-  [[ -f /etc/sidecar/gadget.env ]] || echo "SIDECAR_GADGET_FUNCTION=ncm" > /etc/sidecar/gadget.env
-  echo "install g_ether /bin/true" > /etc/modprobe.d/sidecar-gadget.conf
-  systemctl daemon-reload
-  systemctl enable sidecar-gadget sidecar-gadget-drive.path
+  current="$(sed -n 's/^SIDECAR_GADGET_FUNCTION=//p' /etc/sidecar/gadget.env 2>/dev/null || true)"
+  "$DEPLOY/gadget/install-gadget.sh" "${current:-ncm}"
   NEED_REBOOT=1
-elif [[ "$GADGET_KIND" == stock && -f /etc/systemd/system/sidecar-gadget.service ]]; then
+elif [[ "$GADGET_KIND" == stock ]] && systemctl is-enabled --quiet sidecar-gadget.service 2>/dev/null; then
   step "Switching back to the stock rpi-usb-gadget"
-  systemctl disable sidecar-gadget sidecar-gadget-drive.path || true
-  rm -f /etc/modprobe.d/sidecar-gadget.conf
+  "$DEPLOY/gadget/install-gadget.sh" stock
   NEED_REBOOT=1
 elif [[ "$GADGET_KIND" != stock && "$GADGET_KIND" != sidecar ]]; then
   die "--gadget must be stock or sidecar"

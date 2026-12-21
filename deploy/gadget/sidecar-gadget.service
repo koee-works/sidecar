@@ -2,7 +2,7 @@
 Description=Sidecar USB gadget (driver-free network adapter for the host)
 # Must exist before NetworkManager brings up the "USB Gadget" profiles on usb0.
 Before=NetworkManager.service
-After=systemd-modules-load.service
+After=systemd-modules-load.service sidecar-boot.service
 ConditionPathExists=/sys/class/udc
 
 [Service]

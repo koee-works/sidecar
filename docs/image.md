@@ -6,24 +6,37 @@ the system, like any other part of the OS.
 
 ## Flash and set up (no SSH needed)
 
-1. Download `sidecar-*-pi4-arm64.img.xz` from the latest
-   [release](https://github.com/koee-works/sidecar/releases) on GitHub. (Untested builds
-   between releases are in the **Image** workflow's artifacts: Actions → Image → a run →
-   `sidecar-image`.)
-2. In Raspberry Pi Imager choose **Raspberry Pi 4**, then **Use custom** and pick the file.
-   When Imager offers OS customisation, choose **No**. Sidecar's own setup creates the only
-   account you need. (If you customise anyway, Sidecar locks that Linux user and turns SSH
-   off on the next boot.)
-3. Plug the Pi's USB-C port into your computer and wait about two minutes. The first boot
-   may restart once.
-4. Open **http://10.12.194.1/** and click **Open Sidecar**. Accept the certificate warning.
-   You land on **Set up Sidecar**: pick a user name and password. That's the account you sign
-   in with from then on. By default the same password unlocks your encrypted notes and
-   files; you can choose a separate vault passphrase instead.
-5. Save the **recovery key** Sidecar shows next (copy, download or print it). It's the only
-   way back to your notes and files if you forget the password or reset the device.
+Step by step, from writing the card to the first sign-in: [getting-started.md](getting-started.md).
+In short: write `sidecar-*-pi4-arm64.img.xz` from the latest
+[release](https://github.com/koee-works/sidecar/releases) with Raspberry Pi Imager (**Raspberry
+Pi 4**, **Use custom**, skip customisation), plug the Pi's USB-C port into the computer, open
+**Start Sidecar.html** on the SIDECAR drive (or http://10.12.194.1/), and create the account.
+Untested builds between releases are in the **Image** workflow's artifacts (Actions → Image → a
+run → `sidecar-image`).
 
 Setup only works from the computer on the USB link, and only until an account exists.
+
+## USB: driver-free, with a start drive
+
+The image uses Sidecar's own USB gadget (`deploy/gadget`, see
+[host-connection.md](host-connection.md#1-the-usb-link)), not Raspberry Pi's stock one: the
+stock `rpi-usb-gadget` 1.0 in Raspberry Pi OS needs a Windows driver install, which needs admin
+rights. Sidecar's gadget shows an NCM network adapter that Windows 10 (2004+) and 11 drive with
+their built-in driver, plus the read-only **SIDECAR** drive with the start page, offline help
+and the CA certificate. `rpi-usb-gadget` stays installed: its NetworkManager profiles run `usb0`.
+
+`sidecar-usb.txt` on the boot partition switches modes (`usb=ncm`, `rndis`, `ecm` or `stock`).
+`sidecar-boot` reads it on every boot and runs `deploy/gadget/install-gadget.sh`; a switch to or
+from `stock` restarts once.
+
+## The clock
+
+A Pi 4 has no clock battery, and a first boot has no internet (no Wi-Fi is known yet), so the
+clock starts at the last saved time, often weeks behind. Caddy's certificates would then be
+issued "in the past" and look expired. The landing page at http://10.12.194.1/ sends the
+browser's time to `POST /api/clock`; the helper (`clock.rs`) moves the clock forward to it and
+restarts Caddy, but only while the clock hasn't been set over the network (NTP) and only when it
+is at least two minutes behind. It never moves the clock back.
 
 ## The green light
 
@@ -32,7 +45,7 @@ Sidecar has no screen, so the Pi's green activity LED shows what it's doing
 
 | Light | Meaning |
 | --- | --- |
-| Slow pulse (1 s on, 1 s off) | Starting up. The first boot takes about two minutes and may restart once. |
+| Slow pulse (1 s on, 1 s off) | Starting up. The first boot takes about two minutes and restarts once. |
 | Double blink | Ready for setup: open http://10.12.194.1/ on the plugged-in computer. |
 | Steady | Set up. Sign in to use it. |
 | Red flashing | Not enough power (the Pi's firmware does this). Use another port or a powered hub. |
@@ -65,6 +78,8 @@ computer can open:
 - generates this device's Authelia secrets (an image never contains secrets),
 - writes the Caddy and Authelia configuration (`sidecar-configure`),
 - makes the Pi answer Sidecar's hostnames on the USB link,
+- turns on the USB controller (`rpi-usb-gadget on`, which can't run in the build chroot) and
+  restarts once,
 - starts the Sidecar services. Authelia stays off until setup creates the account.
 
 ## Installable app on the host

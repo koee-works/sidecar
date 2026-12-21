@@ -28,5 +28,15 @@ warning without admin rights on Windows:</p>
   <li>Restart the browser.</li>
 </ol>
 <p><small>Only do this on a computer you control. On a borrowed computer, accept the warning instead.</small></p>
+<script>
+// Sidecar has no clock battery. After a boot without internet its clock is behind, and the
+// certificate it shows next would look expired. Send this computer's time; Sidecar only uses
+// it to move its clock forward while it has no network time.
+fetch("/api/clock", {
+  method: "POST",
+  headers: { "Content-Type": "application/json" },
+  body: JSON.stringify({ unix_ms: Date.now() })
+}).catch(function () {});
+</script>
 </body>
 </html>

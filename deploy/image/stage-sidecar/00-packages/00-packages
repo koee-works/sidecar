@@ -6,3 +6,6 @@ curl
 ca-certificates
 nftables
 bluez
+# The SIDECAR drive the USB gadget shows to the host (deploy/gadget/build-drive.sh).
+dosfstools
+mtools

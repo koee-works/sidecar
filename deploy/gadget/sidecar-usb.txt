@@ -1,0 +1,14 @@
+# How Sidecar shows up on the computer you plug it into.
+#
+# Change the "usb=" line, save this file, put the card back and start Sidecar.
+#
+#   usb=ncm     Default. Windows 10 (version 2004 or later) and Windows 11, Mac, Linux.
+#               Nothing to install.
+#   usb=rndis   Try this if Windows shows the Sidecar with a yellow warning icon in
+#               Device Manager (older Windows 10). Nothing to install.
+#   usb=ecm     Try this if a Mac doesn't see the Sidecar. Mac and Linux only.
+#   usb=stock   Raspberry Pi's own USB mode (rpi-usb-gadget), without the SIDECAR drive.
+#
+# Switching to or from "stock" restarts Sidecar once while it starts up.
+
+usb=ncm

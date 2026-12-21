@@ -46,6 +46,11 @@ http://__PI_IP__ {
 		header Cache-Control "no-store"
 		respond "ok" 200
 	}
+	# The landing page sends the computer's time: after a boot without internet the Pi's
+	# clock is behind, and certificates issued with it look expired (helper clock.rs).
+	handle /api/clock {
+		reverse_proxy 127.0.0.1:8080
+	}
 	handle /sidecar-ca.crt {
 		root * /var/lib/caddy/.local/share/caddy/pki/authorities/local
 		rewrite * /root.crt

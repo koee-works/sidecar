@@ -21,3 +21,7 @@ echo "Sidecar image. sidecar-boot keeps Sidecar's own account the only way in." 
 
 install -D -m 0755 "$F/firstboot.sh" "${ROOTFS_DIR}/usr/local/lib/sidecar/firstboot.sh"
 install -D -m 0644 "$F/sidecar-firstboot.service" "${ROOTFS_DIR}/etc/systemd/system/sidecar-firstboot.service"
+install -m 0644 "$F/VERSION" "${ROOTFS_DIR}/usr/local/share/sidecar/VERSION"
+
+# The USB mode switch, on the boot partition so any computer can edit it (sidecar-boot reads it).
+install -m 0644 "$F/deploy/gadget/sidecar-usb.txt" "${ROOTFS_DIR}/boot/firmware/sidecar-usb.txt"

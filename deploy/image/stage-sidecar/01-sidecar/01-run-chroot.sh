@@ -15,8 +15,13 @@ systemd-sysusers /usr/lib/sysusers.d/authelia.conf
 /usr/local/share/sidecar/deploy/guacd/build-guacd.sh \
   /usr/local/share/sidecar/deploy/versions.env /usr/local/share/sidecar/deploy
 
-# USB networking: the Pi shows up as a network adapter on the host.
+# USB networking: the Pi shows up as a network adapter on the host. rpi-usb-gadget sets up the
+# USB controller and the NetworkManager profiles for usb0.
 rpi-usb-gadget on || echo "warning: rpi-usb-gadget on failed in the build chroot; first boot retries"
+# The gadget itself is Sidecar's: Windows 10/11 use it with their built-in driver (NCM), plus a
+# read-only SIDECAR drive with a start page and offline help. sidecar-usb.txt on the boot
+# partition switches modes, back to rpi-usb-gadget's own gadget too.
+/usr/local/share/sidecar/deploy/gadget/install-gadget.sh ncm
 
 # The Linux user's build-time password was random and thrown away; lock it for good.
 usermod -p '*' sidecar-admin

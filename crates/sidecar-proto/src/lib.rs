@@ -127,6 +127,11 @@ pub enum Request {
     /// Sign everyone out by restarting Authelia, whose sessions live in memory. Used when the
     /// USB cable is unplugged, so a borrowed computer keeps no live session.
     EndSignInSessions,
+    /// The host's browser says what time it is. The Pi has no clock battery, so after a boot
+    /// without internet its clock can be days or weeks behind, and its HTTPS certificates then
+    /// look expired to the browser. Applied only while the clock hasn't been set over the
+    /// network (NTP), and only forward.
+    SetClockFromHost { unix_ms: u64 },
     /// Is the Sidecar asleep?
     PowerStatus,
     /// Shut the Sidecar down. Answers first, then powers off a moment later.
@@ -376,10 +381,21 @@ pub fn is_valid_password_hash(h: &str) -> bool {
             .all(|c| c.is_ascii_alphanumeric() || b"$=,+/.-".contains(&c))
 }
 
+/// Times a host may set the clock to: 2026-01-01 to 2100-01-01 (Unix milliseconds).
+pub const CLOCK_FROM_HOST_MIN_MS: u64 = 1_767_225_600_000;
+pub const CLOCK_FROM_HOST_MAX_MS: u64 = 4_102_444_800_000;
+
 impl Request {
     /// Checks the arguments of an action before anything acts on them.
     pub fn validate(&self) -> Result<(), String> {
         match self {
+            Request::SetClockFromHost { unix_ms } => {
+                if (CLOCK_FROM_HOST_MIN_MS..CLOCK_FROM_HOST_MAX_MS).contains(unix_ms) {
+                    Ok(())
+                } else {
+                    Err("that time is out of range".into())
+                }
+            }
             Request::WifiConnect { ssid, passphrase } => check_wifi_join(ssid, passphrase),
             Request::Rescue {
                 command: RescueCommand::JoinWifi { ssid, passphrase },
@@ -493,6 +509,9 @@ impl std::fmt::Display for Request {
             Request::NetworkStatus => write!(f, "network_status"),
             Request::SetupStatus => write!(f, "setup_status"),
             Request::EndSignInSessions => write!(f, "end_sign_in_sessions"),
+            Request::SetClockFromHost { unix_ms } => {
+                write!(f, "set_clock_from_host(unix_ms={unix_ms})")
+            }
             Request::SetInitialUser { username, .. } => {
                 write!(f, "set_initial_user(username={username:?})")
             }
@@ -641,6 +660,10 @@ pub enum Response {
         username: String,
     },
     SignInSessionsEnded,
+    /// Answer to `SetClockFromHost`: whether the clock was moved.
+    ClockFromHost {
+        changed: bool,
+    },
     PowerStatus {
         sleeping: bool,
     },
