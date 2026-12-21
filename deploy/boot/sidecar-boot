@@ -14,6 +14,9 @@
 #  3. On a flashed Sidecar image, keeps Sidecar's own account the only way in: a Linux
 #     password set by Raspberry Pi Imager's customisation is locked again and SSH turned
 #     off. Create /etc/sidecar/keep-linux-users to opt out.
+#  4. USB mode. sidecar-usb.txt on the boot partition says how Sidecar shows up on the host
+#     (usb=ncm, rndis, ecm or stock; see that file). A change of function applies right away;
+#     a switch to or from Raspberry Pi's stock gadget restarts once.
 set -uo pipefail
 
 log() { echo "sidecar-boot: $*"; }
@@ -100,5 +103,38 @@ if [[ -e /etc/sidecar/image && ! -e /etc/sidecar/keep-linux-users ]]; then
     systemctl disable --now --no-block ssh.service 2>/dev/null || true
     [[ -n "$BOOT" ]] && rm -f "$BOOT/ssh" "$BOOT/ssh.txt"
   fi
+fi
+
+GADGET_INSTALLER=/usr/local/share/sidecar/gadget/install-gadget.sh
+usb_mode_wanted() {
+  tr -d '\r' < "$1" | sed -n 's/^[[:space:]]*usb[[:space:]]*=[[:space:]]*\([a-z]*\).*/\1/p' | tail -n 1
+}
+usb_mode_current() {
+  if systemctl is-enabled --quiet sidecar-gadget.service 2>/dev/null; then
+    local fn
+    fn="$(sed -n 's/^SIDECAR_GADGET_FUNCTION=//p' /etc/sidecar/gadget.env 2>/dev/null | tail -n 1)"
+    echo "${fn:-ncm}"
+  else
+    echo stock
+  fi
+}
+if [[ -n "$BOOT" && -f "$BOOT/sidecar-usb.txt" && -x "$GADGET_INSTALLER" ]]; then
+  want="$(usb_mode_wanted "$BOOT/sidecar-usb.txt")"
+  have="$(usb_mode_current)"
+  case "$want" in
+    "" | "$have") ;;
+    ncm|rndis|ecm|stock)
+      log "sidecar-usb.txt asks for USB mode $want (was $have)"
+      if "$GADGET_INSTALLER" "$want"; then
+        if [[ "$want" == stock || "$have" == stock ]]; then
+          # The other gadget already holds the USB controller or its module is loaded.
+          log "restarting once to switch USB gadgets"
+          sync
+          systemctl --no-block reboot
+        fi
+      fi
+      ;;
+    *) log "sidecar-usb.txt: unknown USB mode '$want'; keeping $have" ;;
+  esac
 fi
 exit 0

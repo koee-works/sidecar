@@ -7,7 +7,7 @@ is treated like a peripheral: nothing needs to be installed on it.
 
 This repository holds the first prototype, for a Pi 4 and a Windows host:
 
-- USB gadget networking with the official `rpi-usb-gadget` package
+- USB gadget networking that needs no driver on the host, with a read-only start drive
 - Caddy as the front door, with Authelia sign-in
 - `sidecar-web`, an unprivileged Rust web app (dashboard and API)
 - `sidecar-helper`, a small privileged Rust helper with a fixed set of actions: list Wi-Fi
@@ -17,7 +17,8 @@ AI will be an optional add-on module, never part of the core.
 
 ## Start here
 
-- [Flash the Sidecar image](docs/image.md) (set up in the browser, no SSH)
+- [Getting started](docs/getting-started.md): from writing the card to signing in for the first time
+- [The Sidecar image](docs/image.md): what's in it and what happens at first boot
 - [Set up the Pi and test from Windows](docs/pi-setup.md) (install onto plain Raspberry Pi OS)
 - [Security model](docs/security.md)
 - [Architecture](docs/architecture.md)

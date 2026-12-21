@@ -6,6 +6,7 @@
 //! systemd with `Group=sidecar` so the socket gets that group.
 
 mod bluetooth;
+mod clock;
 mod mock;
 mod netbird;
 mod netctl;
@@ -276,6 +277,8 @@ async fn perform_inner(req: Request, app: &Arc<App>) -> Response {
                 }
             }
             Request::EndSignInSessions => Response::SignInSessionsEnded,
+            // A development machine's clock is its own business.
+            Request::SetClockFromHost { .. } => Response::ClockFromHost { changed: false },
             Request::PowerStatus => Response::PowerStatus {
                 sleeping: cfg.mock_sleeping.load(Ordering::SeqCst),
             },
@@ -317,6 +320,9 @@ async fn perform_inner(req: Request, app: &Arc<App>) -> Response {
         Request::EndSignInSessions => setup::end_sign_in_sessions("authelia.service")
             .await
             .map(|()| Response::SignInSessionsEnded),
+        Request::SetClockFromHost { unix_ms } => clock::set_from_host(unix_ms)
+            .await
+            .map(|changed| Response::ClockFromHost { changed }),
         Request::PowerStatus => power::sleeping()
             .await
             .map(|sleeping| Response::PowerStatus { sleeping }),

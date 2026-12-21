@@ -896,6 +896,7 @@ impl NetCtl {
             Request::SetupStatus
             | Request::SetInitialUser { .. }
             | Request::EndSignInSessions
+            | Request::SetClockFromHost { .. }
             | Request::PowerStatus
             | Request::PowerOff
             | Request::Reboot

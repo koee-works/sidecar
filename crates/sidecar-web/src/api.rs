@@ -192,7 +192,9 @@ pub fn router(state: Arc<AppState>) -> Router {
         .route(
             "/api/setup",
             get(crate::setup::status).post(crate::setup::create),
-        );
+        )
+        // The landing page (plain HTTP on the USB address) and setup send the host's time.
+        .route("/api/clock", post(crate::setup::clock));
     Router::new()
         .route("/healthz", get(|| async { "ok" }))
         .merge(public)
@@ -857,6 +859,7 @@ mod tests {
                         users = true;
                         R::InitialUserCreated { username }
                     }
+                    HelperRequest::SetClockFromHost { .. } => R::ClockFromHost { changed: true },
                     other => R::Error {
                         message: format!("fake helper can't {other}"),
                     },
@@ -913,6 +916,23 @@ mod tests {
         let body = json!({"username": "eve", "password": "correct horse battery"});
         let (s, _) = send(&app, "POST", "/api/setup", Some(body), true).await;
         assert_eq!(s, StatusCode::CONFLICT);
+    }
+
+    #[tokio::test]
+    async fn host_can_offer_its_time_without_signing_in() {
+        let sock_dir = tempfile::tempdir().unwrap();
+        let sock = fake_setup_helper(sock_dir.path());
+        let (_t, app) = app_with(true, sock, true);
+        let now = json!({ "unix_ms": 1_790_000_000_000u64 });
+        let (s, v) = send(&app, "POST", "/api/clock", Some(now.clone()), true).await;
+        assert_eq!(s, StatusCode::OK, "{v}");
+        assert_eq!(v["changed"], true);
+        // Nonsense times never reach the helper; other sites can't post at all.
+        let past = json!({ "unix_ms": 1_000u64 });
+        let (s, _) = send(&app, "POST", "/api/clock", Some(past), true).await;
+        assert_eq!(s, StatusCode::BAD_REQUEST);
+        let (s, _) = send(&app, "POST", "/api/clock", Some(now), false).await;
+        assert_eq!(s, StatusCode::FORBIDDEN);
     }
 
     #[tokio::test]

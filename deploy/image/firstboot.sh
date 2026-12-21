@@ -8,8 +8,11 @@ DONE=/var/lib/sidecar-firstboot.done
 
 NEED_REBOOT=0
 if ! systemctl is-enabled --quiet rpi-usb-gadget-ics.service 2>/dev/null; then
-  # The build couldn't switch USB gadget mode on; do it now and reboot once.
-  rpi-usb-gadget on && NEED_REBOOT=1
+  # The build couldn't switch USB gadget mode on; do it now and reboot once. It may report
+  # an error for the parts Sidecar's own gadget replaces (deploy/gadget/install-gadget.sh);
+  # the USB controller overlay and the usb0 profiles are what count, and they need a reboot.
+  rpi-usb-gadget on || echo "sidecar-firstboot: rpi-usb-gadget on reported an error"
+  NEED_REBOOT=1
 fi
 
 /usr/local/share/sidecar/deploy/sidecar-configure --share /usr/local/share/sidecar/deploy

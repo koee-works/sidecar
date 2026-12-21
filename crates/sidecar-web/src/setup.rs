@@ -187,6 +187,40 @@ pub async fn create(
     }
 }
 
+#[derive(Deserialize)]
+pub struct ClockIn {
+    unix_ms: u64,
+}
+
+/// The host's browser sends its time from the landing page and the setup page, so a Sidecar
+/// that booted without internet gets a correct clock (and HTTPS certificates with correct
+/// dates) before the browser first opens it over HTTPS. The helper only moves the clock
+/// forward, and only while it hasn't been set over the network.
+pub async fn clock(
+    State(state): State<Arc<AppState>>,
+    headers: HeaderMap,
+    Json(body): Json<ClockIn>,
+) -> Response {
+    if !from_usb_host(&state, &headers).await {
+        return error(
+            StatusCode::FORBIDDEN,
+            "Only the computer plugged into the Sidecar's USB port can set its clock.",
+        );
+    }
+    let req = HelperRequest::SetClockFromHost {
+        unix_ms: body.unix_ms,
+    };
+    if let Err(e) = req.validate() {
+        return error(StatusCode::BAD_REQUEST, &e);
+    }
+    match helper::call(&state.helper_socket, &req).await {
+        CallResult::Ok(HelperResponse::ClockFromHost { changed }) => {
+            Json(json!({ "changed": changed })).into_response()
+        }
+        other => other.into_response(),
+    }
+}
+
 /// The vault part of setup. Never fails the request: the account already exists by now, and
 /// the dashboard can create the vault later.
 async fn create_vault(
