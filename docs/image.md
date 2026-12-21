@@ -6,8 +6,10 @@ the system, like any other part of the OS.
 
 ## Flash and set up (no SSH needed)
 
-1. Download `sidecar-*.img.xz` from the **Image** workflow's artifacts on GitHub (Actions →
-   Image → latest run → `sidecar-image`).
+1. Download `sidecar-*-pi4-arm64.img.xz` from the latest
+   [release](https://github.com/koee-works/sidecar/releases) on GitHub. (Untested builds
+   between releases are in the **Image** workflow's artifacts: Actions → Image → a run →
+   `sidecar-image`.)
 2. In Raspberry Pi Imager choose **Raspberry Pi 4**, then **Use custom** and pick the file.
    When Imager offers OS customisation, choose **No**. Sidecar's own setup creates the only
    account you need. (If you customise anyway, Sidecar locks that Linux user and turns SSH
@@ -74,8 +76,10 @@ local certificate. The app caches only its own page shell, never notes or other 
 
 ## Building the image
 
-CI builds it on an arm64 runner (`.github/workflows/image.yml`): by hand, on `v*` tags, and
-when the image recipe changes. Locally, on an arm64 Linux machine with Docker:
+CI builds it on an arm64 runner (`.github/workflows/image.yml`): by hand, when the image
+recipe changes, and for each release.
+
+Locally, on an arm64 Linux machine with Docker:
 
 ```sh
 cargo build --release
@@ -84,3 +88,13 @@ deploy/image/build.sh target/release
 
 The recipe is a [pi-gen](https://github.com/RPi-Distro/pi-gen) stage in
 `deploy/image/stage-sidecar`, added after the standard Lite stages.
+
+## Releasing
+
+Add the release notes as `docs/releases/vX.Y.Z.md` in a PR and merge it. The **Release**
+workflow (`.github/workflows/release.yml`) then builds the image from that commit, creates
+the `vX.Y.Z` tag and the GitHub release, and attaches the image, the arm64 binaries and
+`SHA256SUMS`. 0.x versions and versions with a `-` suffix are marked pre-release. Don't
+create the tag or the release by hand: the workflow refuses a version whose tag already
+exists, and a hand-made release gets no image. To retry a failed release, run the workflow
+by hand (Actions → Release → Run workflow) with the same version.
