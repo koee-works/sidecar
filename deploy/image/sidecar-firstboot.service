@@ -1,7 +1,10 @@
 [Unit]
 Description=Sidecar first-boot configuration
 ConditionPathExists=!/var/lib/sidecar-firstboot.done
-After=local-fs.target systemd-sysusers.service
+# rpi-usb-gadget creates the USB link's NetworkManager profiles through nmcli, which only works
+# once NetworkManager is running.
+After=local-fs.target systemd-sysusers.service NetworkManager.service
+Wants=NetworkManager.service
 Before=caddy.service sidecar-helper.service sidecar-web.service authelia.service
 
 [Service]
