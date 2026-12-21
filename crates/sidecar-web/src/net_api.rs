@@ -41,6 +41,7 @@ pub fn routes() -> Router<Arc<AppState>> {
         .route("/api/net/vpn/{name}/up", post(vpn_up))
         .route("/api/net/vpn/{name}/down", post(vpn_down))
         .route("/api/net/vpn/{name}", delete(vpn_delete))
+        .route("/api/net/portal", post(portal_sign_in))
 }
 
 async fn call(state: &AppState, req: HelperRequest) -> Response {
@@ -136,6 +137,17 @@ async fn net_settings(State(state): State<Arc<AppState>>, Json(b): Json<Settings
         },
     )
     .await
+}
+
+#[derive(Deserialize)]
+struct PortalIn {
+    open: bool,
+}
+
+/// Captive portal sign-in: `{"open": true}` answers `{url, expires_in_secs}`; the page opens
+/// `url` in a new tab (the portal's page, fetched through the Sidecar).
+async fn portal_sign_in(State(state): State<Arc<AppState>>, Json(b): Json<PortalIn>) -> Response {
+    call(&state, HelperRequest::PortalSignIn { open: b.open }).await
 }
 
 #[derive(Deserialize)]
@@ -321,7 +333,14 @@ mod tests {
                     },
                     HelperRequest::WireguardImport { .. }
                     | HelperRequest::OpenvpnImport { .. }
-                    | HelperRequest::VpnDelete { .. } => HelperResponse::Done,
+                    | HelperRequest::VpnDelete { .. }
+                    | HelperRequest::PortalSignIn { open: false } => HelperResponse::Done,
+                    HelperRequest::PortalSignIn { open: true } => {
+                        HelperResponse::PortalSignIn(sidecar_proto::PortalSignIn {
+                            url: "http://10.12.194.1:8098/".into(),
+                            expires_in_secs: 600,
+                        })
+                    }
                     HelperRequest::NetbirdUp {
                         setup_key: None, ..
                     } => HelperResponse::NetbirdLogin {
@@ -359,6 +378,7 @@ mod tests {
                 },
                 Duration::from_secs(600),
             ),
+            files: crate::files::Files::new(&tmp.join("vault")),
             prefs: crate::prefs::PrefsStore::new(tmp.join("prefs.json")),
             hostlink: sidecar_hostlink::HostLink::new(
                 sidecar_hostlink::TransferStore::new(tmp.join("transfer"), 1_000, 10_000),
@@ -410,6 +430,18 @@ mod tests {
         assert!(v["error"].as_str().unwrap().contains("token"));
         let (s, v) = post(&app, "/api/net/rollback", json!({"id": 7})).await;
         assert_eq!((s, v["rolled_back"].as_u64()), (StatusCode::OK, Some(7)));
+    }
+
+    #[tokio::test]
+    async fn portal_sign_in_route() {
+        let tmp = tempfile::tempdir().unwrap();
+        let app = app(fake_helper(tmp.path()), tmp.path());
+        let (s, v) = post(&app, "/api/net/portal", json!({"open": true})).await;
+        assert_eq!(s, StatusCode::OK, "{v}");
+        assert_eq!(v["url"], "http://10.12.194.1:8098/");
+        assert_eq!(v["expires_in_secs"], 600);
+        let (s, v) = post(&app, "/api/net/portal", json!({"open": false})).await;
+        assert_eq!((s, v["ok"].as_bool()), (StatusCode::OK, Some(true)));
     }
 
     #[tokio::test]

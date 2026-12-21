@@ -19,7 +19,30 @@ use crate::vault::{UnlockError, VaultError, VaultMode, VaultState};
 use crate::{helper, AppState};
 
 const INDEX_HTML: &str = include_str!("../static/index.html");
-const APP_JS: &str = include_str!("../static/app.js");
+/// The dashboard's code: native ES modules under static/js, no build step. Served at
+/// /assets/js/<path>. Add a new module here and to SHELL in static/sw.js; a test checks both.
+macro_rules! js_modules {
+    ($($path:literal),* $(,)?) => {
+        &[$(($path, include_str!(concat!("../static/js/", $path)))),*]
+    };
+}
+const JS_MODULES: &[(&str, &str)] = js_modules![
+    "main.js",
+    "core.js",
+    "vault.js",
+    "router.js",
+    "prefs.js",
+    "ui.js",
+    "power.js",
+    "rescue.js",
+    "heartbeat.js",
+    "statusbar.js",
+    "pages/home.js",
+    "pages/notes.js",
+    "pages/files.js",
+    "pages/network.js",
+    "pages/settings.js",
+];
 const APP_CSS: &str = include_str!("../static/app.css");
 /// Design tokens, generated from design/tokens.json by design/build_tokens.py.
 const TOKENS_CSS: &str = include_str!("../static/tokens.css");
@@ -48,7 +71,7 @@ const BODY_LIMIT: usize = notes::MAX_BODY_BYTES * 2 + 16 * 1024;
 pub fn router(state: Arc<AppState>) -> Router {
     let protected = Router::new()
         .route("/", get(index))
-        .route("/assets/app.js", get(app_js))
+        .route("/assets/js/{*path}", get(js_module))
         .route("/assets/app.css", get(app_css))
         .route("/assets/tokens.css", get(|| async { css(TOKENS_CSS) }))
         .route("/assets/sidecar.css", get(|| async { css(SIDECAR_CSS) }))
@@ -80,6 +103,7 @@ pub fn router(state: Arc<AppState>) -> Router {
         .route("/api/power/{action}", post(crate::power::act))
         .merge(crate::rescue::dashboard_routes())
         .merge(crate::net_api::routes())
+        .merge(crate::files_api::routes())
         .merge(state.hostlink.clone().router())
         .layer(middleware::from_fn_with_state(state.clone(), require_user));
     // Static files the browser fetches without cookies when installing the app. They hold
@@ -144,11 +168,15 @@ async fn index() -> Html<&'static str> {
     Html(INDEX_HTML)
 }
 
-async fn app_js() -> impl IntoResponse {
-    (
-        [(header::CONTENT_TYPE, "text/javascript; charset=utf-8")],
-        APP_JS,
-    )
+async fn js_module(Path(path): Path<String>) -> Response {
+    match JS_MODULES.iter().find(|(p, _)| *p == path) {
+        Some((_, src)) => (
+            [(header::CONTENT_TYPE, "text/javascript; charset=utf-8")],
+            *src,
+        )
+            .into_response(),
+        None => StatusCode::NOT_FOUND.into_response(),
+    }
 }
 
 fn asset(content_type: &'static str, body: &'static [u8]) -> Response {
@@ -634,6 +662,7 @@ mod tests {
                 },
                 Duration::from_secs(600),
             ),
+            files: crate::files::Files::new(&tmp.path().join("vault")),
             prefs: crate::prefs::PrefsStore::new(tmp.path().join("prefs.json")),
             hostlink: sidecar_hostlink::HostLink::new(
                 sidecar_hostlink::TransferStore::new(tmp.path().join("transfer"), 1_000, 10_000),
@@ -677,7 +706,7 @@ mod tests {
         for uri in [
             "/",
             "/api/me",
-            "/assets/app.js",
+            "/assets/js/main.js",
             "/assets/tokens.css",
             "/assets/icons.svg",
             "/api/notes",
@@ -822,6 +851,178 @@ mod tests {
         assert!(v.get("recovery_key").is_none());
         let (_, v) = send(&app, "GET", "/api/vault", None, false).await;
         assert_eq!(v["state"], "uninitialized");
+    }
+
+    async fn raw(
+        app: &Router,
+        method: &str,
+        uri: &str,
+        body: Vec<u8>,
+    ) -> (StatusCode, axum::http::HeaderMap, Vec<u8>) {
+        let req = axum::http::Request::builder()
+            .method(method)
+            .uri(uri)
+            .header("Remote-User", "karl")
+            .header("Sec-Fetch-Site", "same-origin")
+            .header("content-length", body.len())
+            .body(Body::from(body))
+            .unwrap();
+        let res = app.clone().oneshot(req).await.unwrap();
+        let (status, headers) = (res.status(), res.headers().clone());
+        let bytes = res.into_body().collect().await.unwrap().to_bytes().to_vec();
+        (status, headers, bytes)
+    }
+
+    #[tokio::test]
+    async fn files_flow() {
+        let (tmp, app) = app(true);
+        let (s, v) = send(&app, "GET", "/api/files", None, false).await;
+        assert_eq!(s, StatusCode::LOCKED, "{v}");
+        send(
+            &app,
+            "POST",
+            "/api/vault/setup",
+            Some(json!({"passphrase": "correct horse battery"})),
+            true,
+        )
+        .await;
+
+        let (s, folder) = send(
+            &app,
+            "POST",
+            "/api/files/folders",
+            Some(json!({"name": "Trip", "parent": null})),
+            true,
+        )
+        .await;
+        assert_eq!(s, StatusCode::CREATED, "{folder}");
+        let fid = folder["id"].as_str().unwrap().to_string();
+        let (s, _) = send(
+            &app,
+            "POST",
+            "/api/files/folders",
+            Some(json!({"name": "trip"})),
+            true,
+        )
+        .await;
+        assert_eq!(s, StatusCode::CONFLICT);
+
+        // Writes need a same-origin request, like every other write.
+        let (s, _) = send(
+            &app,
+            "POST",
+            "/api/files/folders",
+            Some(json!({"name": "X"})),
+            false,
+        )
+        .await;
+        assert_eq!(s, StatusCode::FORBIDDEN);
+
+        let data = vec![42u8; 200_000];
+        let (s, _, b) = raw(
+            &app,
+            "PUT",
+            &format!("/api/files/upload?parent={fid}&name=ticket%20%C3%A9.pdf"),
+            data.clone(),
+        )
+        .await;
+        assert_eq!(s, StatusCode::CREATED, "{}", String::from_utf8_lossy(&b));
+        let file: serde_json::Value = serde_json::from_slice(&b).unwrap();
+        let id = file["id"].as_str().unwrap().to_string();
+
+        let (s, v) = send(
+            &app,
+            "GET",
+            &format!("/api/files?folder={fid}"),
+            None,
+            false,
+        )
+        .await;
+        assert_eq!(s, StatusCode::OK);
+        assert_eq!(v["entries"][0]["name"], "ticket é.pdf");
+        assert_eq!(v["path"][0]["name"], "Trip");
+
+        let (s, h, b) = raw(
+            &app,
+            "GET",
+            &format!("/api/files/{id}/content?inline=1"),
+            vec![],
+        )
+        .await;
+        assert_eq!(s, StatusCode::OK);
+        assert_eq!(b, data);
+        assert_eq!(h["content-type"], "application/pdf");
+        assert!(h["content-disposition"]
+            .to_str()
+            .unwrap()
+            .starts_with("inline"));
+
+        // Pages never render inline.
+        let (_, _, b) = raw(
+            &app,
+            "PUT",
+            "/api/files/upload?name=x.html",
+            b"<script>".to_vec(),
+        )
+        .await;
+        let html: serde_json::Value = serde_json::from_slice(&b).unwrap();
+        let (_, h, _) = raw(
+            &app,
+            "GET",
+            &format!(
+                "/api/files/{}/content?inline=1",
+                html["id"].as_str().unwrap()
+            ),
+            vec![],
+        )
+        .await;
+        assert_eq!(h["content-type"], "application/octet-stream");
+        assert!(h["content-disposition"]
+            .to_str()
+            .unwrap()
+            .starts_with("attachment"));
+
+        // Rename and move to the top level.
+        let (s, v) = send(
+            &app,
+            "PATCH",
+            &format!("/api/files/{id}"),
+            Some(json!({"name": "t.pdf", "parent": null})),
+            true,
+        )
+        .await;
+        assert_eq!(s, StatusCode::OK, "{v}");
+        assert!(v["parent"].is_null());
+
+        // Copy out to the transfer area and back in.
+        let (s, v) = send(
+            &app,
+            "POST",
+            &format!("/api/files/{}/to-transfer", html["id"].as_str().unwrap()),
+            None,
+            true,
+        )
+        .await;
+        assert_eq!(s, StatusCode::CREATED, "{v}");
+        assert_eq!(
+            std::fs::read(tmp.path().join("transfer/x.html")).unwrap(),
+            b"<script>"
+        );
+        let (s, v) = send(
+            &app,
+            "POST",
+            "/api/files/from-transfer",
+            Some(json!({"name": "x.html", "parent": fid, "remove": true})),
+            true,
+        )
+        .await;
+        assert_eq!(s, StatusCode::CREATED, "{v}");
+        assert!(!tmp.path().join("transfer/x.html").exists());
+
+        let (s, v) = send(&app, "DELETE", &format!("/api/files/{fid}"), None, true).await;
+        assert_eq!((s, v["deleted"].as_u64()), (StatusCode::OK, Some(2)));
+        let (s, _) = send(&app, "GET", "/api/files/..%2Fvault/content", None, false).await;
+        assert_eq!(s, StatusCode::NOT_FOUND);
     }
 
     #[tokio::test]
@@ -972,8 +1173,149 @@ mod tests {
         }
     }
 
+    #[tokio::test]
+    async fn serves_js_modules() {
+        let (_t, app) = app(true);
+        for (path, src) in JS_MODULES {
+            let req = axum::http::Request::builder()
+                .uri(format!("/assets/js/{path}"))
+                .header("Remote-User", "karl")
+                .body(Body::empty())
+                .unwrap();
+            let res = app.clone().oneshot(req).await.unwrap();
+            assert_eq!(res.status(), StatusCode::OK, "{path}");
+            assert_eq!(
+                res.headers()[header::CONTENT_TYPE],
+                "text/javascript; charset=utf-8"
+            );
+            let body = res.into_body().collect().await.unwrap().to_bytes();
+            assert_eq!(body, src.as_bytes(), "{path}");
+        }
+        for uri in [
+            "/assets/js/nope.js",
+            "/assets/js/../api.rs",
+            "/assets/app.js",
+        ] {
+            let req = axum::http::Request::builder()
+                .uri(uri)
+                .header("Remote-User", "karl")
+                .body(Body::empty())
+                .unwrap();
+            let res = app.clone().oneshot(req).await.unwrap();
+            assert_eq!(res.status(), StatusCode::NOT_FOUND, "{uri}");
+        }
+    }
+
+    /// Every file in static/js is served and cached for offline use, every relative import
+    /// names a served module, and the page loads the entry module.
+    #[test]
+    fn js_modules_complete() {
+        fn walk(dir: &std::path::Path, base: &std::path::Path, out: &mut Vec<String>) {
+            for e in std::fs::read_dir(dir).unwrap() {
+                let p = e.unwrap().path();
+                if p.is_dir() {
+                    walk(&p, base, out);
+                } else if p.extension().is_some_and(|x| x == "js") {
+                    out.push(
+                        p.strip_prefix(base)
+                            .unwrap()
+                            .to_string_lossy()
+                            .replace('\\', "/"),
+                    );
+                }
+            }
+        }
+        let base = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("static/js");
+        let mut on_disk = Vec::new();
+        walk(&base, &base, &mut on_disk);
+        on_disk.sort();
+        let mut listed: Vec<String> = JS_MODULES.iter().map(|(p, _)| p.to_string()).collect();
+        listed.sort();
+        assert_eq!(
+            on_disk, listed,
+            "JS_MODULES in api.rs must list every file in static/js"
+        );
+
+        for (path, _) in JS_MODULES {
+            assert!(
+                SERVICE_WORKER.contains(&format!("\"/assets/js/{path}\"")),
+                "static/sw.js SHELL must list /assets/js/{path}"
+            );
+        }
+        assert!(INDEX_HTML.contains(r#"<script type="module" src="/assets/js/main.js"></script>"#));
+
+        for (path, src) in JS_MODULES {
+            let dir = std::path::Path::new(path).parent().unwrap();
+            for line in src.lines().filter(|l| l.starts_with("import ")) {
+                let spec = line
+                    .rsplit('"')
+                    .nth(1)
+                    .expect("import with a double-quoted path");
+                let mut parts: Vec<&str> = dir
+                    .to_str()
+                    .unwrap()
+                    .split('/')
+                    .filter(|s| !s.is_empty())
+                    .collect();
+                for seg in spec.split('/') {
+                    match seg {
+                        "." => {}
+                        ".." => {
+                            parts.pop();
+                        }
+                        s => parts.push(s),
+                    }
+                }
+                let target = parts.join("/");
+                assert!(
+                    JS_MODULES.iter().any(|(p, _)| *p == target),
+                    "{path} imports {spec}, which is not a served module"
+                );
+            }
+        }
+    }
+
+    /// Braces in the stylesheets balance and never close more than they opened. A missing
+    /// `}` after an `@media` block silently scopes every later rule to that media query.
+    #[test]
+    fn stylesheets_balance_braces() {
+        for (name, src) in [
+            ("tokens.css", TOKENS_CSS),
+            ("sidecar.css", SIDECAR_CSS),
+            ("app.css", APP_CSS),
+        ] {
+            let mut depth = 0i32;
+            let mut rest = src;
+            while let Some(i) = rest.find(['{', '}', '/', '"']) {
+                let c = rest.as_bytes()[i];
+                rest = &rest[i + 1..];
+                match c {
+                    b'/' if rest.starts_with('*') => {
+                        let end = rest
+                            .find("*/")
+                            .unwrap_or_else(|| panic!("{name}: unclosed comment"));
+                        rest = &rest[end + 2..];
+                    }
+                    b'"' => {
+                        let end = rest
+                            .find('"')
+                            .unwrap_or_else(|| panic!("{name}: unclosed string"));
+                        rest = &rest[end + 1..];
+                    }
+                    b'{' => depth += 1,
+                    b'}' => {
+                        depth -= 1;
+                        assert!(depth >= 0, "{name} has an extra }}");
+                    }
+                    _ => {}
+                }
+            }
+            assert_eq!(depth, 0, "{name} has {depth} unclosed {{");
+        }
+    }
+
     /// Every `var(--sc-…)` in the stylesheets and page code names a token that exists, and
-    /// every `icons.svg#name` the page uses is in the sprite.
+    /// every icon the page uses is in the sprite.
     #[test]
     fn design_references_exist() {
         let defined: std::collections::HashSet<&str> = TOKENS_CSS
@@ -984,9 +1326,10 @@ mod tests {
         let sources = [
             ("sidecar.css", SIDECAR_CSS),
             ("app.css", APP_CSS),
-            ("app.js", APP_JS),
             ("index.html", INDEX_HTML),
-        ];
+        ]
+        .into_iter()
+        .chain(JS_MODULES.iter().copied());
         for (name, src) in sources {
             for used in src.split("var(--sc-").skip(1) {
                 let token = used.split([')', ',']).next().unwrap();
@@ -995,7 +1338,13 @@ mod tests {
                     "{name} uses undefined token --sc-{token}"
                 );
             }
-            for used in src.split("icons.svg#").skip(1) {
+            // `icons.svg#name` in markup, `icon("name"` and `icon: "name"` in the JS modules.
+            let refs = src
+                .split("icons.svg#")
+                .skip(1)
+                .chain(src.split("icon(\"").skip(1))
+                .chain(src.split("icon: \"").skip(1));
+            for used in refs {
                 let icon: String = used
                     .chars()
                     .take_while(|c| c.is_ascii_alphanumeric() || *c == '-')

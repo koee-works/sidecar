@@ -50,6 +50,8 @@ pub struct Config {
     no_bluetooth: bool,
     /// Mock mode only: whether the Sidecar is asleep.
     mock_sleeping: std::sync::atomic::AtomicBool,
+    /// Captive portal sign-in session file (`None` in mock mode unless given).
+    portal_session: Option<PathBuf>,
 }
 
 fn parse_args() -> Result<Config> {
@@ -65,6 +67,7 @@ fn parse_args() -> Result<Config> {
         mock_user: Default::default(),
         mock_sleeping: Default::default(),
         no_bluetooth: false,
+        portal_session: None,
     };
     let mut args = std::env::args().skip(1);
     while let Some(a) = args.next() {
@@ -87,6 +90,10 @@ fn parse_args() -> Result<Config> {
             "--zerotier-dir" => {
                 cfg.zerotier_home = args.next().context("--zerotier-dir needs a path")?.into()
             }
+            "--portal-session" => {
+                cfg.portal_session =
+                    Some(args.next().context("--portal-session needs a path")?.into())
+            }
             "--state-dir" => {
                 cfg.state_dir = args.next().context("--state-dir needs a path")?.into()
             }
@@ -101,10 +108,12 @@ fn parse_args() -> Result<Config> {
                 println!(
                     "usage: sidecar-helper [--socket PATH] [--tailscale-socket PATH] [--netbird-socket PATH]\n\
                      [--authelia-users PATH] [--state-dir DIR] [--zerotier-dir DIR] [--confirm-seconds N] [--mock]\n\
-                     [--no-bluetooth]\n\n\
+                     [--no-bluetooth] [--portal-session PATH]\n\n\
                      --mock             simulate the system instead of touching it (for development)\n\
                      --confirm-seconds  how long a network change waits for confirmation (default 60)\n\
-                     --no-bluetooth     don't offer the Bluetooth rescue remote"
+                     --no-bluetooth     don't offer the Bluetooth rescue remote\n\
+                     --portal-session   where captive portal sign-in sessions go for sidecar-portal\n\
+                     \x20                  (default /run/sidecar-portal/session.json; none with --mock)"
                 );
                 std::process::exit(0);
             }
@@ -133,7 +142,15 @@ async fn main() -> Result<()> {
             zerotier_home: cfg.zerotier_home.clone(),
         }
     };
-    let net = netctl::NetCtl::new(backend, Duration::from_secs(cfg.confirm_secs));
+    let portal_session = cfg
+        .portal_session
+        .clone()
+        .or_else(|| (!cfg.mock).then(|| sidecar_net::portal::SESSION_FILE.into()));
+    let net = netctl::NetCtl::new(
+        backend,
+        Duration::from_secs(cfg.confirm_secs),
+        portal_session,
+    );
     net.startup().await;
     tokio::spawn(net.clone().run());
     let rescue = rescue::Rescue::new(&cfg.state_dir, cfg.mock);

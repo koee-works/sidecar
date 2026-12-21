@@ -2,7 +2,7 @@
 # Runs on the build host. files/ was filled by deploy/image/build.sh.
 F="$(dirname "$0")/files"
 
-install -m 0755 "$F/bin/sidecar-web" "$F/bin/sidecar-helper" "$F/bin/authelia" "${ROOTFS_DIR}/usr/local/bin/"
+install -m 0755 "$F/bin/sidecar-web" "$F/bin/sidecar-helper" "$F/bin/sidecar-portal" "$F/bin/authelia" "${ROOTFS_DIR}/usr/local/bin/"
 install -D -m 0644 "$F/authelia/authelia.service" "${ROOTFS_DIR}/etc/systemd/system/authelia.service"
 install -D -m 0644 "$F/authelia/authelia.sysusers.conf" "${ROOTFS_DIR}/usr/lib/sysusers.d/authelia.conf"
 

@@ -1,5 +1,5 @@
 // Applies the saved theme before the page paints, so there's no flash of the default.
-// Loaded in <head> without defer. app.js later syncs with the copy saved on the Sidecar.
+// Loaded in <head> without defer. js/prefs.js later syncs with the copy saved on the Sidecar.
 "use strict";
 (function () {
   try {

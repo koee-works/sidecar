@@ -37,3 +37,4 @@ jobs:
           path: |
             target/release/sidecar-web
             target/release/sidecar-helper
+            target/release/sidecar-portal

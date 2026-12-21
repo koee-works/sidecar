@@ -3,7 +3,8 @@
 //!
 //! Magic inputs for trying failure paths:
 //! - Wi-Fi password `wrongpassword`: joining fails (and is rolled back at once).
-//! - SSID `Captive Cafe`: joins, but sits behind a captive portal.
+//! - SSID `Captive Cafe`: joins, but sits behind a captive portal. After a sign-in session
+//!   has been open for 15 s, the mock pretends the user signed in.
 //! - SSID starting with `Dead`: joins, but has no internet.
 
 use std::net::Ipv4Addr;

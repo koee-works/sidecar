@@ -45,7 +45,7 @@ Icons:
 ```
 
 `sc-icon--md` (20px) and `sc-icon--lg` (24px) make them bigger; they take the text colour.
-In `app.js`, `icon("wifi")` builds the same element. To add one, put its Lucide name in
+In `static/js/core.js`, `icon("wifi")` builds the same element. To add one, put its Lucide name in
 `design/icons.json` and run `python3 design/build_icons.py`. A Rust test fails if a page
 uses an icon that is not in the sprite.
 
