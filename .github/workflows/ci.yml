@@ -22,6 +22,8 @@ jobs:
         run: python3 design/build_tokens.py --check
       - name: UI follows the Radix-based standard (docs/ui-standard.md)
         run: python3 design/lint_ui.py
+      - name: App icons match design/app-icon.svg
+        run: python3 design/build_app_icon.py --check
       - run: sudo apt-get install -y -q dosfstools mtools
       - run: deploy/gadget/test-gadget.sh
 

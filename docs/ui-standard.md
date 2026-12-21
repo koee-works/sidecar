@@ -31,7 +31,10 @@ changes, copy values from those packages, never by eye.
    (secondary), surface, outline, ghost (toolbars, quiet actions). Badges: soft by
    default. Callouts: soft, text in the callout colour.
 6. **Switch for settings that apply at once, checkbox for choices you submit.**
-7. **Lucide icons stay** (Radix Icons is React-first). 16px in text and buttons.
+7. **Lucide icons stay** (Radix Icons is React-first). 16px in text and buttons. The one
+   exception is Sidecar's own mark, `#sidecar` in the sprite (sidebar brand). Every app icon
+   (favicon, manifest PNGs, apple-touch icon, drive pages) is generated from
+   `design/app-icon.svg` by `python3 design/build_app_icon.py`; never edit the outputs by hand.
 8. **Accessibility beats pixel-matching.** Where a Radix step misses WCAG AA we take the
    nearest step that passes and say so in `tokens.json` (field borders and focus rings
    use step 9, and a few step-11 text colours lean toward 12). `build_tokens.py` fails

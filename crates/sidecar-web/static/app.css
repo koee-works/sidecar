@@ -25,6 +25,8 @@ h3 { margin: var(--sc-space-5) 0 var(--sc-space-2); }
 .brand-mark { display: grid; place-items: center; width: var(--sc-size-icon-lg); height: var(--sc-size-icon-lg);
               border-radius: var(--sc-radius-2); background: var(--sc-color-accent-fill); color: var(--sc-color-on-accent); }
 .brand-mark .sc-icon { width: var(--sc-size-icon-sm); height: var(--sc-size-icon-sm); }
+/* The setup page can't load the signed-in icon sprite, so it shows the public app icon file. */
+.brand-logo { width: var(--sc-size-icon-lg); height: var(--sc-size-icon-lg); }
 nav { display: flex; flex-direction: column; gap: calc(var(--sc-space-1) / 2); }
 nav a { display: flex; align-items: center; gap: var(--sc-space-3); min-height: var(--sc-size-control-md);
         padding: 0 var(--sc-space-3); border-radius: var(--sc-radius-2);

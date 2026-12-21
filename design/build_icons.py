@@ -9,6 +9,8 @@ icons.json, and writes one <symbol id="NAME"> per icon. Use an icon with:
     <svg class="sc-icon" aria-hidden="true"><use href="/assets/icons.svg#wifi"/></svg>
 
 Lucide is ISC licensed; the licence travels in the sprite's header comment.
+Sidecar's own marks in design/icons/*.svg (only the app mark, #sidecar, made by
+design/build_app_icon.py) are appended after the Lucide symbols, keeping their own viewBox.
 Standard library only. The sprite is committed, so the Pi and CI never need the network.
 """
 import base64
@@ -53,6 +55,11 @@ def main():
         symbols.append(f'<symbol id="{icon}" viewBox="0 0 24 24">{shapes}</symbol>')
     if missing:
         sys.exit("not in Lucide " + version + ": " + ", ".join(missing))
+    for own in sorted((ROOT / "design" / "icons").glob("*.svg")):
+        svg = own.read_text()
+        box = re.search(r'viewBox="([^"]+)"', svg).group(1)
+        body = re.search(r"<svg[^>]*>(.*)</svg>", svg, re.S).group(1).strip()
+        symbols.append(f'<symbol id="{own.stem}" viewBox="{box}">{body}</symbol>')
 
     licence = re.sub(r"-{2,}", "-", licence)  # "--" is not allowed inside an XML comment
     sprite = (
