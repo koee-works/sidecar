@@ -15,12 +15,14 @@ plain CSS (no React, no build step). Before touching any CSS, HTML or page modul
   `--sc-shadow-1..6`, type roles). No raw hex, px or rem for those.
 - Tokens live in `design/tokens.json`; run `python3 design/build_tokens.py` after editing.
 - Keep all themes (Sidecar, Gruvbox, Nord, Catppuccin; light and dark) and densities working.
-- Lucide icons only.
+- Lucide icons only, apart from the Sidecar mark. To change the app icon, replace
+  `design/app-icon.svg` and run `python3 design/build_app_icon.py`, then `python3 design/build_icons.py`.
 
 Before pushing UI changes, run:
 
 ```sh
 python3 design/build_tokens.py --check
 python3 design/lint_ui.py
+python3 design/build_app_icon.py --check
 cargo test -p sidecar-web
 ```

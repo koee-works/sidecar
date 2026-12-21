@@ -93,6 +93,7 @@ const SETUP_JS: &str = include_str!("../static/setup.js");
 const MANIFEST: &str = include_str!("../static/manifest.webmanifest");
 const SERVICE_WORKER: &str = include_str!("../static/sw.js");
 const ICON_SVG: &str = include_str!("../static/icon.svg");
+const ICON_SMALL_SVG: &str = include_str!("../static/icon-small.svg");
 const ICON_192: &[u8] = include_bytes!("../static/icon-192.png");
 const ICON_512: &[u8] = include_bytes!("../static/icon-512.png");
 const ICON_MASKABLE_192: &[u8] = include_bytes!("../static/icon-maskable-192.png");
@@ -156,6 +157,10 @@ pub fn router(state: Arc<AppState>) -> Router {
         .route(
             "/assets/icon.svg",
             get(|| async { asset("image/svg+xml", ICON_SVG.as_bytes()) }),
+        )
+        .route(
+            "/assets/icon-small.svg",
+            get(|| async { asset("image/svg+xml", ICON_SMALL_SVG.as_bytes()) }),
         )
         .route(
             "/assets/icon-192.png",
@@ -772,6 +777,32 @@ mod tests {
             app.clone().oneshot(req).await.unwrap().status(),
             StatusCode::OK
         );
+    }
+
+    #[tokio::test]
+    async fn app_icons_are_public_and_in_the_manifest() {
+        let (_t, app) = app(true);
+        let manifest: serde_json::Value = serde_json::from_str(MANIFEST).unwrap();
+        let mut uris: Vec<String> = manifest["icons"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|i| i["src"].as_str().unwrap().to_string())
+            .collect();
+        // Favicon and iOS icon, linked from index.html and setup.html.
+        uris.push("/assets/icon-small.svg".into());
+        uris.push("/assets/apple-touch-icon.png".into());
+        for uri in uris {
+            let req = axum::http::Request::builder()
+                .uri(&uri)
+                .body(Body::empty())
+                .unwrap();
+            let res = app.clone().oneshot(req).await.unwrap();
+            assert_eq!(res.status(), StatusCode::OK, "{uri}");
+        }
+        for html in [INDEX_HTML, SETUP_HTML] {
+            assert!(html.contains(r#"rel="icon" href="/assets/icon-small.svg""#));
+        }
     }
 
     #[tokio::test]

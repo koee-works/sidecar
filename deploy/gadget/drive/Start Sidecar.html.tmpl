@@ -4,16 +4,18 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Start Sidecar</title>
+<!-- app-icon:favicon --><link rel="icon" href="data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A//www.w3.org/2000/svg%22%20viewBox%3D%220%200%201080%201080%22%3E%3Crect%20width%3D%221080%22%20height%3D%221080%22%20rx%3D%22240%22%20fill%3D%22%233e63dd%22/%3E%3Cg%20transform%3D%22translate%28540%20540%29%20scale%281.2%29%20translate%28-533.5%20-540%29%22%3E%3Cellipse%20cx%3D%22282.07%22%20cy%3D%22772.27%22%20rx%3D%2263.37%22%20ry%3D%2263.37%22%20style%3D%22fill%3A%23ffffff%3Bstroke%3A%23ffffff%3Bstroke-linecap%3Around%3Bstroke-linejoin%3Around%3Bstroke-width%3A52%3B%22%20/%3E%20%3Cellipse%20cx%3D%22410.3%22%20cy%3D%22460.62%22%20rx%3D%2263.37%22%20ry%3D%2263.37%22%20style%3D%22fill%3A%23ffffff%3Bstroke%3A%23ffffff%3Bstroke-linecap%3Around%3Bstroke-linejoin%3Around%3Bstroke-width%3A52%3B%22%20/%3E%20%3Cpath%20d%3D%22M282.07%20772.27%20Q604.8%20780.79%20604.8%20342.2%22%20style%3D%22fill%3Anone%3Bstroke%3A%23ffffff%3Bstroke-linecap%3Around%3Bstroke-linejoin%3Around%3Bstroke-width%3A52%3B%22%20/%3E%20%3Cpath%20d%3D%22M282.07%20772.27%20Q410.3%20772.33%20410.3%20523.99%22%20style%3D%22fill%3Anone%3Bstroke%3A%23ffffff%3Bstroke-linecap%3Around%3Bstroke-linejoin%3Around%3Bstroke-width%3A52%3B%22%20/%3E%20%3Cpath%20transform%3D%22matrix%280.432442102813949%2C%200.901661703586133%2C%20-0.901661703586134%2C%200.432442102813949%2C%20715.677586130554%2C%2047.6733245002726%29%22%20d%3D%22M465.83%20704.32%20Q621.26%20380.62%20494.16%20213.98%22%20style%3D%22fill%3Anone%3Bstroke%3A%23ffffff%3Bstroke-linecap%3Around%3Bstroke-linejoin%3Around%3Bstroke-width%3A52%3B%22%20/%3E%20%3Cpath%20d%3D%22M603.78%20244.36%20L543%20342.2%20L666.6%20342.2%20L603.78%20244.36%20Z%22%20style%3D%22fill%3A%23ffffff%3Bstroke%3A%23ffffff%3Bstroke-linecap%3Around%3Bstroke-linejoin%3Around%3Bstroke-width%3A52%3B%22%20/%3E%20%3Crect%20transform%3D%22matrix%280.890660272337416%2C%200.454669417577033%2C%20-0.454669417577033%2C%200.890660272337417%2C%20768.784159103183%2C%20522.398340457326%29%22%20x%3D%22-75.96%22%20y%3D%22-75.96%22%20width%3D%22151.91%22%20height%3D%22151.91%22%20rx%3D%2228%22%20ry%3D%2228%22%20style%3D%22fill%3A%23ffffff%3B%22%20/%3E%3C/g%3E%3C/svg%3E"><!-- /app-icon -->
 <style>
   :root { color-scheme: light dark; --bg:#f6f6f4; --surface:#fff; --text:#1c1c1a; --muted:#6b6b66;
-          --border:#e2e2dd; --accent:#2f6f5e; --bad:#b3261e; }
+          --border:#e2e2dd; --accent:#3e63dd; --bad:#b3261e; }
   @media (prefers-color-scheme: dark) { :root { --bg:#151514; --surface:#1e1e1c; --text:#ececea;
-          --muted:#9a9a94; --border:#2f2f2c; --accent:#7cc4ad; --bad:#f08a80; } }
+          --muted:#9a9a94; --border:#2f2f2c; --accent:#9eb1ff; --bad:#f08a80; } }
   body { margin:0; background:var(--bg); color:var(--text);
          font:16px/1.5 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif; }
   main { max-width:560px; margin:48px auto; padding:0 24px; }
   .card { background:var(--surface); border:1px solid var(--border); border-radius:8px; padding:24px; }
-  h1 { font-size:22px; margin:0 0 8px; }
+  h1 { font-size:22px; margin:0 0 8px; display:flex; align-items:center; gap:10px; }
+  .mark { width:32px; height:32px; flex:none; }
   p { margin:8px 0; }
   .muted { color:var(--muted); font-size:14px; }
   ol { padding-left:20px; }
@@ -27,7 +29,7 @@
 <body>
 <main>
   <div class="card">
-    <h1>Start Sidecar</h1>
+    <h1><!-- app-icon:mark --><svg class="mark" aria-hidden="true" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1080 1080"><rect width="1080" height="1080" rx="240" fill="#3e63dd"/><g transform="translate(540 540) scale(1.15) translate(-533.5 -540)"><ellipse cx="282.07" cy="772.27" rx="63.37" ry="63.37" style="fill:#ffffff;stroke:#ffffff;stroke-linecap:round;stroke-linejoin:round;stroke-width:40;" /> <ellipse cx="410.3" cy="460.62" rx="63.37" ry="63.37" style="fill:#ffffff;stroke:#ffffff;stroke-linecap:round;stroke-linejoin:round;stroke-width:40;" /> <path d="M282.07 772.27 Q604.8 780.79 604.8 342.2" style="fill:none;stroke:#ffffff;stroke-linecap:round;stroke-linejoin:round;stroke-width:40;" /> <path d="M282.07 772.27 Q410.3 772.33 410.3 523.99" style="fill:none;stroke:#ffffff;stroke-linecap:round;stroke-linejoin:round;stroke-width:40;" /> <path transform="matrix(0.432442102813949, 0.901661703586133, -0.901661703586134, 0.432442102813949, 715.677586130554, 47.6733245002726)" d="M465.83 704.32 Q621.26 380.62 494.16 213.98" style="fill:none;stroke:#ffffff;stroke-linecap:round;stroke-linejoin:round;stroke-width:40;" /> <path d="M603.78 244.36 L543 342.2 L666.6 342.2 L603.78 244.36 Z" style="fill:#ffffff;stroke:#ffffff;stroke-linecap:round;stroke-linejoin:round;stroke-width:40;" /> <rect transform="matrix(0.890660272337416, 0.454669417577033, -0.454669417577033, 0.890660272337417, 768.784159103183, 522.398340457326)" x="-75.96" y="-75.96" width="151.91" height="151.91" rx="28" ry="28" style="fill:#ffffff;" /></g></svg><!-- /app-icon -->Start Sidecar</h1>
     <p id="status" aria-live="polite">Looking for Sidecar on this cable…</p>
     <p>
       <a class="btn primary" href="https://sidecar.__DOMAIN__/">Open Sidecar</a>
