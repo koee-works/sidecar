@@ -98,6 +98,8 @@ These answers decide the next steps.
 
 ## Troubleshooting
 
+More problems and fixes, with the commands to check them: [troubleshooting.md](troubleshooting.md).
+
 | Symptom | Check |
 | :-- | :-- |
 | `http://10.12.194.1/` doesn't load | Is the cable a data cable? Is it in the Pi's USB-C port? On the Pi: `ip addr show usb0` |
