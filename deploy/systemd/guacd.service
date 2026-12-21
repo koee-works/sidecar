@@ -1,0 +1,37 @@
+# guacd, Apache Guacamole's proxy daemon, built by deploy/guacd/build-guacd.sh: the engine
+# behind remote desktop (RDP and VNC) on the Remote page. sidecar-web is its only client and
+# does the Guacamole handshake itself, so guacd never sees a browser.
+[Unit]
+Description=Guacamole proxy daemon (Sidecar remote desktop)
+After=network.target
+
+[Service]
+ExecStart=/usr/local/sbin/guacd -f -b 127.0.0.1 -l 4822
+User=guacd
+Group=guacd
+Restart=on-failure
+RestartSec=2
+# FreeRDP 3 keeps its settings and certificate store under $HOME; give it a private one.
+StateDirectory=guacd
+StateDirectoryMode=0700
+Environment=HOME=/var/lib/guacd
+# guacd parses whatever a remote computer sends (FreeRDP, libvncclient): keep it boxed in.
+NoNewPrivileges=yes
+CapabilityBoundingSet=
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectKernelModules=yes
+ProtectKernelTunables=yes
+ProtectControlGroups=yes
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+RestrictNamespaces=yes
+LockPersonality=yes
+SystemCallArchitectures=native
+# A few desktop sessions fit; a runaway one can't take the Pi's memory with it.
+MemoryHigh=768M
+MemoryMax=1G
+
+[Install]
+WantedBy=multi-user.target

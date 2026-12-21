@@ -61,5 +61,11 @@ in. `/etc/sidecar/keep-linux-users` opts out.
 - Captive portal sign-in: anything typed on a hotel's sign-in page goes to that hotel (as
   it would on any computer). The proxy carries it over plain HTTP on the USB cable between
   the host and the Pi; the Pi then uses HTTPS to the portal when the portal does.
+- Remote sessions: saved passwords and SSH private keys stay in the vault and never go to
+  the browser, but while a session runs, the host's browser sees the remote screen or
+  terminal and the host's keyboard types into it. A hostile host could watch or inject
+  keystrokes, as with any computer you sign in from. RDP and VNC run through guacd, C code
+  that parses what the remote computer sends; it is sandboxed and localhost-only. See
+  [remote.md](remote.md).
 - Browsers keep what they rendered in their cache only when told; every response is
   `Cache-Control: no-store`, but the host's browser and OS are still the host's.

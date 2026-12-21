@@ -11,6 +11,10 @@ apt-get install -y tailscale
 
 systemd-sysusers /usr/lib/sysusers.d/authelia.conf
 
+# Remote desktop engine for the Remote page (Debian has no guacd package since bullseye).
+/usr/local/share/sidecar/deploy/guacd/build-guacd.sh \
+  /usr/local/share/sidecar/deploy/versions.env /usr/local/share/sidecar/deploy
+
 # USB networking: the Pi shows up as a network adapter on the host.
 rpi-usb-gadget on || echo "warning: rpi-usb-gadget on failed in the build chroot; first boot retries"
 

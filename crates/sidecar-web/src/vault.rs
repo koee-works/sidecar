@@ -182,6 +182,9 @@ pub struct Vault {
     params: KdfParams,
     idle_timeout: Duration,
     inner: Mutex<Inner>,
+    /// Bumped every time the key is dropped, so long-lived work (remote sessions) can end
+    /// when the vault locks.
+    locks: tokio::sync::watch::Sender<u64>,
 }
 
 /// After this many wrong passphrases in a row, refuse attempts for [`LOCKOUT`].
@@ -200,6 +203,27 @@ impl Vault {
                 failures: 0,
                 locked_out_until: None,
             }),
+            locks: tokio::sync::watch::Sender::new(0),
+        }
+    }
+
+    /// Changes every time the vault locks (by hand, on unplug or when idle).
+    pub fn lock_events(&self) -> tokio::sync::watch::Receiver<u64> {
+        self.locks.subscribe()
+    }
+
+    /// Unlocked right now. Unlike [`Vault::state`] this doesn't count as use.
+    pub fn is_unlocked(&self) -> bool {
+        self.expire_if_idle();
+        self.inner.lock().unwrap().key.is_some()
+    }
+
+    /// Counts as use for the idle timer, without reading anything. Remote sessions call it
+    /// while the person types, so a long SSH session doesn't lock the vault under them.
+    pub fn touch(&self) {
+        let mut inner = self.inner.lock().unwrap();
+        if inner.key.is_some() {
+            inner.last_used = Instant::now();
         }
     }
 
@@ -366,7 +390,10 @@ impl Vault {
     }
 
     pub fn lock(&self) {
-        self.inner.lock().unwrap().key = None;
+        let had_key = self.inner.lock().unwrap().key.take().is_some();
+        if had_key {
+            self.locks.send_modify(|n| *n += 1);
+        }
     }
 
     /// Locks the vault if it has been idle longer than the timeout. Called on every access
@@ -375,6 +402,8 @@ impl Vault {
         let mut inner = self.inner.lock().unwrap();
         if inner.key.is_some() && inner.last_used.elapsed() > self.idle_timeout {
             inner.key = None;
+            drop(inner);
+            self.locks.send_modify(|n| *n += 1);
             tracing::info!("vault locked after {:?} idle", self.idle_timeout);
         }
     }

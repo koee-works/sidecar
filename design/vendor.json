@@ -1,0 +1,42 @@
+{
+  "$description": "Third-party browser code for the Remote page, copied into crates/sidecar-web/static/vendor/ by `python3 design/build_vendor.py` (`--check` verifies the committed copies). Pinned by npm integrity hash.",
+  "packages": [
+    {
+      "package": "@xterm/xterm",
+      "version": "6.0.0",
+      "license": "MIT",
+      "integrity": "sha512-TQwDdQGtwwDt+2cgKDLn0IRaSxYu1tSUjgKarSDkUM0ZNiSRXFpjxEsvc/Zgc5kq5omJ+V0a8/kIM2WD3sMOYg==",
+      "files": {
+        "lib/xterm.mjs": "xterm.mjs",
+        "css/xterm.css": "xterm.css"
+      }
+    },
+    {
+      "package": "@xterm/addon-fit",
+      "version": "0.11.0",
+      "license": "MIT",
+      "integrity": "sha512-jYcgT6xtVYhnhgxh3QgYDnnNMYTcf8ElbxxFzX0IZo+vabQqSPAjC3c1wJrKB5E19VwQei89QCiZZP86DCPF7g==",
+      "files": {
+        "lib/addon-fit.mjs": "addon-fit.mjs"
+      }
+    },
+    {
+      "package": "@xterm/addon-webgl",
+      "version": "0.19.0",
+      "license": "MIT",
+      "integrity": "sha512-b3fMOsyLVuCeNJWxolACEUED0vm7qC0cy4wRvf3oURSzDTYVQiGPhTnhWZwIHdvC48Y+oLhvYXnY4XDXPoJo6A==",
+      "files": {
+        "lib/addon-webgl.mjs": "addon-webgl.mjs"
+      }
+    },
+    {
+      "package": "guacamole-common-js",
+      "version": "1.6.0",
+      "license": "Apache-2.0",
+      "integrity": "sha512-71IbzKBV++9mONkpZuQyf3tpMKF/Y1DEeQ3IF8zeVE9ylFCl+N6HPm7+uTYaN4rtp32QtVRk8RYyhYgeMajyuw==",
+      "files": {
+        "dist/esm/guacamole-common.min.js": "guacamole-common.mjs"
+      }
+    }
+  ]
+}

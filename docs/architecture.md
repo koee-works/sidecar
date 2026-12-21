@@ -22,8 +22,9 @@
 | `rpi-usb-gadget` | system | Makes the Pi a USB network adapter. Shares the Pi's own uplink (`10.12.194.1/28`), or takes the host's shared connection if the host offers one |
 | Caddy | `caddy` | The only thing listening on the USB link. TLS, and the front door for every app |
 | Authelia 4.39.20 | `authelia` | Sign-in. File-based users, SQLite, argon2id tuned to 64 MiB / 2 threads for the Pi |
-| `sidecar-web` | `sidecar` (no privileges) | Dashboard (Home, Notes, Files, Network, Settings) and JSON API on localhost. Refuses any request without `Remote-User`. Holds the encrypted vault in `/var/lib/sidecar/vault` |
+| `sidecar-web` | `sidecar` (no privileges) | Dashboard (Home, Notes, Files, Remote, Network, Settings) and JSON API on localhost. Refuses any request without `Remote-User`. Holds the encrypted vault in `/var/lib/sidecar/vault` |
 | `sidecar-helper` | root, group `sidecar` | A closed list of system actions. Socket mode 0660, so only `sidecar` and root can call it |
+| `guacd` (built from source, 1.6.0) | `guacd`, sandboxed | Remote desktop engine (RDP, VNC) for the Remote page. Localhost:4822 only; `sidecar-web` is its only client. Optional: SSH works without it. See [remote.md](remote.md) |
 | `sidecar-portal` | `sidecar-portal` (no privileges but `CAP_NET_RAW`) | Captive portal sign-in proxy on port 8098, USB link only. Runs only while a sign-in is open (`sidecar-portal.path`). See [networking](networking.md#6-captive-portals-hotel-and-cafe-sign-in-pages) |
 
 ## Helper protocol
@@ -59,6 +60,7 @@ All under the Authelia-protected hostname. Writes need a same-origin request.
 | `GET /api/vault`, `POST /api/vault/{setup,unlock,lock,recover,recovery-key}` | Vault state, unlock, recovery key |
 | `GET/POST /api/notes`, `GET/PUT/DELETE /api/notes/{id}` | Notes (423 when the vault is locked, 409 on an edit conflict) |
 | `/api/files/*` | Files, encrypted in the vault (see [files.md](files.md)) |
+| `/api/remote/*` | Remote: saved SSH/RDP/VNC connections, SSH keys, trusted servers, and the session WebSockets (see [remote.md](remote.md)) |
 | `POST /api/markdown` | Sanitised markdown preview |
 | `GET /api/network`, `GET /api/wifi`, `POST /api/wifi/connect` | Network status, Wi-Fi list, join (answers a pending change) |
 | `POST /api/net/{confirm,rollback}` | Keep or undo a pending network change |

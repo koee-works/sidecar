@@ -109,6 +109,11 @@ install -m 0755 "$REPO/target/release/sidecar-helper" /usr/local/bin/sidecar-hel
 install -m 0755 "$REPO/target/release/sidecar-web" /usr/local/bin/sidecar-web
 install -m 0755 "$REPO/target/release/sidecar-portal" /usr/local/bin/sidecar-portal
 
+step "Building guacd $GUACD_VERSION (remote desktop for the Remote page; a few minutes)"
+if ! "$DEPLOY/guacd/build-guacd.sh" "$DEPLOY/versions.env" "$DEPLOY"; then
+  echo "note: guacd didn't build, so remote desktop (RDP, VNC) is off; SSH still works"
+fi
+
 step "Installing Authelia $AUTHELIA_VERSION"
 if [[ "$(/usr/local/bin/authelia --version 2>/dev/null || true)" != *"v$AUTHELIA_VERSION"* ]]; then
   tmp="$(mktemp -d)"
@@ -160,6 +165,7 @@ sudo -u authelia env \
 # ---------------------------------------------------------------------------
 step "Starting services"
 systemctl restart sidecar-helper sidecar-web authelia caddy
+systemctl restart guacd 2>/dev/null || echo "note: guacd isn't running, so remote desktop (RDP, VNC) is off; SSH still works"
 systemctl start sidecar-firewall.path sidecar-portal.path
 systemctl reload NetworkManager || true
 sleep 2

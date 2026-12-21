@@ -6,8 +6,9 @@ import { renderNotes } from "./pages/notes.js";
 import { renderNetwork } from "./pages/network.js";
 import { renderSettings } from "./pages/settings.js";
 import { renderFiles } from "./pages/files.js";
+import { renderRemote } from "./pages/remote.js";
 
-const routes = { home: renderHome, notes: renderNotes, files: renderFiles, network: renderNetwork, settings: renderSettings };
+const routes = { home: renderHome, notes: renderNotes, files: renderFiles, remote: renderRemote, network: renderNetwork, settings: renderSettings };
 let cleanup = null;
 
 function currentRoute() {

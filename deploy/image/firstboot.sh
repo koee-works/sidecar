@@ -22,3 +22,4 @@ fi
 # The services are ordered after this unit; start them without waiting on ourselves.
 # Authelia stays off until browser setup creates the first account.
 systemctl start --no-block sidecar-helper.service sidecar-web.service sidecar-portal.path caddy.service
+systemctl start --no-block guacd.service 2>/dev/null || true

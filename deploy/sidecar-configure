@@ -122,5 +122,10 @@ install -m 0644 "$SHARE/systemd/sidecar-boot.service" "$SHARE/systemd/sidecar-sl
 install -m 0644 "$SHARE/systemd/sidecar-helper.service" /etc/systemd/system/
 install -m 0644 "$SHARE/systemd/sidecar-web.service" /etc/systemd/system/
 systemctl daemon-reload
+# Remote desktop engine (Remote page), installed by guacd/build-guacd.sh. Optional: SSH works
+# without it, and the Remote page says when it's missing.
+if [[ -f /etc/systemd/system/guacd.service ]]; then
+  systemctl enable guacd >/dev/null
+fi
 systemctl enable sidecar-boot sidecar-helper sidecar-web sidecar-firewall.path sidecar-firewall.service sidecar-portal.path authelia caddy >/dev/null
 echo "sidecar-configure: configured for https://sidecar.$DOMAIN/"
