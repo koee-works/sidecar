@@ -1,11 +1,18 @@
 name: Image
 
 # Builds the flashable Sidecar image (Raspberry Pi OS Lite 64-bit + Sidecar). It takes a
-# while, so it runs by hand, on version tags, and when the image recipe changes.
+# while, so it runs by hand, when the image recipe changes, and from release.yml, which
+# attaches the result to the GitHub release. (It no longer runs on v* tags: a tag pushed by
+# hand built an image that was never attached to the release.)
 on:
   workflow_dispatch:
-  push:
-    tags: ["v*"]
+  workflow_call:
+    inputs:
+      ref:
+        description: Commit to build
+        type: string
+        required: false
+        default: ""
   pull_request:
     paths:
       - "deploy/image/**"
@@ -19,6 +26,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
+          ref: ${{ inputs.ref || github.sha }}
           fetch-depth: 0
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
@@ -30,4 +38,11 @@ jobs:
           name: sidecar-image
           path: ${{ runner.temp }}/image-build/pi-gen/deploy/*.img.xz
           compression-level: 0
+          retention-days: 14
+      - uses: actions/upload-artifact@v4
+        with:
+          name: sidecar-aarch64-binaries
+          path: |
+            target/release/sidecar-web
+            target/release/sidecar-helper
           retention-days: 14

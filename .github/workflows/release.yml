@@ -1,0 +1,124 @@
+name: Release
+
+# Publishes a GitHub release with the flashable image attached.
+#
+# To release, merge a PR that adds docs/releases/vX.Y.Z.md (the release notes). This
+# workflow then builds the image from that commit, creates the vX.Y.Z tag and the release,
+# and attaches the image, its SHA-256 and the arm64 binaries. Nobody has to press Publish
+# by hand. It can also be run by hand (Actions -> Release -> Run workflow) with a version
+# whose notes file already exists on main.
+#
+# Versions with "-" in them (v0.4.0-rc1) and all 0.x versions are marked pre-release.
+on:
+  push:
+    branches: [main]
+    paths: ["docs/releases/v*.md"]
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "Version to release, e.g. v0.3.0 (docs/releases/<version>.md must exist)"
+        required: true
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+jobs:
+  plan:
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.pick.outputs.version }}
+      sha: ${{ steps.pick.outputs.sha }}
+      prerelease: ${{ steps.pick.outputs.prerelease }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - id: pick
+        env:
+          INPUT_VERSION: ${{ inputs.version }}
+          BEFORE: ${{ github.event.before }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          if [ -n "${INPUT_VERSION:-}" ]; then
+            version="$INPUT_VERSION"
+          else
+            # The notes file this push added. If several were added, release the newest.
+            version=$(git diff --diff-filter=A --name-only "$BEFORE" "$GITHUB_SHA" -- 'docs/releases/v*.md' \
+              | sed -E 's#^docs/releases/(v[^/]+)\.md$#\1#' | sort -V | tail -n1)
+          fi
+          if [ -z "$version" ]; then
+            echo "No new release notes in this push; nothing to release."
+            exit 0
+          fi
+          if ! [[ "$version" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.]+)?$ ]]; then
+            echo "::error::'$version' is not a version like v1.2.3"; exit 1
+          fi
+          if [ ! -f "docs/releases/$version.md" ]; then
+            echo "::error::docs/releases/$version.md is missing"; exit 1
+          fi
+          if git ls-remote --exit-code --tags origin "refs/tags/$version" >/dev/null; then
+            echo "::error::Tag $version already exists. Pick a new version."; exit 1
+          fi
+          prerelease=false
+          if [[ "$version" == *-* || "$version" == v0.* ]]; then prerelease=true; fi
+          {
+            echo "version=$version"
+            echo "sha=$GITHUB_SHA"
+            echo "prerelease=$prerelease"
+          } >> "$GITHUB_OUTPUT"
+          echo "Releasing $version from $GITHUB_SHA (pre-release: $prerelease)"
+
+  image:
+    needs: plan
+    if: needs.plan.outputs.version != ''
+    uses: ./.github/workflows/image.yml
+    with:
+      ref: ${{ needs.plan.outputs.sha }}
+
+  publish:
+    needs: [plan, image]
+    if: needs.plan.outputs.version != ''
+    runs-on: ubuntu-latest
+    env:
+      VERSION: ${{ needs.plan.outputs.version }}
+      SHA: ${{ needs.plan.outputs.sha }}
+      PRERELEASE: ${{ needs.plan.outputs.prerelease }}
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.plan.outputs.sha }}
+      - uses: actions/download-artifact@v4
+        with:
+          name: sidecar-image
+          path: dist/image
+      - uses: actions/download-artifact@v4
+        with:
+          name: sidecar-aarch64-binaries
+          path: dist/bin
+      - name: Name and checksum the assets
+        run: |
+          set -euo pipefail
+          mkdir -p dist/release
+          imgs=(dist/image/*.img.xz)
+          if [ "${#imgs[@]}" -ne 1 ] || [ ! -f "${imgs[0]}" ]; then
+            echo "::error::Expected exactly one image, found: ${imgs[*]}"; exit 1
+          fi
+          mv "${imgs[0]}" "dist/release/sidecar-$VERSION-pi4-arm64.img.xz"
+          for b in sidecar-web sidecar-helper; do
+            install -m 0755 "dist/bin/$b" "dist/release/$b-$VERSION-aarch64"
+          done
+          (cd dist/release && sha256sum * > SHA256SUMS)
+          ls -lh dist/release
+      - name: Create the tag and the release
+        run: |
+          set -euo pipefail
+          flags=(--target "$SHA" --title "Sidecar $VERSION" --notes-file "docs/releases/$VERSION.md")
+          if [ "$PRERELEASE" = true ]; then flags+=(--prerelease); else flags+=(--latest); fi
+          gh release create "$VERSION" "${flags[@]}" dist/release/*
+          echo "### Published [Sidecar $VERSION]($GITHUB_SERVER_URL/$GITHUB_REPOSITORY/releases/tag/$VERSION)" >> "$GITHUB_STEP_SUMMARY"
