@@ -612,11 +612,10 @@ impl Manager {
             s.from_file.insert(id.clone(), new.clone());
         })?;
         self.write_sites().await?;
-        let started = self.start(&id).await;
         if new.image != installed.image {
             self.drop_image(&new, &installed.image).await;
         }
-        started.map(|()| None)
+        self.start(&id).await.map(|()| None)
     }
 
     async fn drop_image(&self, m: &Manifest, image: &str) {
@@ -849,6 +848,8 @@ impl Manager {
 
     /// Runs Podman as the add-on's account. In a unit of its own, so nothing of it is left
     /// running (or sees this process's files) when the add-on starts.
+    /// Never while the add-on runs: when this unit ends, systemd removes the runtime folder they
+    /// share, and with it the container's network.
     async fn podman(&self, m: &Manifest, podman_args: &[&str]) -> Result<String> {
         let user = render::user(&m.id);
         let runtime = render::runtime_dir(system::uid_of(&user).context("its account is missing")?);
