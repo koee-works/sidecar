@@ -28,7 +28,7 @@ async function api(method, url, body) {
   return data;
 }
 
-function show(...nodes) { card.replaceChildren(...nodes); }
+function show(...nodes) { card.replaceChildren(...nodes.filter(Boolean)); }
 
 function done(title, text) {
   show(h("h1", {}, title), h("p", { class: "muted" }, text),
@@ -73,11 +73,22 @@ function radio(name, value, checked, title, hint) {
     h("span", {}, title, h("span", { class: "hint" }, hint)));
 }
 
+/** Country list for the Wi-Fi radio, starting on the browser's own region as a guess. */
+function countrySelect(codes) {
+  const names = new Intl.DisplayNames(undefined, { type: "region" });
+  const guess = (/-([A-Z]{2})\b/.exec(navigator.language) || [])[1];
+  const list = codes.map((c) => [c, names.of(c)]).sort((a, b) => a[1].localeCompare(b[1]));
+  return h("select", { id: "country" },
+    h("option", { value: "", selected: !codes.includes(guess) }, "Choose later (Wi-Fi stays off)"),
+    list.map(([c, name]) => h("option", { value: c, selected: c === guess }, name)));
+}
+
 function form(status) {
   const err = h("div", { class: "error-text", role: "alert" });
   const user = h("input", { type: "text", id: "user", autocomplete: "username", autocapitalize: "none", spellcheck: "false", maxlength: "32", required: true });
   const pass = h("input", { type: "password", id: "pass", autocomplete: "new-password", required: true });
   const pass2 = h("input", { type: "password", id: "pass2", autocomplete: "new-password", required: true });
+  const country = countrySelect(status.wifi_countries);
   const submit = h("button", { type: "submit" }, "Create account");
   const choice = status.vault_exists ? null : h("fieldset", { class: "choice" },
     h("legend", {}, "Protect your data"),
@@ -95,7 +106,7 @@ function form(status) {
     const vault = choice ? f.querySelector("input[name=vault]:checked").value : undefined;
     submit.disabled = true; submit.textContent = "Creating…";
     try {
-      const r = await api("POST", "/api/setup", { username: name, password: pass.value, vault });
+      const r = await api("POST", "/api/setup", { username: name, password: pass.value, vault, wifi_country: country.value || undefined });
       pass.value = pass2.value = "";
       const finish = () => finished(name, r.vault);
       if (r.recovery_key) show(recoveryKeyPanel(r.recovery_key, finish));
@@ -114,6 +125,8 @@ function form(status) {
     h("div", { class: "field" }, h("label", { for: "pass" }, "Password"), pass,
       h("div", { class: "hint" }, "At least 12 characters. You'll use it every time you open Sidecar.")),
     h("div", { class: "field" }, h("label", { for: "pass2" }, "Type it again"), pass2),
+    h("div", { class: "field" }, h("label", { for: "country" }, "Country you're in"), country,
+      h("div", { class: "hint" }, "Turns on Sidecar's Wi-Fi with that country's rules. You can change it later under Network.")),
     choice, err, h("div", { class: "row" }, submit));
   show(h("h1", {}, status.vault_exists ? "Set up Sidecar again" : "Welcome to Sidecar"),
     status.vault_exists ? h("p", { class: "notice" },

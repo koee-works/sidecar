@@ -31,7 +31,7 @@ die() { echo "sidecar-configure: $*" >&2; exit 1; }
 for f in caddy/Caddyfile.tmpl caddy/landing.html.tmpl authelia/configuration.yml.tmpl \
          systemd/sidecar-helper.service systemd/sidecar-web.service systemd/authelia-sidecar.conf \
          systemd/sidecar-boot.service systemd/sidecar-sleep.service boot/sidecar-boot boot/sidecar-led \
-         boot/sidecar-power systemd/sidecar-portal.service systemd/sidecar-portal.path; do
+         boot/sidecar-power boot/sidecar-radio systemd/sidecar-radio.service systemd/sidecar-portal.service systemd/sidecar-portal.path; do
   [[ -f "$SHARE/$f" ]] || die "missing $SHARE/$f"
 done
 
@@ -117,8 +117,8 @@ printf 'SIDECAR_DOMAIN=%s\nSIDECAR_PI_IP=%s\n' "$DOMAIN" "$PI_IP" > /etc/sidecar
 
 # Boot checks (status LED, reset file) and the LED helper the services call.
 install -d -m 0755 /usr/local/lib/sidecar
-install -m 0755 "$SHARE/boot/sidecar-boot" "$SHARE/boot/sidecar-led" "$SHARE/boot/sidecar-power" /usr/local/lib/sidecar/
-install -m 0644 "$SHARE/systemd/sidecar-boot.service" "$SHARE/systemd/sidecar-sleep.service" /etc/systemd/system/
+install -m 0755 "$SHARE/boot/sidecar-boot" "$SHARE/boot/sidecar-led" "$SHARE/boot/sidecar-power" "$SHARE/boot/sidecar-radio" /usr/local/lib/sidecar/
+install -m 0644 "$SHARE/systemd/sidecar-boot.service" "$SHARE/systemd/sidecar-sleep.service" "$SHARE/systemd/sidecar-radio.service" /etc/systemd/system/
 install -m 0644 "$SHARE/systemd/sidecar-helper.service" /etc/systemd/system/
 install -m 0644 "$SHARE/systemd/sidecar-web.service" /etc/systemd/system/
 systemctl daemon-reload
@@ -127,5 +127,5 @@ systemctl daemon-reload
 if [[ -f /etc/systemd/system/guacd.service ]]; then
   systemctl enable guacd >/dev/null
 fi
-systemctl enable sidecar-boot sidecar-helper sidecar-web sidecar-firewall.path sidecar-firewall.service sidecar-portal.path authelia caddy >/dev/null
+systemctl enable sidecar-boot sidecar-radio sidecar-helper sidecar-web sidecar-firewall.path sidecar-firewall.service sidecar-portal.path authelia caddy >/dev/null
 echo "sidecar-configure: configured for https://sidecar.$DOMAIN/"

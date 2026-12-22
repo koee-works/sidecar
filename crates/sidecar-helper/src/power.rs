@@ -74,6 +74,29 @@ pub async fn schedule(off: Off) -> Result<()> {
     Ok(())
 }
 
+/// Starts a oneshot unit and waits until it has finished.
+pub async fn run_oneshot(name: &str, limit: Duration) -> Result<()> {
+    let (conn, m) = manager().await?;
+    let path = m.load_unit(name).await.context("asking systemd")?;
+    m.start_unit(name, "replace").await.context("starting it")?;
+    let unit = UnitProxy::builder(&conn)
+        .path(path)?
+        // Always ask: the state changes within milliseconds.
+        .cache_properties(zbus::proxy::CacheProperties::No)
+        .build()
+        .await?;
+    let deadline = tokio::time::Instant::now() + limit;
+    loop {
+        tokio::time::sleep(Duration::from_millis(200)).await;
+        match unit.active_state().await?.as_str() {
+            "inactive" | "active" => return Ok(()),
+            "failed" => anyhow::bail!("it failed; see its log"),
+            _ if tokio::time::Instant::now() >= deadline => anyhow::bail!("it took too long"),
+            _ => {}
+        }
+    }
+}
+
 pub async fn sleeping() -> Result<bool> {
     let (conn, m) = manager().await?;
     let path = m.load_unit(SLEEP_UNIT).await.context("asking systemd")?;

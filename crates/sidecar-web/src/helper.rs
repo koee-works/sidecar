@@ -48,6 +48,13 @@ impl IntoResponse for CallResult {
             CallResult::Ok(HelperResponse::WifiList { networks }) => {
                 Json(json!({ "networks": networks })).into_response()
             }
+            CallResult::Ok(HelperResponse::WifiRadio(r)) => Json(json!({
+                "enabled": r.enabled,
+                "country": r.country,
+                "needs_country": r.needs_country(),
+                "countries": sidecar_proto::WIFI_COUNTRIES,
+            }))
+            .into_response(),
             CallResult::Ok(HelperResponse::TailscaleStatus(s)) => Json(s).into_response(),
             CallResult::Ok(HelperResponse::NetworkStatus(s)) => Json(s).into_response(),
             CallResult::Ok(HelperResponse::ChangePending(p)) => Json(p).into_response(),

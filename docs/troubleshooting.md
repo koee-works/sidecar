@@ -24,13 +24,13 @@ Check these first. They're limits of the current version, not something you did.
 
 - **v0.3.0 and v0.4.0 never finish their first start.** The green light keeps pulsing slowly and
   the start page never opens. It's a fault in those two images, not your card, cable or computer.
-  Waiting, plugging in again or writing the same image again doesn't help. The fix is planned for
-  v0.4.1: when it's on the [releases page](https://github.com/koee-works/sidecar/releases), write
+  Waiting, plugging in again or writing the same image again doesn't help. The fix is in
+  v0.4.1 and later: from the [releases page](https://github.com/koee-works/sidecar/releases), write
   that image to the card.
-- **Wi-Fi is off on the flashed image** (v0.3.0 to v0.4.1). The Wi-Fi list on **Network** stays
-  empty and the rescue hotspot can't start, because the image starts with the Wi-Fi radio off
-  and Sidecar has no switch for it yet. Use an Ethernet cable for Sidecar's internet. If you
-  know Linux, see [Turn Wi-Fi on by hand](#turn-wi-fi-on-by-hand).
+- **Wi-Fi is off, Bluetooth pairing fails and the dashboard has no icons** (v0.4.1). The Wi-Fi
+  list on **Network** stays empty, the rescue hotspot says "device is not available", and
+  **Pair a phone** says "Not Powered". Fixed in v0.4.2. To keep your card as it is, see
+  [Repair a v0.4.1 card](#repair-a-v041-card).
 - **The computer needs internet to open the dashboard.** Sidecar's name is looked up on the public
   sslip.io service. See [The start page works but Open Sidecar doesn't](#the-start-page-works-but-open-sidecar-doesnt).
 - **The dashboard opens over the USB cable only.** Its name always points at the cable's address,
@@ -278,7 +278,8 @@ says nothing about Sidecar's, and the other way round. **Network** shows what Si
 
 | What you see | What to do |
 | :-- | :-- |
-| "No networks in range" | On the flashed image this is a [known problem](#known-problems). Otherwise choose **Scan again** and move closer to the router. |
+| "Wi-Fi is off" | Pick the country you're in and choose **Turn on Wi-Fi**. Wi-Fi rules differ by country, so it stays off until you do. |
+| "No networks in range" | On v0.4.1 this is a [known problem](#known-problems). Otherwise choose **Scan again** and move closer to the router. |
 | Your network isn't listed | Hidden networks aren't supported yet. The Pi 4 also can't see Wi-Fi 6E (6 GHz) networks: turn on 2.4 or 5 GHz. |
 | "Wrong password, or the network refused the Pi" | Type the password again. If it's right, check whether the router blocks new devices. |
 | "Timed out after 30 seconds" | Weak signal or a busy network. Move closer and try again. |
@@ -341,9 +342,10 @@ restart or shut down. It can't open your notes or files.
 
 | What you see | What to do |
 | :-- | :-- |
-| No hotspot appears | On the flashed image this is a [known problem](#known-problems). Otherwise wait three minutes. It starts once per outage and stops after 10 minutes unused: restart Sidecar to get it again. If a hotel sign-in page is waiting, it holds off for longer. |
+| No hotspot appears | Pick your Wi-Fi country on **Network** first. On v0.4.1 this is a [known problem](#known-problems). Otherwise wait three minutes. It starts once per outage and stops after 10 minutes unused: restart Sidecar to get it again. If a hotel sign-in page is waiting, it holds off for longer. |
 | Phone says the hotspot has no internet | Expected. Stay connected and open http://10.42.99.1. |
 | "Bluetooth isn't available here" | Use Chrome on Android. iPhones can't do this: use the hotspot. |
+| "Bluetooth couldn't switch on" | Try again in a moment, then restart Sidecar |
 | The phone can't find Sidecar | Only a paired phone can connect. Turn on the phone's Bluetooth and stand close. |
 | "The phone didn't share its internet" | Turn on Bluetooth tethering on the phone first |
 
@@ -437,7 +439,7 @@ sudo systemctl restart systemd-journald && sudo journalctl --flush
 | Disk space | `df -h /` |
 | USB link | `sudo sidecar-gadget status` and `ip addr show usb0` |
 | Network | `nmcli device` and `nmcli radio` |
-| Wi-Fi blocked | `rfkill list` |
+| Wi-Fi or Bluetooth blocked | `rfkill list` and `journalctl -u sidecar-radio` |
 | Firewall and kill switch | `sudo nft list table inet sidecar` |
 | Tailscale | `tailscale status` |
 
@@ -451,9 +453,20 @@ You need a Linux computer with a card reader. The card's second partition is **r
 3. Mount **rootfs** again and read the logs, with your own mount path:
    `sudo journalctl -D /media/you/rootfs/var/log/journal`
 
+### Repair a v0.4.1 card
+
+Turns on Wi-Fi and Bluetooth and brings the icons back. Your account, notes and files stay. You
+need a Linux computer with a card reader.
+
+1. Shut Sidecar down from **Settings → Power**, and put its card in the computer.
+2. Open both of the card's drives, **bootfs** and **rootfs**, in the file manager.
+3. Download [repair-card.sh](../deploy/image/repair-card.sh) and run it with your own two-letter
+   country code: `sudo bash repair-card.sh US`
+4. Eject both drives, put the card back, and start Sidecar.
+
 ### Turn Wi-Fi on by hand
 
-The Wi-Fi radio must follow your country's rules, so Raspberry Pi OS keeps it off until a country
+You only need this if the **Network** page can't do it. The Wi-Fi radio must follow your country's rules, so Raspberry Pi OS keeps it off until a country
 is set. Use your own two-letter country code in place of `US`.
 
 If you have a command line:
@@ -463,12 +476,7 @@ sudo raspi-config nonint do_wifi_country US
 sudo nmcli radio wifi on
 ```
 
-On a flashed image, with the card in a Linux computer:
-
-1. On **bootfs**, add ` cfg80211.ieee80211_regdom=US` to the end of the one line in `cmdline.txt`.
-   Keep it all on one line.
-2. On **rootfs**, change `WirelessEnabled=false` to `WirelessEnabled=true` in
-   `var/lib/NetworkManager/NetworkManager.state` (needs `sudo`).
+On a flashed image, use the [card repair script](#repair-a-v041-card).
 
 ### Open the dashboard without the name lookup
 

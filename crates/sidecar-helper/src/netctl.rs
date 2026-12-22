@@ -894,6 +894,8 @@ impl NetCtl {
             },
             // Not networking: main.rs handles these.
             Request::SetupStatus
+            | Request::WifiRadio
+            | Request::WifiCountrySet { .. }
             | Request::SetInitialUser { .. }
             | Request::EndSignInSessions
             | Request::SetClockFromHost { .. }

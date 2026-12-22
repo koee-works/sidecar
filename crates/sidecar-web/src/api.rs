@@ -111,7 +111,6 @@ pub fn router(state: Arc<AppState>) -> Router {
         .route("/assets/app.css", get(app_css))
         .route("/assets/tokens.css", get(|| async { css(TOKENS_CSS) }))
         .route("/assets/sidecar.css", get(|| async { css(SIDECAR_CSS) }))
-        .route("/assets/icons.svg", get(icons_svg))
         .route("/assets/themes.json", get(themes_json))
         .route("/assets/theme.js", get(theme_js))
         .route("/api/prefs", get(prefs_get).put(prefs_put))
@@ -134,6 +133,7 @@ pub fn router(state: Arc<AppState>) -> Router {
         .route("/api/network", get(network))
         .route("/api/wifi", get(wifi))
         .route("/api/wifi/connect", post(wifi_connect))
+        .route("/api/wifi/country", get(wifi_radio).put(wifi_country_set))
         .route("/api/tailscale", get(tailscale))
         .route("/api/power", get(crate::power::status))
         .route("/api/power/{action}", post(crate::power::act))
@@ -154,6 +154,9 @@ pub fn router(state: Arc<AppState>) -> Router {
             "/sw.js",
             get(|| async { asset("text/javascript; charset=utf-8", SERVICE_WORKER.as_bytes()) }),
         )
+        // Caddy forwards /assets/icon* without sign-in, so without a user name: this must not
+        // ask for one.
+        .route("/assets/icons.svg", get(icons_svg))
         .route(
             "/assets/icon.svg",
             get(|| async { asset("image/svg+xml", ICON_SVG.as_bytes()) }),
@@ -673,6 +676,32 @@ async fn wifi_connect(
         .into_response()
 }
 
+async fn wifi_radio(State(state): State<Arc<AppState>>) -> Response {
+    helper::call(&state.helper_socket, &HelperRequest::WifiRadio)
+        .await
+        .into_response()
+}
+
+#[derive(Deserialize)]
+struct WifiCountryIn {
+    country: String,
+}
+
+async fn wifi_country_set(
+    State(state): State<Arc<AppState>>,
+    Json(body): Json<WifiCountryIn>,
+) -> Response {
+    let req = HelperRequest::WifiCountrySet {
+        country: body.country,
+    };
+    if let Err(msg) = req.validate() {
+        return error(StatusCode::BAD_REQUEST, "invalid", msg);
+    }
+    helper::call(&state.helper_socket, &req)
+        .await
+        .into_response()
+}
+
 async fn tailscale(State(state): State<Arc<AppState>>) -> Response {
     helper::call(&state.helper_socket, &HelperRequest::TailscaleStatus)
         .await
@@ -761,7 +790,6 @@ mod tests {
             "/api/me",
             "/assets/js/main.js",
             "/assets/tokens.css",
-            "/assets/icons.svg",
             "/api/notes",
         ] {
             let req = axum::http::Request::builder()
@@ -779,6 +807,43 @@ mod tests {
             app.clone().oneshot(req).await.unwrap().status(),
             StatusCode::OK
         );
+    }
+
+    /// Caddy sends the paths in its @public list here without a user name, so none of them may
+    /// ask for one. (`/assets/icon*` also covered icons.svg, which did: every dashboard icon
+    /// was missing behind Caddy, and only there.)
+    #[tokio::test]
+    async fn paths_caddy_lets_through_need_no_user() {
+        let (_t, app) = app(true);
+        let caddy = include_str!("../../../deploy/caddy/Caddyfile.tmpl");
+        let line = caddy
+            .lines()
+            .find_map(|l| l.trim().strip_prefix("@public path "))
+            .unwrap();
+        let public = |uri: &str| {
+            line.split_whitespace().any(|p| match p.strip_suffix('*') {
+                Some(prefix) => uri.starts_with(prefix),
+                None => uri == p,
+            })
+        };
+        let me = include_str!("api.rs");
+        let routes = me
+            .split("mod tests {")
+            .next()
+            .unwrap()
+            .split('"')
+            .filter(|s| s.starts_with('/') && public(s));
+        let mut seen = Vec::new();
+        for uri in routes {
+            let req = axum::http::Request::builder()
+                .uri(uri)
+                .body(Body::empty())
+                .unwrap();
+            let status = app.clone().oneshot(req).await.unwrap().status();
+            assert_ne!(status, StatusCode::UNAUTHORIZED, "{uri}");
+            seen.push(uri);
+        }
+        assert!(seen.contains(&"/assets/icons.svg"), "{seen:?}");
     }
 
     #[tokio::test]
@@ -1243,6 +1308,15 @@ mod tests {
             "POST",
             "/api/wifi/connect",
             Some(json!({"ssid": "Home", "passphrase": "short"})),
+            true,
+        )
+        .await;
+        assert_eq!(s, StatusCode::BAD_REQUEST);
+        let (s, _) = send(
+            &app,
+            "PUT",
+            "/api/wifi/country",
+            Some(json!({"country": "Mars"})),
             true,
         )
         .await;

@@ -25,6 +25,8 @@ pub const USB_IFACE: &str = "usb0";
 const CP_DELETE_NEW_CONNECTIONS: u32 = 0x02;
 const CP_DISCONNECT_NEW_DEVICES: u32 = 0x04;
 
+/// Usable from here up: below it, a device is unmanaged or blocked.
+const NM_DEVICE_STATE_DISCONNECTED: u32 = 30;
 const NM_DEVICE_STATE_ACTIVATED: u32 = 100;
 
 type Settings = HashMap<String, HashMap<String, OwnedValue>>;
@@ -55,6 +57,8 @@ trait NmCore {
     ) -> zbus::Result<OwnedObjectPath>;
     fn deactivate_connection(&self, active_connection: &ObjectPath<'_>) -> zbus::Result<()>;
     fn check_connectivity(&self) -> zbus::Result<u32>;
+    #[zbus(property)]
+    fn wireless_enabled(&self) -> zbus::Result<bool>;
     #[zbus(property)]
     fn checkpoints(&self) -> zbus::Result<Vec<OwnedObjectPath>>;
     #[zbus(property)]
@@ -898,6 +902,25 @@ pub async fn refresh_uplinks() -> Result<usize> {
     Ok(nudged)
 }
 
+/// NetworkManager's Wi-Fi switch.
+pub async fn wifi_enabled() -> Result<bool> {
+    let conn = system().await?;
+    Ok(NmCoreProxy::new(&conn).await?.wireless_enabled().await?)
+}
+
+/// A radio that was just unblocked takes a few seconds before it can be used.
+async fn wait_usable(dev: &NmDeviceProxy<'_>) -> Result<()> {
+    for _ in 0..30 {
+        if dev.state().await.unwrap_or(0) >= NM_DEVICE_STATE_DISCONNECTED {
+            return Ok(());
+        }
+        tokio::time::sleep(Duration::from_millis(500)).await;
+    }
+    Err(anyhow!(
+        "The Sidecar's Wi-Fi isn't ready. Try again in a moment, or restart the Sidecar"
+    ))
+}
+
 /// The first Wi-Fi device's interface name.
 async fn wifi_iface(conn: &Connection) -> Result<String> {
     let nm = NmCoreProxy::new(conn).await?;
@@ -951,6 +974,8 @@ pub async fn rescue_hotspot_set(on: bool, ssid: &str, psk: &str) -> Result<()> {
             .await;
     }
     let iface = wifi_iface(&conn).await?;
+    let dev = device_by_iface(&conn, &iface).await?;
+    wait_usable(&dev).await?;
     let mut connection: HashMap<&str, Value> = HashMap::new();
     connection.insert("id", Value::from(RESCUE_ID));
     connection.insert("type", Value::from("802-11-wireless"));
@@ -984,13 +1009,23 @@ pub async fn rescue_hotspot_set(on: bool, ssid: &str, psk: &str) -> Result<()> {
         .await?
         .add_connection(settings)
         .await
-        .map_err(|e| anyhow!("NetworkManager refused the rescue hotspot: {e}"))?;
-    let dev = device_by_iface(&conn, &iface).await?;
+        .map_err(|e| plain("the rescue hotspot's profile", e, HOTSPOT_FAILED))?;
     let root = ObjectPath::try_from("/")?;
     nm.activate_connection(&path.as_ref(), dev.inner().path(), &root)
         .await
-        .map_err(|e| anyhow!("could not start the rescue hotspot: {e}"))?;
+        .map_err(|e| plain("starting the rescue hotspot", e, HOTSPOT_FAILED))?;
     Ok(())
+}
+
+const HOTSPOT_FAILED: &str =
+    "The rescue hotspot couldn't start. Try again in a moment, or restart the Sidecar";
+const TETHER_FAILED: &str =
+    "The phone didn't share its internet. Turn on Bluetooth tethering on the phone";
+
+/// Logs what NetworkManager said and gives the owner a message they can act on.
+fn plain(what: &str, e: zbus::Error, message: &'static str) -> anyhow::Error {
+    tracing::warn!("{what}: {e}");
+    anyhow!(message)
 }
 
 fn bt_id(address: &str) -> String {
@@ -1053,23 +1088,19 @@ pub async fn bt_pan_set(address: Option<&str>) -> Result<()> {
                 .await?
                 .add_connection(settings)
                 .await
-                .map_err(|e| anyhow!("NetworkManager refused the Bluetooth profile: {e}"))?
+                .map_err(|e| plain("the Bluetooth internet profile", e, TETHER_FAILED))?
         }
     };
     let root = ObjectPath::try_from("/")?;
     let ac = nm
         .activate_connection(&path.as_ref(), &root, &root)
         .await
-        .map_err(|e| anyhow!("the phone didn't share its internet: {e}"))?;
+        .map_err(|e| plain("Bluetooth tethering", e, TETHER_FAILED))?;
     let ac = NmActiveProxy::builder(&conn).path(ac)?.build().await?;
     for _ in 0..80 {
         match ac.state().await {
             Ok(2) => return Ok(()),
-            Ok(4) | Err(_) => {
-                return Err(anyhow!(
-                    "the phone didn't share its internet. Turn on Bluetooth tethering on the phone."
-                ))
-            }
+            Ok(4) | Err(_) => return Err(anyhow!(TETHER_FAILED)),
             _ => tokio::time::sleep(Duration::from_millis(250)).await,
         }
     }
