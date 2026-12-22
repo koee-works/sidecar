@@ -118,7 +118,8 @@ You're in. Next time, plug Sidecar in, wait for the steady green light, and open
 ## Next steps
 
 - **Get Sidecar online:** on **Network**, join a Wi-Fi network. Sidecar uses its own connection;
-  the computer you're plugged into keeps its own.
+  the computer you're plugged into keeps its own. If the Wi-Fi list is empty, see
+  [Known problems](troubleshooting.md#known-problems).
 - **Reach your home services:** on **Network**, sign Sidecar in to Tailscale (or another VPN).
 - **Install it as an app:** once Sidecar's certificate is trusted, the browser's **Install**
   button gives Sidecar its own window and taskbar icon.
@@ -172,7 +173,9 @@ powered USB hub or a USB-C splitter with its own power.
 
 ## When something goes wrong
 
-Most of this table is also on the SIDECAR drive as **Help.html**, which opens without a network.
+These are the most common first-time problems. The [troubleshooting guide](troubleshooting.md) covers
+the rest: startup, sign-in, Wi-Fi, VPNs and recovery. Most of this table is also on the SIDECAR drive
+as **Help.html**, which opens without a network.
 
 | What you see | What to try |
 | :-- | :-- |

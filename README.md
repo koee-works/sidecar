@@ -18,6 +18,7 @@ AI will be an optional add-on module, never part of the core.
 ## Start here
 
 - [Getting started](docs/getting-started.md): from writing the card to signing in for the first time
+- [Troubleshooting](docs/troubleshooting.md): startup problems, connection, sign-in, network and recovery
 - [The Sidecar image](docs/image.md): what's in it and what happens at first boot
 - [Set up the Pi and test from Windows](docs/pi-setup.md) (install onto plain Raspberry Pi OS)
 - [Security model](docs/security.md)
