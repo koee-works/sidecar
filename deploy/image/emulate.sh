@@ -36,6 +36,15 @@ prepare_emulator() {
   # The Bluetooth node claims the only serial port QEMU offers.
   fdtput -r "$d/bcm2710-rpi-3-b.dtb" /soc/serial@7e201000/bluetooth
   fdtput -t s "$d/bcm2710-rpi-3-b.dtb" / model "Raspberry Pi 4 Model B Rev 1.5"
+  # The Pi 3 reads its card with bcm2835-sdhost, whose driver crashed under QEMU and may have
+  # corrupted the card. Move the card to the other controller, and its driver to the one a Pi 4
+  # uses (sdhci-iproc). The Wi-Fi chip that sits there isn't emulated anyway.
+  local node
+  for node in mmc@7e202000 mmcnr@7e300000; do
+    fdtput -t s "$d/bcm2710-rpi-3-b.dtb" "/soc/$node" status disabled
+  done
+  fdtput -t s "$d/bcm2710-rpi-3-b.dtb" "/soc/mmc@7e300000" compatible brcm,bcm2835-sdhci
+  fdtput -t s "$d/bcm2710-rpi-3-b.dtb" "/soc/mmc@7e300000" status okay
 }
 
 # mount_root DIR: DIR/disk.img's system partition on DIR/root
@@ -54,26 +63,7 @@ stop_emulator() {
 
 # boot DIR LOG LIMIT PATTERN: runs the Pi until PATTERN shows up on its console, then stops it.
 # DIR/usb.img, if there is one, is a USB stick in it. EMULATE_NET=1 gives it internet (wired).
-#
-# Now and then Linux's driver for the emulated Pi 3's SD card crashes (bcm2835_finish_data). A
-# Pi 4 has another controller and driver, so that says nothing about the image: the same start
-# is tried again, from the card as it was. Any other crash counts.
 boot() {
-  local try
-  cp --sparse=always "$1/disk.img" "$1/before.img"
-  for try in 1 2 3; do
-    if boot_once "$@"; then rm -f "$1/before.img"; return 0; fi
-    grep -aq 'pc : bcm2835_finish_data' "$2" || break
-    [[ $try -lt 3 ]] || break
-    echo "emulate: the emulated SD card's driver crashed; trying this start again"
-    mv "$2" "$2.crash$try"
-    cp --sparse=always "$1/before.img" "$1/disk.img"
-  done
-  rm -f "$1/before.img"
-  return 1
-}
-
-boot_once() {
   # Read again for every start: the first one grows the system partition to fill the card
   # ("resize"), gives the card a new ID, and writes both down there.
   local args
@@ -92,7 +82,6 @@ boot_once() {
   QEMU=$!
   local end=$((SECONDS + $3)) ok=1
   while (( SECONDS < end )) && kill -0 "$QEMU" 2>/dev/null; do
-    if grep -aq 'pc : bcm2835_finish_data' "$2" 2>/dev/null; then break; fi
     if grep -aqE "$4" "$2" 2>/dev/null; then ok=0; break; fi
     sleep 1
   done
