@@ -18,6 +18,7 @@ die() { echo "build-bundle: $*" >&2; exit 1; }
 
 W="$(mktemp -d)"
 cleanup() {
+  cd /   # out of the image, or it can't be unmounted
   mountpoint -q "$W/root" && umount "$W/root"
   rm -rf "$W"
 }

@@ -73,7 +73,7 @@ expect_version() {
   grep -q tester "$W/root/etc/authelia/users.yml" || { echo "update-test: the account is gone" >&2; ok=0; }
   [[ ! -e "$W/root/var/lib/sidecar-update/trial.json" && ! -e "$W/root/var/lib/sidecar-update/backup" ]] \
     || { echo "update-test: the update isn't finished" >&2; ok=0; }
-  cat "$W/root/var/lib/sidecar-update/status.json"
+  cat "$W/root/var/lib/sidecar-update/status.json"; echo
   umount "$W/root"
   [[ $ok -eq 1 ]]
 }
