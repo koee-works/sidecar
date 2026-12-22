@@ -180,7 +180,7 @@ as **Help.html**, which opens without a network.
 | :-- | :-- |
 | No lights at all | The cable is in the wrong port or the computer's port gives no power. Use the Pi's USB-C port and another port on the computer. |
 | Red light flashing, or Sidecar keeps restarting | Not enough power. Use a USB-C port on the computer, a shorter cable, or power the Pi from its own supply through a powered hub. |
-| Green light keeps pulsing after five minutes | The v0.3.0 and v0.4.0 images always get stuck here and need v0.4.1 or later: see [Known problems](troubleshooting.md#known-problems). With another version, the card may be badly written. Write it again, and let Imager verify it. |
+| Green light keeps pulsing after five minutes | The card may be badly written. Write it again, and let Imager verify it. |
 | No SIDECAR drive and no new network adapter | The cable only carries power. Try another cable. |
 | SIDECAR drive, but no network adapter, or an adapter with a yellow warning icon | Shut Sidecar down and set `usb=rndis` in `sidecar-usb.txt` ([the USB mode switch](#the-usb-mode-switch)). On a work computer, USB network adapters may be blocked by policy. |
 | http://10.12.194.1/ doesn't load | Pause any VPN on the computer, or allow it to reach local networks. Unplug any other Pi or USB network gadget. |

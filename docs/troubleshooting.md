@@ -27,7 +27,7 @@ Check these first. They're limits of the current version, not something you did.
   Waiting, plugging in again or writing the same image again doesn't help. The fix is planned for
   v0.4.1: when it's on the [releases page](https://github.com/koee-works/sidecar/releases), write
   that image to the card.
-- **Wi-Fi is off on the flashed image** (v0.3.0 and v0.4.0). The Wi-Fi list on **Network** stays
+- **Wi-Fi is off on the flashed image** (v0.3.0 to v0.4.1). The Wi-Fi list on **Network** stays
   empty and the rescue hotspot can't start, because the image starts with the Wi-Fi radio off
   and Sidecar has no switch for it yet. Use an Ethernet cable for Sidecar's internet. If you
   know Linux, see [Turn Wi-Fi on by hand](#turn-wi-fi-on-by-hand).
@@ -53,6 +53,7 @@ Look at the two small lights on the Pi, next to the USB-C port.
 | Steady red, green never lights | The Pi can't read the card | [Won't start from the card or SSD](#wont-start-from-the-card-or-ssd) |
 | Green repeats a counted pattern, such as 4 or 7 short flashes, then a pause | The Pi found a fault before Linux started | [Flash codes](#flash-codes) |
 | Green pulses slowly (1 s on, 1 s off) | Starting up | Wait five minutes, then [Stuck starting](#stuck-starting-the-slow-pulse-never-ends) |
+| Green blinks fast and evenly, 5 times a second (v0.4.1 and later) | The first start failed | [The first start failed](#the-first-start-failed-the-fast-blink) |
 | Green double blink: two quick blinks, a pause, repeating | Ready to set up. It keeps blinking until you create the account. | [Open Sidecar](getting-started.md#4-open-sidecar) |
 | Steady green | Ready to sign in | Open http://10.12.194.1/ |
 | Green flashes briefly every 3 s | Asleep | Open the dashboard and choose **Wake up** |
@@ -142,6 +143,16 @@ To see what it's waiting for, connect a screen to the Pi's **HDMI 0** port (the 
 USB-C port) with a micro-HDMI cable before you plug Sidecar in. Startup messages appear there. A
 `sidecar login:` prompt means Linux started normally; the image has no Linux password, so you
 can't sign in at it.
+
+### The first start failed: the fast blink
+
+From v0.4.1, Sidecar blinks fast when its first start fails, and leaves a log on the card.
+
+1. Unplug Sidecar, wait ten seconds, and plug it in again. It retries the first start.
+2. If it still blinks fast, put the card in a computer and open `sidecar-problem.txt` on the
+   **bootfs** drive. It says what went wrong.
+3. [Report it](#report-a-problem) and attach that file.
+4. Write the card again. Nothing is lost: you hadn't set up an account yet.
 
 ## USB connection
 
@@ -481,6 +492,7 @@ and turn on **Also open the dashboard on Wi-Fi and other networks** under **Netw
 - the computer, its operating system and the browser,
 - what the lights did, and how long you waited,
 - the exact message, or a photo of the screen,
+- `sidecar-problem.txt` from the card's **bootfs** drive, if it's there,
 - what you already tried from this page.
 
 **Never post** your password, recovery key, rescue hotspot password or VPN files. Logs can contain
