@@ -1,5 +1,5 @@
 //! The programs the manager runs. Every call names a fixed program and passes arguments one by
-//! one (no shell), built from the catalog, never from the client's text.
+//! one (no shell), built from a checked manifest, never from the client's text.
 
 use std::path::Path;
 use std::process::Stdio;
@@ -66,6 +66,15 @@ pub async fn chown(path: &Path, owner: &str) -> Result<()> {
 pub fn memory_limits() -> bool {
     std::fs::read_to_string("/sys/fs/cgroup/cgroup.controllers")
         .is_ok_and(|s| s.split_whitespace().any(|c| c == "memory"))
+}
+
+/// This computer's processor, as container images name it.
+pub fn container_arch() -> &'static str {
+    match std::env::consts::ARCH {
+        "aarch64" => "arm64",
+        "x86_64" => "amd64",
+        other => other,
+    }
 }
 
 /// Free space where `dir` lives, in bytes.

@@ -1,4 +1,4 @@
-// The Add-ons page (install, settings, remove) and the page that shows one add-on.
+// The Add-ons page (install, from a file too, settings, remove) and the page that shows one.
 
 import { addons, hideFrames, isInstalled, showFrame } from "../addons.js";
 import { $, api, errorBox, h, icon, skeleton, toast } from "../core.js";
@@ -24,6 +24,8 @@ function badge(a) {
   return h("span", { class: `sc-badge ${kind ? `sc-badge--${kind}` : ""}` }, text);
 }
 
+const notReviewed = () => h("span", { class: "sc-badge sc-badge--warn" }, "Not reviewed");
+
 /** Runs a change, then shows the new state. */
 async function change(button, fn) {
   button.disabled = true;
@@ -39,7 +41,8 @@ function facts(a) {
       a.folders.length ? a.folders.map((f, i) => [i ? ", " : "", isInstalled(a) ? h("a", { href: filesLink(a, f) }, `its ${f} folder`) : `its ${f} folder`]).flat() : "it", "."),
     h("dt", {}, "Memory"), h("dd", {}, `Up to ${a.memory_mb} MB${addons.memoryLimits ? "" : " (not enforced on this Sidecar)"}`),
     a.state === "available" ? [h("dt", {}, "Download"), h("dd", {}, `${a.download_mb} MB, needs internet once`)] : null,
-    h("dt", {}, "Version"), h("dd", {}, a.version, a.website ? [" · ", h("a", { href: a.website, target: "_blank", rel: "noopener noreferrer" }, "Website")] : null));
+    h("dt", {}, "Version"), h("dd", {}, a.version, a.website ? [" · ", h("a", { href: a.website, target: "_blank", rel: "noopener noreferrer" }, "Website")] : null),
+    a.from_file ? [h("dt", {}, "Program"), h("dd", {}, h("code", { title: a.image }, a.image.split("@")[0]))] : null);
 }
 
 function options(a) {
@@ -67,12 +70,14 @@ function removal(a, redraw) {
     removing.delete(a.id);
     toast(done);
   });
+  const removed = a.state === "available"; // only its data is left
   const what = a.folders.length ? `everything in its ${a.folders.join(" and ")} folder` : "everything it stored";
   box.append(h("div", {},
-    h("p", {}, `Remove ${a.name}? Its data can stay on the Sidecar, encrypted, for if you install it again. Erasing it also erases ${what}, for good.`),
+    h("p", {}, removed ? `Erase ${a.name}'s data? That includes ${what}, for good.`
+      : `Remove ${a.name}? Its data can stay on the Sidecar, encrypted, for if you install it again. Erasing it also erases ${what}, for good.`),
     h("div", { class: "row" },
-      h("button", { type: "button", class: "ghost", onclick: go(false, `${a.name} removed. Its data is still here.`) }, "Remove, keep data"),
-      h("button", { type: "button", class: "danger", onclick: go(true, `${a.name} and its data are gone.`) }, "Remove and erase data"),
+      removed ? null : h("button", { type: "button", class: "ghost", onclick: go(false, `${a.name} removed. Its data is still here.`) }, "Remove, keep data"),
+      h("button", { type: "button", class: "danger", onclick: go(true, `${a.name} and its data are gone.`) }, removed ? "Erase data" : "Remove and erase data"),
       h("button", { type: "button", class: "ghost", onclick: () => { removing.delete(a.id); redraw(); } }, "Cancel"))));
   return box;
 }
@@ -84,7 +89,7 @@ function card(a, redraw) {
     icon("download"), a.state === "failed" ? "Try again" : "Install");
   const inUse = a.state === "running" || a.state === "starting" || a.state === "stopped" || a.state === "failed";
   return h("section", { class: "card", "aria-labelledby": `addon-${a.id}` },
-    h("div", { class: "card-head" }, h("h2", { id: `addon-${a.id}` }, icon(a.icon), a.name), badge(a)),
+    h("div", { class: "card-head" }, h("h2", { id: `addon-${a.id}` }, icon(a.icon), a.name), h("div", { class: "row" }, a.from_file ? notReviewed() : null, badge(a))),
     h("p", { class: "muted" }, `${a.summary}.`),
     a.error ? h("div", { class: "sc-callout sc-callout--bad", role: "alert" }, icon("triangle-alert"), h("span", {}, a.error)) : null,
     a.has_kept_data && a.state === "available" ? h("p", { class: "muted" }, "Its data from before is still here and comes back when you install it.") : null,
@@ -94,19 +99,84 @@ function card(a, redraw) {
       a.state === "running" ? h("a", { class: "button", href: `#/addon/${a.id}` }, `Open ${a.name}`) : null,
       a.state === "available" || a.state === "failed" ? install() : null,
       a.state === "running" ? a.folders.map((f) => h("a", { class: "button ghost", href: filesLink(a, f) }, icon("folder"), addLabel(a, f))) : null,
-      inUse || a.has_kept_data ? h("button", { type: "button", class: "danger", disabled: locked, onclick: () => { removing.add(a.id); redraw(); } }, "Remove…") : null));
+      inUse || a.has_kept_data ? h("button", { type: "button", class: "danger", disabled: locked, onclick: () => { removing.add(a.id); redraw(); } }, a.state === "available" ? "Erase its data…" : "Remove…")
+        // From a file, and neither installed nor with data: nothing to ask about.
+        : a.from_file && a.state === "available" ? h("button", { type: "button", class: "danger", disabled: locked, onclick: (ev) => change(ev.currentTarget, () => api("DELETE", `/api/addons/${a.id}`)) }, "Remove") : null));
+}
+
+const MAX_FILE = 16 * 1024; // the server's limit too
+
+const REACH = {
+  none: "",
+  internet: " It can also send that anywhere on the internet.",
+  home: " It can also send that anywhere on the internet, and reach the devices on your home network.",
+};
+
+/** What the add-on in a file asks for, and the button that installs it. */
+function review(file, { addon: a, before }, close) {
+  const problem = h("div", { role: "alert" });
+  const go = h("button", { type: "button", onclick: async () => {
+    go.disabled = true;
+    problem.replaceChildren();
+    try {
+      await api("POST", "/api/addon-file/install", { file });
+      close();
+      await addons.refresh();
+    } catch (e) {
+      problem.replaceChildren(errorBox(e));
+      go.disabled = false;
+    }
+  } }, icon("download"), before && before.state !== "available" ? `Update to ${a.version}` : `Install ${a.name}`);
+  const heading = h("h2", { id: "addon-review", tabindex: "-1" }, icon(a.icon), a.name);
+  const changes = before ? [
+    before.state === "available" ? `${before.name} was here before, and its data still is: this add-on will be able to read it.`
+      : `This replaces ${before.name} ${before.version}. It keeps the settings, and can read all the data ${before.name} has.`,
+    before.network !== a.network ? " What it can reach on the network changes too; see below." : "",
+  ].join("") : "";
+  const el = h("section", { class: "card", "aria-labelledby": "addon-review" },
+    h("div", { class: "card-head" }, heading, notReviewed()),
+    h("p", { class: "muted" }, a.summary),
+    h("div", { class: "sc-callout sc-callout--warn addon-note" }, icon("triangle-alert"),
+      h("span", {}, `Nobody has checked this add-on for Sidecar. Install it only if you made it or trust whoever did. It can't open your notes, files or passwords, but it can do what it likes with anything you put in it.${REACH[a.network]}`)),
+    changes ? h("div", { class: "sc-callout sc-callout--info addon-note" }, icon("info"), h("span", {}, changes)) : null,
+    facts(a), problem,
+    h("div", { class: "row addon-actions" }, go, h("button", { type: "button", class: "ghost", onclick: close }, "Cancel")));
+  return { el, heading };
 }
 
 export function renderAddons(main) {
   const notes = h("div", {});
+  // Outside the list, which redraws while something installs.
+  const fromFile = h("div", { class: "addon-from-file" });
+  const close = () => { fromFile.replaceChildren(); pick.focus(); };
+  const input = h("input", { type: "file", accept: ".toml", hidden: true, onchange: async () => {
+    const [f] = input.files;
+    input.value = "";
+    if (!f) return;
+    pick.disabled = true;
+    try {
+      if (f.size > MAX_FILE) throw new Error("That file is too big to be an add-on. Add-on files are small text files, usually called addon.toml.");
+      const text = await f.text();
+      const { el, heading } = review(text, await api("POST", "/api/addon-file/review", { file: text }), close);
+      fromFile.replaceChildren(el);
+      heading.focus();
+    } catch (e) {
+      fromFile.replaceChildren(h("div", { class: "sc-callout sc-callout--bad", role: "alert" }, icon("triangle-alert"),
+        h("span", {}, h("strong", {}, f.name), `: ${e.message}`)));
+    }
+    pick.disabled = vault.state !== "unlocked";
+  } });
+  const pick = h("button", { type: "button", class: "ghost", onclick: () => input.click() }, icon("upload"), "Install from a file");
   const box = h("div", { class: "sections" }, h("section", { class: "card" }, skeleton(4)));
   main.append(h("div", { class: "page" },
     h("div", { class: "page-head" }, h("div", {}, h("h1", {}, "Add-ons"),
-      h("p", { class: "muted" }, "Optional apps that run on your Sidecar, each shut off from your notes, files and passwords."))),
-    notes, box));
+      h("p", { class: "muted" }, "Optional apps that run on your Sidecar, each shut off from your notes, files and passwords.")), pick, input),
+    notes, fromFile, box));
 
   let shown = "";
   function draw() {
+    pick.disabled = vault.state !== "unlocked" || !addons.available;
+    if (vault.state !== "unlocked") fromFile.replaceChildren();
     if (addons.available === null) return;
     // Redraw only on a change, so an open menu or the keyboard's place survives.
     const now = JSON.stringify([addons.list, addons.available, addons.memoryLimits, vault.state, [...removing]]);
@@ -168,7 +238,7 @@ export function renderAddon(main, id) {
     if (closed) return;
     main.replaceChildren(h("div", { class: "addon-bar" },
       h("h1", {}, icon(a.icon), a.name),
-      h("div", { class: "row" },
+      h("div", { class: "row" }, a.from_file ? notReviewed() : null,
         a.folders.map((f) => h("a", { class: "button ghost small", href: filesLink(a, f) }, icon("folder"), addLabel(a, f))),
         h("a", { class: "button ghost small", href: a.url, target: "_blank", rel: "noopener noreferrer" }, icon("external-link"), "Open in a tab"))));
     showFrame(a);

@@ -1789,7 +1789,14 @@ mod tests {
             "\"la la\""
         );
 
-        // Nothing outside the folder can be named, and only catalog folders exist.
+        // An add-on from a file has the folders the manager made for it.
+        std::fs::create_dir_all(tmp.path().join("addons/mine/folders/Photos")).unwrap();
+        let (s, _) = send(&app, "GET", "/api/addons/mine/folders/Photos", None, false).await;
+        assert_eq!(s, StatusCode::OK);
+        let (s, _) = send(&app, "GET", "/api/addons/mine/folders/Music", None, false).await;
+        assert_eq!(s, StatusCode::NOT_FOUND);
+
+        // Nothing outside the folder can be named, and nothing else is a folder.
         for uri in [
             format!("{base}?path=.."),
             format!("{base}?path=../../app"),
@@ -1810,6 +1817,23 @@ mod tests {
         let (_, _) = send(&app, "POST", "/api/vault/lock", None, true).await;
         let (s, _) = send(&app, "GET", base, None, false).await;
         assert_eq!(s, StatusCode::LOCKED);
+    }
+
+    #[tokio::test]
+    async fn addon_files_need_the_vault_and_a_sensible_size() {
+        let (_t, app) = app(true);
+        for uri in ["/api/addon-file/review", "/api/addon-file/install"] {
+            let file = |n: usize| Some(json!({ "file": "x".repeat(n) }));
+            let (s, _) = send(&app, "POST", uri, file(9), false).await;
+            assert_eq!(s, StatusCode::FORBIDDEN, "only from Sidecar's own pages");
+            let (s, _) = send(&app, "POST", uri, file(9), true).await;
+            assert_eq!(s, StatusCode::LOCKED);
+        }
+        let body = json!({ "passphrase": "correct horse battery" });
+        send(&app, "POST", "/api/vault/setup", Some(body), true).await;
+        let big = json!({ "file": "x".repeat(20_000) });
+        let (s, _) = send(&app, "POST", "/api/addon-file/review", Some(big), true).await;
+        assert_eq!(s, StatusCode::PAYLOAD_TOO_LARGE);
     }
 
     /// The manager hears about every unlock and lock.

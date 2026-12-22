@@ -21,6 +21,18 @@ pub const STATE_DIR: &str = "/var/lib/sidecar-addons";
 /// Manifests of the reviewed add-ons, built in: they are as trustworthy as Sidecar itself.
 pub const CATALOG: &[&str] = &[include_str!("../../../deploy/addons/music/addon.toml")];
 
+/// Icons the dashboard has.
+const ICONS: &str = include_str!("../../../design/icons.json");
+
+/// The icon to show: a file can name one this Sidecar doesn't have.
+pub fn icon_or_default(name: &str) -> &str {
+    if ICONS.contains(&format!("\"{name}\"")) {
+        name
+    } else {
+        "blocks"
+    }
+}
+
 /// The built-in catalog, parsed. A test keeps every entry valid.
 pub fn catalog() -> Vec<manifest::Manifest> {
     CATALOG
@@ -55,6 +67,13 @@ mod tests {
         ids.dedup();
         assert_eq!(ids.len(), all.len());
         assert_eq!(all[0].id, "music");
+    }
+
+    #[test]
+    fn unknown_icons_get_a_default() {
+        assert_eq!(icon_or_default("music"), "music");
+        assert_eq!(icon_or_default("no-such-icon"), "blocks");
+        assert!(ICONS.contains("\"blocks\""));
     }
 
     #[test]

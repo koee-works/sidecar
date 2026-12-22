@@ -61,7 +61,12 @@ in. `/etc/sidecar/keep-linux-users` opts out.
 - Add-ons share the Pi's kernel. A kernel bug could let one out of its container; the add-on's
   own account and firewall rules still apply then, but root on the Pi would not be stopped.
 - `sidecar-addons` runs as root and starts programs, so it is a larger target than the helper.
-  Only the web app can talk to it, and only to name something in the built-in catalog.
+  Only the web app can talk to it, and only to name an add-on or hand over an add-on file,
+  whose every field is checked and which can't ask for commands, paths or container options.
+- Add-ons from a file aren't reviewed. The box holds them to what the page said, but one with
+  network access can send away anything its owner puts in it, one without can still use a link
+  the owner clicks or another browser trick to call out from the owner's computer, and one can
+  fill the card with data.
 - The data key sits in the web app's memory while unlocked. Root on the Pi can read it.
 - No export or backup yet.
 - Captive portal sign-in: anything typed on a hotel's sign-in page goes to that hotel (as

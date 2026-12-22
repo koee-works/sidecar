@@ -10,10 +10,10 @@ An add-on is someone else's program, so Sidecar treats it like a guest:
 | :-- | :-- |
 | Where does it run? | In a container (rootless Podman) under a Linux account of its own, without privileges, with a read-only program and limits on memory and processes |
 | What does it see? | Its own data, and read-only the folders the owner fills for it on the Files page. Never notes, files, passwords or other add-ons |
-| What can it reach? | Only what its manifest says: nothing, the internet, or the internet and the home network. Never the Sidecar's own services |
+| What can it reach? | Only what its manifest says: nothing, the internet, or the internet and the home network. Never the Sidecar's own services. With "nothing", its page can't load from or send to other sites through the browser either |
 | How does its page open? | At its own address, `https://<id>.apps.<domain>/`, behind the same sign-in. The dashboard shows it in a sandboxed frame. It never receives the sign-in cookie |
 | What if the card is stolen? | Its data is encrypted with a key made from the vault's. Locking the vault stops it and closes its folder |
-| Who can add one? | Only the catalog in this repository (`deploy/addons/`), reviewed like the rest of the code. Each image is pinned to an exact build |
+| Who can add one? | The Sidecar's owner. The catalog in this repository (`deploy/addons/`) is reviewed like the rest of the code. Anything else installs [from a file](#install-from-a-file) and is marked **Not reviewed**. Either way the image is pinned to an exact build |
 
 ## Pieces
 
@@ -26,8 +26,9 @@ browser ─▶ Caddy ─ sidecar.<domain> ──▶ sidecar-web ── /run/side
 `sidecar-addons` (crate `crates/sidecar-addons`) is the manager. It is separate from
 `sidecar-helper` because it has to run programs (Podman, `useradd`, `nft`), which the helper
 never does. It takes a closed list of actions, one JSON line each: `list`, `unlock {key}`,
-`lock`, `install {id}`, `remove {id, delete_data}` and `set_options {id, settings,
-keep_running}`. Callers name an add-on from the catalog, never an image, path or command.
+`lock`, `install {id}`, `review_file {file}`, `install_file {file}`, `remove {id, delete_data}`
+and `set_options {id, settings, keep_running}`. A file can only ask for what `manifest.rs`
+allows: never a command, a path on the Sidecar or a container option.
 
 What belongs to an add-on:
 
@@ -40,7 +41,8 @@ What belongs to an add-on:
 | Front-door site | `/etc/caddy/addons/<id>.caddy`, rewritten when the manager starts |
 | Firewall | table `inet sidecar_addons`, one chain per account. An add-on doesn't start unless it loaded |
 
-The list of installed add-ons is in `/var/lib/sidecar-addons/state.json`.
+The list of installed add-ons, with the manifests that came from files, is in
+`/var/lib/sidecar-addons/state.json`.
 
 ## The vault and add-on data
 
@@ -66,21 +68,83 @@ Until Sidecar has a publicly trusted certificate, a browser that hasn't installe
 certificate has to accept the warning once for Music's own address. The page says so and
 offers a button for it.
 
+## Install from a file
+
+**Add-ons → Install from a file** takes an `addon.toml`: a small text file that names the
+program and what it needs. The page first shows what it asks for, and nothing is downloaded
+until the owner agrees. The program itself comes from the public registry the file names, so
+installing needs internet once.
+
+- It runs in the same box as a reviewed add-on, with the same limits. The difference is that
+  nobody has checked it, so it keeps a **Not reviewed** badge. What it does with files put in
+  its own folder is up to whoever made it, and with network access it can send them away.
+- **Updating:** install a newer file with the same `id`. The add-on keeps its data and settings
+  and is stopped during the download. If the download fails, the old version runs on. A new
+  version that downloads but doesn't start is not undone: install the older file again.
+- A file can't use the `id` of a catalog add-on, so it can't pass for Music or get at its data.
+  If an add-on by that `id` was removed but its data kept, the page says that the new one will
+  be able to read it.
+- The page of one add-on can't send requests to another add-on or to the dashboard, although
+  they share the sign-in: the front door checks where a request comes from.
+
+## Making an add-on
+
+An add-on is any web app in a container image. To run in Sidecar's box, the image has to:
+
+- have a build for **arm64** (the Pi) on a public registry, such as GitHub's or Docker Hub;
+- start by itself, without extra arguments, and serve plain HTTP on one port above 1023;
+- run as the container's root (Sidecar always starts it that way; it's an ordinary account
+  without privileges outside) and write only to its data folder and `/tmp` (64 MB). Its own
+  files are read-only, and nothing on the data folder can be run as a program;
+- work at the root of its own address, inside a frame.
+
+Then write `addon.toml`:
+
+```toml
+id = "recipes"                  # 2 to 16 of a-z, 0-9 and single dashes. Never changes
+name = "Recipes"
+summary = "Keep recipes and shopping lists"
+icon = "notebook-pen"           # from design/icons.json; anything else shows a default
+version = "1.0"
+website = "https://example.com" # optional
+image = "ghcr.io/you/recipes@sha256:<64 letters and digits>"
+download_mb = 40
+data = "/data"                  # where the program keeps its data
+
+[page]
+port = 8080
+
+[needs]
+network = "none"                # or "internet", or "home" (internet and home network)
+memory_mb = 128
+
+# Optional: folders the owner fills on the Files page. The program can only read them.
+[[folders]]
+name = "Photos"
+path = "/photos"
+```
+
+`docker buildx imagetools inspect ghcr.io/you/recipes:1.0` prints the digest: use the first
+one, which covers every processor. These are all the fields; anything else is refused:
+
+| Field | Meaning |
+| :-- | :-- |
+| `id`, `name`, `summary`, `icon`, `version`, `website` | How it's shown. `icon` is a Lucide name in `design/icons.json` |
+| `image`, `download_mb` | The image with its `@sha256:` digest (the multi-platform index, with arm64) |
+| `data` | Where the program keeps its data |
+| `[page] port` | The port its web page listens on |
+| `[needs] network, memory_mb` | `none`, `internet` or `home`, and the memory limit (32 to 2048) |
+| `[[folders]] name, path` | Up to 4 folders the owner fills from the Files page, read-only for the add-on |
+| `[env]`, `[[settings]]` | Fixed environment, and choices the owner can change. Not for secrets |
+
+Music's [`addon.toml`](../deploy/addons/music/addon.toml) is a complete example. The owner is
+already signed in when a request arrives, with their name in the `Remote-User` header, so use
+that instead of a login page if you can. If the add-on doesn't start, the Sidecar's log says
+why: `journalctl -u sidecar-addon-<id>`.
+
 ## Adding an add-on to the catalog
 
-1. Write `deploy/addons/<id>/addon.toml`. Music's is an example; `manifest.rs` checks every
-   field and refuses unknown ones, so there's no way to ask for more than this list:
-
-   | Field | Meaning |
-   | :-- | :-- |
-   | `id`, `name`, `summary`, `icon`, `version`, `website` | How it's shown. `icon` is a Lucide name in `design/icons.json` |
-   | `image`, `download_mb` | The image with its `@sha256:` digest (the multi-platform index, with arm64) |
-   | `data` | Where the program keeps its data |
-   | `[page] port` | The port its web page listens on |
-   | `[needs] network, memory_mb` | `none`, `internet` or `home`, and the memory limit |
-   | `[[folders]] name, path` | Folders the owner fills, read-only for the add-on |
-   | `[env]`, `[[settings]]` | Fixed environment, and choices the owner can change |
-
+1. Write `deploy/addons/<id>/addon.toml`, as above, and try it from the file first.
 2. Add it to `CATALOG` in `crates/sidecar-addons/src/lib.rs`.
    To update one, change `version` and `image`. A Sidecar that gets the new catalog downloads
    the new build the next time the add-on starts, and keeps the old one while offline.
@@ -97,11 +161,14 @@ cargo run -p sidecar-addons -- --mock --socket /tmp/sidecar/addons.sock &
 
 `--mock` pretends to install and run add-ons, for working on the page. The real thing is tested
 by `deploy/addons/test-addons.sh` in CI: it installs Music on a throwaway machine and checks
-privileges, network, encryption, locking and removal.
+privileges, network, encryption, locking and removal, then installs and updates an add-on from
+a file.
 
 ## Not yet
 
-- A signed catalog that updates without a new Sidecar version, going back to the version before,
-  and installing from a file.
+- A signed catalog that updates without a new Sidecar version, and going back to the version
+  before by itself.
+- Programs inside the add-on file, for installing without internet or from a private registry.
+- A limit on how much of the card an add-on's data may fill.
 - Secret settings (API keys) and write access to a folder, which AI and a calendar will need.
 - Not yet tried on a real Pi: memory use and the speed of encrypted folders.

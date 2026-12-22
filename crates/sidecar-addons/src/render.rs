@@ -99,6 +99,9 @@ pub fn run_args(m: &Manifest, place: &Place, settings: &BTreeMap<String, String>
         "--tmpfs=/tmp:rw,size=64m,nosuid,nodev,noexec",
         "--cap-drop=all",
         "--security-opt=no-new-privileges",
+        // The container's root, whatever the image says: that's the add-on's own account, which
+        // owns its data folder.
+        "--user=0:0",
     ]
     .map(String::from)
     .to_vec();
@@ -196,7 +199,8 @@ pub fn service(m: &Manifest, place: &Place, settings: &BTreeMap<String, String>)
          InaccessiblePaths=-/home -/root\n\
          ProtectClock=yes\n\
          ProtectKernelModules=yes\n",
-        name = m.name.replace('%', "%%"),
+        // A backslash at the end would join the next line.
+        name = m.name.replace('\\', "").replace('%', "%%"),
         home = home.display(),
         runtime = runtime_dir(place.uid),
         container = container(&m.id),
@@ -206,9 +210,24 @@ pub fn service(m: &Manifest, place: &Place, settings: &BTreeMap<String, String>)
 
 /// The add-on's own site: `<id>.apps.<domain>`, behind the same sign-in as the dashboard.
 pub fn caddy_site(m: &Manifest, place: &Place, domain: &str) -> String {
+    // The page's script runs in the owner's browser, which has internet. An add-on without
+    // network may only load from and send to itself there too.
+    let browser = match m.needs.network {
+        Network::None => {
+            "default-src 'self' 'unsafe-inline' 'unsafe-eval' data: blob:; form-action 'self'; "
+        }
+        Network::Internet | Network::Home => "",
+    };
     format!(
         "# Written by sidecar-addons. Changes are lost.\n\
          {id}.apps.{domain} {{\n\
+         \t# Pages of other add-ons share the sign-in: don't let them send anything here.\n\
+         \t@foreign {{\n\
+         \t\theader Origin *\n\
+         \t\tnot header Origin https://{id}.apps.{domain}\n\
+         \t\tnot header Sec-Fetch-Site same-origin\n\
+         \t}}\n\
+         \trespond @foreign \"Refused: this came from another site.\" 403\n\
          \tforward_auth 127.0.0.1:9091 {{\n\
          \t\turi /api/authz/forward-auth\n\
          \t\tcopy_headers Remote-User Remote-Groups Remote-Email Remote-Name\n\
@@ -223,7 +242,7 @@ pub fn caddy_site(m: &Manifest, place: &Place, domain: &str) -> String {
          \t# Only the dashboard may show it in a frame.\n\
          \theader {{\n\
          \t\t-X-Frame-Options\n\
-         \t\t+Content-Security-Policy \"frame-ancestors https://sidecar.{domain}\"\n\
+         \t\t+Content-Security-Policy \"{browser}frame-ancestors https://sidecar.{domain}\"\n\
          \t\tReferrer-Policy no-referrer\n\
          \t\tdefer\n\
          \t}}\n\
@@ -351,6 +370,25 @@ mod tests {
         assert!(site.find("forward_auth").unwrap() < site.find("reverse_proxy").unwrap());
         assert!(site.contains("header_up Cookie \"authelia_session=[^;]*\" \"sidecar=1\""));
         assert_eq!(site.matches('{').count(), site.matches('}').count());
+        assert!(site.contains("\tnot header Origin https://music.apps.10.12.194.1.sslip.io\n"));
+        // No network: not through the browser either.
+        assert!(site.contains("\"default-src 'self'"));
+        let mut online = music();
+        online.needs.network = Network::Internet;
+        assert!(!caddy_site(&online, &place(), "x.example").contains("default-src"));
+    }
+
+    #[test]
+    fn names_cannot_break_out() {
+        let mut m = music();
+        m.name = "A\" } evil { %h \\".into();
+        let unit = service(&m, &place(), &BTreeMap::new());
+        assert!(unit.contains("Description=Sidecar add-on: A\" } evil { %%h \n"));
+        let site = caddy_site(&m, &place(), "x.example");
+        assert!(
+            site.contains("respond \"A  evil  %h  isn't running."),
+            "{site}"
+        );
     }
 
     #[test]

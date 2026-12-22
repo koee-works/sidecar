@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# End-to-end test of the add-on manager with the real Music add-on: install, encryption,
-# firewall, lock, unlock, remove. Needs root on a throwaway machine with systemd, Podman, Caddy
+# End-to-end test of the add-on manager with the real Music add-on (install, encryption,
+# firewall, lock, unlock, remove) and with one from a file (review, install, update). Needs root on a throwaway machine with systemd, Podman, Caddy
 # and nftables (CI, or a virtual machine): it creates accounts and changes /etc/caddy.
 #
 #   sudo ADDONS_TEST=throwaway-machine deploy/addons/test-addons.sh path/to/sidecar-addons
@@ -17,7 +17,7 @@ CADDYFILE="${CADDYFILE:-}"
 step() { echo; echo "== $* ($(date +%T))"; }
 fail() { echo "FAIL: $*" >&2; show; exit 1; }
 show() {
-  journalctl --no-pager -n 40 -u sidecar-addons -u sidecar-addon-music -u sidecar-addon-music-download || true
+  journalctl --no-pager -n 60 -u sidecar-addons -u 'sidecar-addon-*' || true
 }
 ask() {
   python3 - "$SOCK" "$1" <<'PY'
@@ -28,14 +28,15 @@ print(s.makefile().readline().strip())
 PY
 }
 want() { local got; got=$(ask "$1"); [[ "$got" == *"$2"* ]] || fail "asked $1, got $got"; }
-state() {
+state() { # state [ID]
   ask '{"action":"list"}' | python3 -c 'import json,sys
-a = json.load(sys.stdin)["addons"][0]; print(a["state"], a["error"] or "")'
+a = [a for a in json.load(sys.stdin)["addons"] if a["id"] == sys.argv[1]]
+print(a[0]["state"], a[0]["version"], a[0]["error"] or "") if a else print("gone")' "${1:-music}"
 }
-wait_for() { # wait_for STATE SECONDS
+wait_for() { # wait_for STATE SECONDS [ID]
   local now=""
   for ((i = 0; i < $2; i += 2)); do
-    now=$(state)
+    now=$(state "${3:-music}")
     [[ "$now" == "$1"* ]] && return
     [[ "$now" == failed* ]] && fail "$now"
     sleep 2
@@ -151,5 +152,94 @@ want '{"action":"remove","id":"music","delete_data":true}' done
 [[ ! -e "$DATA" ]] || fail "the data is still there"
 ! getent passwd sc-music >/dev/null || fail "Music's account is still there"
 [[ "$(state)" == available* ]] || fail "state is $(state)"
+
+# ---- an add-on from a file: whoami, a tiny page that shows the request it got
+
+manifest() { # manifest VERSION DIGEST NETWORK [ID]
+  cat <<TOML
+id = "${4:-hello}"
+name = "Hello"
+summary = "Shows what Sidecar's front door sends"
+icon = "no-such-icon"
+version = "$1"
+image = "docker.io/traefik/whoami@sha256:$2"
+download_mb = 5
+data = "/data"
+[page]
+port = 8080
+[needs]
+network = "$3"
+memory_mb = 32
+[env]
+WHOAMI_PORT_NUMBER = "8080"
+TOML
+}
+# file ACTION VERSION DIGEST NETWORK [ID]
+file() { python3 -c 'import json,sys; print(json.dumps({"action": sys.argv[1], "file": sys.stdin.read()}))' "$1" < <(manifest "${@:2}"); }
+HELLO=200689790a0a0ea48ca45992e0450bc26ccab5307375b41c84dfc4f2475937ab   # v1.11.0
+OLDER=1699d99cb4b9acc17f74ca670b3d8d0b7ba27c948b3445f0593b58ebece92f04   # v1.10.4
+OTHER=c2c89736959e8830c3db090e2f54500499ceb0460267f91dce494728d7327770   # v1.11.0, only for the other kind of processor
+[[ "$(uname -m)" == x86_64 ]] || OTHER=4f90b33ddca9c4d4f06527070d6e503b16d71016edea036842be2a84e60c91cb
+
+step "A file is read before anything happens, and can't pass for Music"
+want "$(file review_file 1.0 "$HELLO" none)" '"from_file":true'
+[[ "$(state hello)" == gone ]] || fail "reviewing installed it"
+want "$(file install_file 1.0 "$HELLO" none music)" "belongs to one of Sidecar's own"
+want '{"action":"install_file","file":"id = 1"}' "isn't a valid add-on"
+
+step "Install it"
+want "$(file install_file 1.0 "$OLDER" none)" done
+wait_for running 300 hello
+[[ "$(page "")" == 200 ]] || fail "its page answered $(page "")"
+want '{"action":"list"}' '"icon":"blocks"'
+
+step "Updates that can't work leave the version before running"
+want "$(file install_file 1.1 "$(printf '0%.0s' {1..64})" none)" done
+wait_for running 300 hello
+[[ "$(state hello)" == *"1.0 Not updated"* && "$(page "")" == 200 ]] || fail "state is $(state hello)"
+want "$(file install_file 1.1 "$OTHER" none)" done
+wait_for running 300 hello
+[[ "$(state hello)" == *"1.0 Not updated"*"is made for"* ]] || fail "state is $(state hello)"
+
+step "An update replaces the program and what it may reach"
+grep -q "default-src 'self'" /etc/caddy/addons/hello.caddy || fail "its page may call out through the browser"
+want "$(file install_file 2.0 "$HELLO" internet)" done
+wait_for running 300 hello
+[[ "$(state hello)" == "running 2.0 " && "$(page "")" == 200 ]] || fail "state is $(state hello)"
+grep -q "default-src" /etc/caddy/addons/hello.caddy && fail "its site wasn't rewritten"
+nft list chain inet sidecar_addons addon_hello | grep -q 192.168.0.0/16 || fail "its firewall rules weren't rewritten"
+
+if [[ -n "$CADDYFILE" ]]; then
+  step "The front door keeps the sign-in cookie and other add-ons' requests away from it"
+  # Stands in for Authelia: lets everyone in.
+  python3 -c 'import http.server as s
+class H(s.BaseHTTPRequestHandler):
+    def do_GET(self): self.send_response(200); self.send_header("Remote-User", "tester"); self.end_headers()
+    do_POST = do_GET
+    def log_message(self, *a): pass
+s.HTTPServer(("127.0.0.1", 9091), H).serve_forever()' &
+  signin=$!
+  sleep 1
+  site=hello.apps.10.12.194.1.sslip.io
+  door() { curl -sk -m 20 --resolve "$site:443:127.0.0.1" -b "a=1; authelia_session=secret" "$@" "https://$site/"; }
+  got=$(door)
+  [[ "$got" == *"Remote-User: tester"* && "$got" == *"a=1"* ]] || fail "the page got: $got"
+  [[ "$got" != *secret* ]] || fail "the add-on saw the sign-in cookie"
+  status() { door -o /dev/null -w '%{http_code}' -X POST "$@"; }
+  [[ "$(status -H "Origin: https://$site")" == 200 ]] || fail "its own page can't send anything"
+  [[ "$(status -H 'Origin: null' -H 'Sec-Fetch-Site: same-origin')" == 200 ]] || fail "its own forms are refused"
+  [[ "$(status -H 'Origin: https://music.apps.10.12.194.1.sslip.io' -H 'Sec-Fetch-Site: same-site')" == 403 ]] || fail "another add-on's page got through"
+  kill $signin
+fi
+
+step "Remove it, keeping the data: it stays on the list until that's erased"
+want '{"action":"remove","id":"hello","delete_data":false}' done
+[[ "$(state hello)" == available* ]] || fail "state is $(state hello)"
+want "$(file review_file 3.0 "$HELLO" none)" '"has_kept_data":true'
+want '{"action":"install","id":"hello"}' done
+wait_for running 300 hello
+want '{"action":"remove","id":"hello","delete_data":true}' done
+[[ "$(state hello)" == gone && ! -e /var/lib/sidecar-addons/data/hello && ! -e /etc/caddy/addons/hello.caddy ]] || fail "parts of it are left"
+! getent passwd sc-hello >/dev/null || fail "its account is still there"
 
 echo; echo "All add-on checks passed."

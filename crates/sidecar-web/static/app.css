@@ -458,7 +458,10 @@ body.addon-open:has(.statusbar:not(:empty)) #addon-frames { padding-bottom: var(
 .addon-options { display: grid; gap: var(--sc-space-3); margin-top: var(--sc-layout-gap); max-width: 32rem; }
 .addon-actions, .addon-remove { margin-top: var(--sc-layout-gap); }
 .addon-remove p { margin-top: 0; }
-.addon-note { margin-bottom: var(--sc-layout-gap); }
+.addon-note, .addon-from-file:not(:empty) { margin-bottom: var(--sc-layout-gap); }
+.page-head > button { flex: none; }
+@media (max-width: 48rem) { .page-head:has(> button) { flex-wrap: wrap; } .page-head:has(> button) > div { flex-basis: 100%; } }
+#addon-review:focus { outline: none; }
 @media (max-width: 48rem) {
   body.addon-open .shell { grid-template-rows: auto auto minmax(0, 1fr); }
   body.addon-open .sidebar { grid-row: auto; }

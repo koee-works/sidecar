@@ -11,7 +11,7 @@ use hkdf::Hkdf;
 use serde::{Deserialize, Serialize};
 use sha2::Sha256;
 use sidecar_addons::manifest::{Manifest, Network};
-use sidecar_addons::proto::{AddonInfo, Overview, Request, Response, SettingInfo, State};
+use sidecar_addons::proto::{AddonInfo, Overview, Request, Response, Review, SettingInfo, State};
 use sidecar_addons::render::{self, Place, Rule};
 use zeroize::Zeroizing;
 
@@ -26,6 +26,8 @@ const UPDATE_TRIAL: &str = "/var/lib/sidecar-update/trial.json";
 const SPARE_BYTES: u64 = 1_000_000_000;
 /// How long an add-on's page may take to answer after its container started.
 const READY_LIMIT: Duration = Duration::from_secs(180);
+/// Only one manager change at a time touches an add-on.
+const BUSY: &str = "it's still installing or starting. Try again in a moment";
 
 /// One installed add-on, as saved.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -47,6 +49,9 @@ struct Saved {
     /// Removed add-ons whose data was kept, with their slot (it decides who owns the data).
     #[serde(default)]
     kept: BTreeMap<String, u32>,
+    /// Add-ons from a file, kept for as long as they're installed or their data is here.
+    #[serde(default)]
+    from_file: BTreeMap<String, Manifest>,
 }
 
 impl Saved {
@@ -67,6 +72,8 @@ enum Progress {
     Installing,
     Starting,
     Failed(String),
+    /// An update from a file didn't happen; the version before still runs.
+    NotUpdated(String),
 }
 
 type MasterKey = Zeroizing<[u8; 32]>;
@@ -85,6 +92,7 @@ pub struct Manager {
 /// How an add-on looks to the dashboard.
 pub fn describe(
     m: &Manifest,
+    from_file: bool,
     installed: Option<&Installed>,
     state: State,
     error: Option<String>,
@@ -92,10 +100,12 @@ pub fn describe(
 ) -> AddonInfo {
     AddonInfo {
         id: m.id.clone(),
+        from_file,
         name: m.name.clone(),
         summary: m.summary.clone(),
-        icon: m.icon.clone(),
+        icon: sidecar_addons::icon_or_default(&m.icon).into(),
         version: m.version.clone(),
+        image: m.image.clone(),
         website: m.website.clone(),
         download_mb: m.download_mb,
         memory_mb: m.needs.memory_mb,
@@ -132,6 +142,11 @@ fn folder_key(master: &[u8; 32], id: &str) -> Zeroizing<[u8; fscrypt::KEY_LEN]> 
         )
         .expect("64 bytes is a valid length");
     out
+}
+
+/// Runs Podman for the add-on, apart from the add-on itself.
+fn download_unit(id: &str) -> String {
+    format!("sidecar-addon-{id}-download")
 }
 
 fn parse_key(hex: &str) -> Option<MasterKey> {
@@ -193,6 +208,11 @@ impl Manager {
             },
             Request::Lock => self.lock().await,
             Request::Install { id } => self.install(&id),
+            Request::ReviewFile { file } => match self.review(&file) {
+                Ok(r) => return Response::Review(Box::new(r)),
+                Err(e) => Err(e),
+            },
+            Request::InstallFile { file } => self.install_file(&file),
             Request::Remove { id, delete_data } => self.remove(&id, delete_data).await,
             Request::SetOptions {
                 id,
@@ -211,9 +231,29 @@ impl Manager {
         }
     }
 
-    fn manifest(&self, id: &str) -> Result<&Manifest> {
+    fn in_catalog(&self, id: &str) -> bool {
+        self.catalog.iter().any(|m| m.id == id)
+    }
+
+    /// The catalog, then what came from files. If a newer Sidecar brings an add-on by a name
+    /// that a file already took, the owner's own stays until it's removed with its data.
+    fn manifests(&self) -> Vec<Manifest> {
+        let own = self.saved.lock().unwrap().from_file.clone();
         self.catalog
             .iter()
+            .filter(|m| !own.contains_key(&m.id))
+            .cloned()
+            .chain(own.values().cloned())
+            .collect()
+    }
+
+    fn is_from_file(&self, id: &str) -> bool {
+        self.saved.lock().unwrap().from_file.contains_key(id)
+    }
+
+    fn manifest(&self, id: &str) -> Result<Manifest> {
+        self.manifests()
+            .into_iter()
             .find(|m| m.id == id)
             .context("there's no add-on by that name")
     }
@@ -247,12 +287,20 @@ impl Manager {
         let saved = self.saved.lock().unwrap().clone();
         let progress = self.progress.lock().unwrap().clone();
         let mut addons = Vec::new();
-        for m in &self.catalog {
+        for m in &self.manifests() {
             let installed = saved.installed.get(&m.id);
-            let (state, error) = match (progress.get(&m.id), installed) {
+            let mut notice = None;
+            let doing = match progress.get(&m.id) {
+                Some(Progress::NotUpdated(e)) => {
+                    notice = Some(e.clone());
+                    None
+                }
+                p => p,
+            };
+            let (state, error) = match (doing, installed) {
                 (Some(Progress::Installing), _) => (State::Installing, None),
                 (Some(Progress::Failed(e)), _) => (State::Failed, Some(e.clone())),
-                (Some(Progress::Starting), _) => (State::Starting, None),
+                (Some(Progress::Starting | Progress::NotUpdated(_)), _) => (State::Starting, None),
                 (None, None) => (State::Available, None),
                 (None, Some(i)) => {
                     if system::answers(self.place(m, i.slot).port()).await {
@@ -269,9 +317,10 @@ impl Manager {
             };
             addons.push(describe(
                 m,
+                saved.from_file.contains_key(&m.id),
                 installed,
                 state,
-                error,
+                error.or(notice),
                 saved.kept.contains_key(&m.id),
             ));
         }
@@ -329,10 +378,7 @@ impl Manager {
     /// Stops the container, then closes its folder (in that order: files a running add-on
     /// holds open stay readable).
     async fn stop(&self, id: &str) -> Result<()> {
-        let unit = render::unit(id);
-        if Path::new(UNIT_DIR).join(&unit).exists() {
-            system::run("/usr/bin/systemctl", &["stop", &unit]).await?;
-        }
+        self.stop_container(id).await?;
         let dir = render::data(&self.state_dir, id);
         if !dir.exists() {
             return Ok(());
@@ -345,6 +391,14 @@ impl Manager {
             tokio::time::sleep(Duration::from_millis(500)).await;
         }
         bail!("some of {id}'s files are still in use, so they stay readable for now")
+    }
+
+    async fn stop_container(&self, id: &str) -> Result<()> {
+        let unit = render::unit(id);
+        if Path::new(UNIT_DIR).join(&unit).exists() {
+            system::run("/usr/bin/systemctl", &["stop", &unit]).await?;
+        }
+        Ok(())
     }
 
     fn spawn_start(self: &Arc<Self>, id: String) {
@@ -370,15 +424,14 @@ impl Manager {
     /// Opens the folder, applies the limits, starts the container and waits for its page.
     /// The caller holds the turn.
     async fn start(&self, id: &str) -> Result<()> {
-        let m = self.manifest(id)?;
+        let mut m = self.manifest(id)?;
         let Some(installed) = self.installed(id) else {
             return Ok(());
         };
         let Some(key) = self.key.lock().unwrap().clone() else {
             return Ok(()); // locked again meanwhile
         };
-        self.open_folder(m, &key).await?;
-        let mut m = m.clone();
+        self.open_folder(&m, &key).await?;
         if installed.image != m.image {
             m.image = self.update(&m, &installed).await?;
         }
@@ -434,11 +487,134 @@ impl Manager {
                 i.image = m.image.clone();
             }
         })?;
-        let old = ["image", "rm", "--force", "--ignore", &installed.image];
-        if let Err(e) = self.podman(m, &old).await {
-            tracing::warn!(id = m.id, "the old version is still on the card: {e:#}");
-        }
+        self.drop_image(m, &installed.image).await;
         Ok(m.image.clone())
+    }
+
+    // ----------------------------------------------------------------------- from a file
+
+    /// Reads an add-on file and refuses names it can't have.
+    fn read_file(&self, text: &str) -> Result<Manifest> {
+        let m = Manifest::parse(text)
+            .map_err(|e| anyhow::anyhow!("this file isn't a valid add-on: {e}"))?;
+        // A file can't pass for a reviewed add-on, or get at its data.
+        if self.in_catalog(&m.id) && !self.is_from_file(&m.id) {
+            bail!(
+                "the name \"{}\" belongs to one of Sidecar's own add-ons. Give this one another id",
+                m.id
+            );
+        }
+        Ok(m)
+    }
+
+    fn review(&self, text: &str) -> Result<Review> {
+        let m = self.read_file(text)?;
+        let saved = self.saved.lock().unwrap().clone();
+        let kept = saved.kept.contains_key(&m.id);
+        let installed = saved.installed.get(&m.id);
+        Ok(Review {
+            before: saved
+                .from_file
+                .get(&m.id)
+                .filter(|_| installed.is_some() || kept)
+                .map(|old| {
+                    let state = match installed {
+                        Some(_) => State::Stopped,
+                        None => State::Available,
+                    };
+                    describe(old, true, installed, state, None, kept)
+                }),
+            addon: describe(&m, true, None, State::Available, None, kept),
+        })
+    }
+
+    fn install_file(self: &Arc<Self>, text: &str) -> Result<()> {
+        let m = self.read_file(text)?;
+        if let Some(Progress::Installing | Progress::Starting) =
+            self.progress.lock().unwrap().get(&m.id)
+        {
+            bail!(BUSY);
+        }
+        if self.installed(&m.id).is_none() {
+            let before = self.saved.lock().unwrap().from_file.get(&m.id).cloned();
+            let id = m.id.clone();
+            self.save(|s| {
+                s.from_file.insert(id.clone(), m);
+            })?;
+            let begun = self.install(&id);
+            if begun.is_err() {
+                // Never got going: don't leave it on the page.
+                self.save(|s| {
+                    match before {
+                        Some(old) => s.from_file.insert(id, old),
+                        None => s.from_file.remove(&id),
+                    };
+                })?;
+            }
+            return begun;
+        }
+        self.begin_download(&m)?;
+        let me = self.clone();
+        tokio::spawn(async move {
+            let _turn = me.turn.lock().await;
+            let id = m.id.clone();
+            match me.replace(m).await {
+                Ok(None) => me.set_progress(&id, None),
+                Ok(Some(why)) => me.set_progress(&id, Some(Progress::NotUpdated(why))),
+                Err(e) => me.finish(&id, Err(e)),
+            }
+        });
+        Ok(())
+    }
+
+    /// Puts the add-on from a newer file in place of the installed one, which keeps its data
+    /// and settings. If the download fails the old one runs on, and the reason is returned.
+    /// The caller holds the turn.
+    async fn replace(&self, new: Manifest) -> Result<Option<String>> {
+        let id = new.id.clone();
+        let old = self.manifest(&id)?;
+        let Some(installed) = self.installed(&id) else {
+            bail!("{} was removed meanwhile", new.name);
+        };
+        // Not while downloading: its account has the internet then.
+        self.stop_container(&id).await?;
+        if new.image != installed.image {
+            let pulled = async {
+                self.load_firewall(Some((&new, installed.slot))).await?;
+                self.pull(&new).await
+            }
+            .await;
+            if let Err(e) = pulled {
+                tracing::warn!(id, "no update: {e:#}");
+                self.drop_image(&new, &new.image).await;
+                self.start(&id).await?;
+                return Ok(Some(format!(
+                    "Not updated, version {} still runs: {e:#}",
+                    old.version
+                )));
+            }
+        }
+        self.save(|s| {
+            if let Some(i) = s.installed.get_mut(&id) {
+                i.image = new.image.clone();
+                i.settings
+                    .retain(|k, v| new.setting(k).is_some_and(|s| s.allows(v)));
+            }
+            s.from_file.insert(id.clone(), new.clone());
+        })?;
+        self.write_sites().await?;
+        let started = self.start(&id).await;
+        if new.image != installed.image {
+            self.drop_image(&new, &installed.image).await;
+        }
+        started.map(|()| None)
+    }
+
+    async fn drop_image(&self, m: &Manifest, image: &str) {
+        let args = ["image", "rm", "--force", "--ignore", image];
+        if let Err(e) = self.podman(m, &args).await {
+            tracing::warn!(id = m.id, "an unused version is still on the card: {e:#}");
+        }
     }
 
     /// Opens (or creates) the add-on's encrypted folder. `sidecar` owns the way in and the
@@ -520,31 +696,10 @@ impl Manager {
             self.spawn_start(id.to_string());
             return Ok(());
         }
-        if self.key.lock().unwrap().is_none() {
-            bail!("unlock the vault first");
+        if self.progress.lock().unwrap().get(id) == Some(&Progress::Installing) {
+            return Ok(());
         }
-        {
-            let mut p = self.progress.lock().unwrap();
-            if p.get(id) == Some(&Progress::Installing) {
-                return Ok(());
-            }
-            p.insert(id.into(), Progress::Installing);
-        }
-        // A system update still being checked may be rolled back, with /etc as it was before.
-        if Path::new(UPDATE_TRIAL).exists() {
-            self.set_progress(id, None);
-            bail!("Sidecar is finishing an update. Try again in a few minutes");
-        }
-        // The download plus the same again (or more) unpacked.
-        let need = u64::from(m.download_mb) * 1_000_000 * 4 + SPARE_BYTES;
-        if system::free_bytes(&self.state_dir).is_some_and(|free| free < need) {
-            self.set_progress(id, None);
-            bail!(
-                "{} needs {} MB free on the Sidecar",
-                m.name,
-                need / 1_000_000
-            );
-        }
+        self.begin_download(&m)?;
         let me = self.clone();
         let id = id.to_string();
         tokio::spawn(async move {
@@ -555,8 +710,30 @@ impl Manager {
         Ok(())
     }
 
+    /// Checks what a download needs, then shows the add-on as installing.
+    fn begin_download(&self, m: &Manifest) -> Result<()> {
+        if self.key.lock().unwrap().is_none() {
+            bail!("unlock the vault first");
+        }
+        // A system update still being checked may be rolled back, with /etc as it was before.
+        if Path::new(UPDATE_TRIAL).exists() {
+            bail!("Sidecar is finishing an update. Try again in a few minutes");
+        }
+        // The download plus the same again (or more) unpacked.
+        let need = u64::from(m.download_mb) * 1_000_000 * 4 + SPARE_BYTES;
+        if system::free_bytes(&self.state_dir).is_some_and(|free| free < need) {
+            bail!(
+                "{} needs {} MB free on the Sidecar",
+                m.name,
+                need / 1_000_000
+            );
+        }
+        self.set_progress(&m.id, Some(Progress::Installing));
+        Ok(())
+    }
+
     async fn do_install(&self, id: &str) -> Result<()> {
-        let m = self.manifest(id)?;
+        let m = &self.manifest(id)?;
         let slot = self
             .saved
             .lock()
@@ -571,6 +748,7 @@ impl Manager {
         }
         .await;
         if let Err(e) = pulled {
+            std::fs::remove_dir_all(render::home(&self.state_dir, id)).ok();
             self.remove_account(id).await.ok();
             self.load_firewall(None).await.ok();
             return Err(e);
@@ -625,27 +803,50 @@ impl Manager {
         system::chown(&home, &format!("{user}:{user}")).await
     }
 
-    /// Downloads the exact build the manifest names.
+    /// Downloads the exact build the manifest names, and checks that it can run here. The
+    /// size in a manifest is only a promise, so this also stops before the card is full.
     async fn pull(&self, m: &Manifest) -> Result<()> {
-        self.podman(m, &["pull", "--quiet", &m.image])
-            .await
-            .with_context(|| {
+        let args = ["pull", "--quiet", &m.image];
+        tokio::select! {
+            done = self.podman(m, &args) => done.with_context(|| {
                 format!(
                     "couldn't download {}. Check the Sidecar's internet connection",
                     m.name
                 )
-            })
+            })?,
+            () = self.card_nearly_full() => {
+                let unit = format!("{}.service", download_unit(&m.id));
+                system::run("/usr/bin/systemctl", &["stop", &unit]).await.ok();
+                bail!("{} is bigger than it said, and the card is almost full", m.name);
+            }
+        };
+        let args = ["image", "inspect", "--format={{.Architecture}}", &m.image];
+        let made_for = self.podman(m, &args).await?;
+        let (made_for, here) = (made_for.trim(), system::container_arch());
+        if made_for != here {
+            bail!(
+                "{} is made for {made_for} computers, and this Sidecar is {here}",
+                m.name
+            );
+        }
+        Ok(())
+    }
+
+    async fn card_nearly_full(&self) {
+        while system::free_bytes(&self.state_dir).is_none_or(|free| free > SPARE_BYTES / 2) {
+            tokio::time::sleep(Duration::from_secs(2)).await;
+        }
     }
 
     /// Runs Podman as the add-on's account. In a unit of its own, so nothing of it is left
     /// running (or sees this process's files) when the add-on starts.
-    async fn podman(&self, m: &Manifest, podman_args: &[&str]) -> Result<()> {
+    async fn podman(&self, m: &Manifest, podman_args: &[&str]) -> Result<String> {
         let user = render::user(&m.id);
         let runtime = render::runtime_dir(system::uid_of(&user).context("its account is missing")?);
         let home = render::home(&self.state_dir, &m.id);
         let home = home.to_str().context("odd path")?;
         let options = [
-            format!("--unit=sidecar-addon-{}-download", m.id),
+            format!("--unit={}", download_unit(&m.id)),
             format!("--property=User={user}"),
             format!("--property=Group={user}"),
             format!("--property=WorkingDirectory={home}"),
@@ -671,21 +872,23 @@ impl Manager {
             Duration::from_secs(1800),
         )
         .await
-        .map(drop)
     }
 
     async fn remove(&self, id: &str, delete_data: bool) -> Result<()> {
         self.manifest(id)?;
         let _turn = self.turn.lock().await;
         let installed = self.installed(id);
+        let kept = self.saved.lock().unwrap().kept.get(id).copied();
         let slot = match &installed {
             Some(i) => i.slot,
-            None => match self.saved.lock().unwrap().kept.get(id) {
-                Some(s) => *s,
+            None => match kept {
+                Some(s) => s,
                 None => {
-                    drop(_turn);
+                    // Its install failed: only the entry on the page is left.
                     self.set_progress(id, None);
-                    return Ok(());
+                    return self.save(|s| {
+                        s.from_file.remove(id);
+                    });
                 }
             },
         };
@@ -717,6 +920,10 @@ impl Manager {
             }
             // With kept data the account stays, since it owns the files.
             self.remove_account(id).await?;
+            // Last: until here its manifest is needed to clear its site and rules.
+            self.save(|s| {
+                s.from_file.remove(id);
+            })?;
         }
         self.load_firewall(None).await
     }
@@ -772,7 +979,7 @@ impl Manager {
         std::fs::create_dir_all(dir)?;
         let installed = self.saved.lock().unwrap().installed.clone();
         let mut changed = false;
-        for m in &self.catalog {
+        for m in &self.manifests() {
             let path = dir.join(format!("{}.caddy", m.id));
             let old = std::fs::read_to_string(&path).ok();
             let new = installed
@@ -809,7 +1016,7 @@ impl Manager {
     async fn load_firewall(&self, downloading: Option<(&Manifest, u32)>) -> Result<()> {
         let installed = self.saved.lock().unwrap().installed.clone();
         let mut rules = Vec::new();
-        for m in &self.catalog {
+        for m in &self.manifests() {
             let (slot, network) = match (&downloading, installed.get(&m.id)) {
                 (Some((d, slot)), _) if d.id == m.id => (*slot, Network::Internet),
                 (_, Some(i)) => (i.slot, m.needs.network),
@@ -881,5 +1088,72 @@ mod tests {
         // Without the vault's key nothing can be installed.
         assert!(again.install("music").is_err());
         assert!(again.install("../music").is_err());
+    }
+
+    fn own(id: &str, version: &str) -> String {
+        sidecar_addons::CATALOG[0]
+            .replacen("id = \"music\"", &format!("id = \"{id}\""), 1)
+            .replacen(
+                "version = \"0.65.0\"",
+                &format!("version = \"{version}\""),
+                1,
+            )
+    }
+
+    #[test]
+    fn a_file_cannot_pass_for_a_catalog_addon() {
+        let tmp = tempfile::tempdir().unwrap();
+        let m = Manager::load(tmp.path(), "x.example").unwrap();
+        let e = m.review(sidecar_addons::CATALOG[0]).unwrap_err();
+        assert!(e.to_string().contains("Sidecar's own"), "{e}");
+        assert!(m.install_file(sidecar_addons::CATALOG[0]).is_err());
+        assert!(m.review("hello").is_err());
+        // One that a newer Sidecar's catalog clashes with keeps working, and hides that one.
+        let mine = Manifest::parse(&own("music", "9")).unwrap();
+        m.save(|s| {
+            s.from_file.insert("music".into(), mine);
+        })
+        .unwrap();
+        let all = m.manifests();
+        assert_eq!((all.len(), all[0].version.as_str()), (1, "9"));
+        assert!(m.review(&own("music", "10")).is_ok());
+    }
+
+    #[tokio::test]
+    async fn files_are_reviewed_then_remembered() {
+        let tmp = tempfile::tempdir().unwrap();
+        let m = Manager::load(tmp.path(), "x.example").unwrap();
+        let r = m.review(&own("mine", "1")).unwrap();
+        assert!(r.addon.from_file && r.before.is_none());
+        // Nothing stays behind when it can't be installed (here: no vault key).
+        assert!(m.install_file(&own("mine", "1")).is_err());
+        assert!(!m.is_from_file("mine"));
+
+        let first = Manifest::parse(&own("mine", "1")).unwrap();
+        m.save(|s| {
+            s.from_file.insert("mine".into(), first);
+            s.kept.insert("mine".into(), 2);
+        })
+        .unwrap();
+        let again = Manager::load(tmp.path(), "x.example").unwrap();
+        assert_eq!(again.manifest("mine").unwrap().version, "1");
+        // The page can say that a new file would get at the data kept from before.
+        let r = again.review(&own("mine", "2")).unwrap();
+        assert!(r.addon.has_kept_data);
+        assert_eq!(r.before.unwrap().version, "1");
+    }
+
+    #[tokio::test]
+    async fn an_install_that_failed_can_be_cleared() {
+        let tmp = tempfile::tempdir().unwrap();
+        let m = Manager::load(tmp.path(), "x.example").unwrap();
+        let mine = Manifest::parse(&own("mine", "1")).unwrap();
+        m.save(|s| {
+            s.from_file.insert("mine".into(), mine);
+        })
+        .unwrap();
+        m.set_progress("mine", Some(Progress::Failed("no internet".into())));
+        m.remove("mine", false).await.unwrap();
+        assert!(m.manifest("mine").is_err());
     }
 }
