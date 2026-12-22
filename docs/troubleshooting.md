@@ -378,7 +378,7 @@ again, or wait for the next version.
 
 - **"Couldn't reach GitHub":** updates use Sidecar's own internet connection, not the computer's.
   Join a Wi-Fi network on **Network** first.
-- **No Software update in Settings:** v0.4.2 and earlier don't have it. Put a newer version on the
+- **No Software update in Settings:** v0.5.0 and earlier don't have it. Put a newer version on the
   card once: see [updates.md](updates.md#from-a-computer-without-internet-on-the-sidecar).
 
 ### Before you write the card again

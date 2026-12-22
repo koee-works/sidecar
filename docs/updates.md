@@ -19,7 +19,7 @@ Sidecar goes back to the one it had.
 ### From a computer, without internet on the Sidecar
 
 [update-card.sh](../deploy/update/update-card.sh) puts the newest version on the card from a
-Linux computer. **A card written with v0.4.2 or earlier needs this once**, because those versions
+Linux computer. **A card written with v0.5.0 or earlier needs this once**, because those versions
 have no updater. After that, updates come over the air.
 
 1. Shut Sidecar down from **Settings → Power**, and put its card in the computer.
@@ -27,6 +27,9 @@ have no updater. After that, updates come over the air.
 3. Download the script and run `sudo bash update-card.sh`.
 4. Eject both drives, put the card back, and start Sidecar. It starts as usual, installs the
    update, and restarts by itself. Leave it plugged in for about five minutes.
+
+If the version needs Debian packages the card doesn't have, the Sidecar waits for its own
+internet connection (Wi-Fi, say) before it installs. It keeps working as it is until then.
 
 ## What an update is
 

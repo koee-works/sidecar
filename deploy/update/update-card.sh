@@ -1,6 +1,6 @@
 #!/bin/bash
 # Puts a Sidecar update on the card from another computer, without erasing anything. It's how
-# a card written with v0.4.2 or earlier gets its first version that can update itself, and how
+# a card written with v0.5.0 or earlier gets its first version that can update itself, and how
 # a Sidecar without internet gets a newer one. The account, notes, files and settings stay.
 #
 # On a Linux computer, with Sidecar shut down and its card plugged in and both of its drives
