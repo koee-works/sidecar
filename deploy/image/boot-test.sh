@@ -134,11 +134,12 @@ while sleep 5; do
   s+=" guacd-restarts=$(systemctl show -p NRestarts --value guacd)"
   s+=" radio=$(systemctl show -p Result --value sidecar-radio),$(systemctl is-enabled sidecar-radio)"
   s+=" icons=$(code "https://$N/assets/icons.svg")"
+  s+=" addons=$(systemctl is-active sidecar-addons)"
   s+=" ping=$(curl -s -m 10 -H 'Host: 10.12.194.1' http://127.0.0.1/sidecar-ping)"
   s+=" dashboard=$(code "https://$N/") setup=$(code "https://$N/setup")"
   s+=" usb=$(usb 2>&1 | tail -n 1)"
   echo "BOOT-TEST: $s"
-  if [[ "$s" == "helper=active web=active caddy=active guacd=active guacd-restarts=0 radio=success,enabled icons=200 ping=ok dashboard=302 setup=200 usb=vfat:ok,exfat:ok,ntfs:ok,ext4:ok" ]]; then
+  if [[ "$s" == "helper=active web=active caddy=active guacd=active guacd-restarts=0 radio=success,enabled icons=200 addons=active ping=ok dashboard=302 setup=200 usb=vfat:ok,exfat:ok,ntfs:ok,ext4:ok" ]]; then
     # Unplug the stick: systemd must close all of it by itself.
     echo 1 > /sys/block/sda/device/delete
     for _ in {1..10}; do [[ -z "$(ls -A /run/sidecar-usb)" ]] && break; sleep 1; done

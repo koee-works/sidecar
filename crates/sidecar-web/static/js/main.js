@@ -2,7 +2,8 @@
 
 import { $, api } from "./core.js";
 import { lockVault, vault } from "./vault.js";
-import { leavePage, navigate } from "./router.js";
+import { leavePage, markNav, navigate } from "./router.js";
+import { addons, renderAddonLinks } from "./addons.js";
 import { theme } from "./prefs.js";
 import { gone, startHeartbeat } from "./heartbeat.js";
 import { statusBar } from "./statusbar.js";
@@ -17,6 +18,8 @@ document.addEventListener("DOMContentLoaded", () => {
   theme.load().catch(() => { /* keep the cached theme */ });
   api("GET", "/api/me").then((me) => { $("#who").textContent = me.name || me.user || ""; }).catch(() => {});
   vault.refresh().catch(() => {});
+  addons.listeners.add(() => { renderAddonLinks(); markNav(); });
+  addons.refresh();
   statusBar.start();
   window.addEventListener("hashchange", () => { if (!gone) navigate(); });
   startHeartbeat();

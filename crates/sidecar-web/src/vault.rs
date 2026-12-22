@@ -185,6 +185,8 @@ pub struct Vault {
     /// Bumped every time the key is dropped, so long-lived work (remote sessions) can end
     /// when the vault locks.
     locks: tokio::sync::watch::Sender<u64>,
+    /// Bumped every time the vault opens.
+    unlocks: tokio::sync::watch::Sender<u64>,
 }
 
 /// After this many wrong passphrases in a row, refuse attempts for [`LOCKOUT`].
@@ -204,12 +206,26 @@ impl Vault {
                 locked_out_until: None,
             }),
             locks: tokio::sync::watch::Sender::new(0),
+            unlocks: tokio::sync::watch::Sender::new(0),
         }
     }
 
     /// Changes every time the vault locks (by hand, on unplug or when idle).
     pub fn lock_events(&self) -> tokio::sync::watch::Receiver<u64> {
         self.locks.subscribe()
+    }
+
+    /// Changes every time the vault opens.
+    pub fn unlock_events(&self) -> tokio::sync::watch::Receiver<u64> {
+        self.unlocks.subscribe()
+    }
+
+    /// The key for add-on folders while the vault is unlocked. Doesn't count as use, so
+    /// keeping add-ons in step never keeps the vault open.
+    pub fn addon_key(&self) -> Option<Zeroizing<String>> {
+        self.expire_if_idle();
+        let inner = self.inner.lock().unwrap();
+        inner.key.as_deref().map(sidecar_addons::key_for_manager)
     }
 
     /// Unlocked right now. Unlike [`Vault::state`] this doesn't count as use.
@@ -297,6 +313,8 @@ impl Vault {
         let mut inner = self.inner.lock().unwrap();
         inner.key = Some(data_key);
         inner.last_used = Instant::now();
+        drop(inner);
+        self.unlocks.send_modify(|n| *n += 1);
         Ok(recovery_key)
     }
 
@@ -326,6 +344,8 @@ impl Vault {
         inner.last_used = Instant::now();
         inner.failures = 0;
         inner.locked_out_until = None;
+        drop(inner);
+        self.unlocks.send_modify(|n| *n += 1);
     }
 
     pub fn unlock(&self, passphrase: &str) -> std::result::Result<(), UnlockError> {

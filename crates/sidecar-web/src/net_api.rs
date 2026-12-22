@@ -385,6 +385,11 @@ mod tests {
                 sidecar_hostlink::TransferStore::new(tmp.join("transfer"), 1_000, 10_000),
                 sidecar_hostlink::LinkSources::for_interface("usb-test"),
             ),
+            addons: crate::addons::Addons::new(
+                "/nonexistent/addons.sock".into(),
+                tmp.join("addons"),
+                None,
+            ),
             sessions: crate::remote::Sessions::default(),
         });
         crate::api::router(state)

@@ -32,7 +32,7 @@ for f in caddy/Caddyfile.tmpl caddy/landing.html.tmpl authelia/configuration.yml
          systemd/sidecar-helper.service systemd/sidecar-web.service systemd/authelia-sidecar.conf \
          systemd/sidecar-boot.service systemd/sidecar-sleep.service boot/sidecar-boot boot/sidecar-led \
          boot/sidecar-power boot/sidecar-radio systemd/sidecar-radio.service systemd/sidecar-portal.service systemd/sidecar-portal.path \
-         boot/sidecar-usb-drive systemd/sidecar-usb-drive@.service; do
+         boot/sidecar-usb-drive systemd/sidecar-usb-drive@.service systemd/sidecar-addons.service; do
   [[ -f "$SHARE/$f" ]] || die "missing $SHARE/$f"
 done
 
@@ -116,6 +116,18 @@ install -m 0644 "$SHARE/systemd/sidecar-portal.service" "$SHARE/systemd/sidecar-
 # Derived from the flags above, so always rewritten.
 printf 'SIDECAR_DOMAIN=%s\nSIDECAR_PI_IP=%s\n' "$DOMAIN" "$PI_IP" > /etc/sidecar/host.env
 
+# Add-ons (docs/addons.md): the manager's unit, where it puts add-on pages for Caddy, and the
+# folder the web app's sandbox needs to find when it starts.
+install -d -m 0755 /etc/caddy/addons /var/lib/sidecar-addons /var/lib/sidecar-addons/data
+install -m 0644 "$SHARE/systemd/sidecar-addons.service" /etc/systemd/system/
+
+# Pi firmware starts Linux with memory limits off, which add-ons need. The image has this
+# already; here for updates and deploy/install.sh. Takes effect at the next boot.
+CMDLINE=/boot/firmware/cmdline.txt
+if [[ -f "$CMDLINE" ]] && ! grep -q 'cgroup_enable=memory' "$CMDLINE"; then
+  sed -i '1s/$/ cgroup_enable=memory/' "$CMDLINE"
+fi
+
 # Boot checks (status LED, reset file) and the LED helper the services call.
 install -d -m 0755 /usr/local/lib/sidecar
 install -m 0755 "$SHARE/boot/sidecar-boot" "$SHARE/boot/sidecar-led" "$SHARE/boot/sidecar-power" "$SHARE/boot/sidecar-radio" /usr/local/lib/sidecar/
@@ -131,5 +143,5 @@ systemctl daemon-reload
 if [[ -f /etc/systemd/system/guacd.service ]]; then
   systemctl enable guacd >/dev/null
 fi
-systemctl enable sidecar-boot sidecar-radio sidecar-helper sidecar-web sidecar-firewall.path sidecar-firewall.service sidecar-portal.path authelia caddy >/dev/null
+systemctl enable sidecar-boot sidecar-radio sidecar-helper sidecar-web sidecar-firewall.path sidecar-firewall.service sidecar-portal.path sidecar-addons authelia caddy >/dev/null
 echo "sidecar-configure: configured for https://sidecar.$DOMAIN/"

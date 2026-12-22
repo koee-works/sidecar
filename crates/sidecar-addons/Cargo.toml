@@ -1,0 +1,22 @@
+[package]
+name = "sidecar-addons"
+description = "Sidecar's add-on manager: optional apps, each in its own locked-down container"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+serde.workspace = true
+serde_json.workspace = true
+tokio = { workspace = true, features = ["process", "sync"] }
+tracing.workspace = true
+tracing-subscriber.workspace = true
+anyhow.workspace = true
+toml = { version = "0.9", default-features = false, features = ["parse", "serde", "std"] }
+hkdf = "0.13"
+sha2 = "0.11"
+zeroize = "1.9.2"
+libc = "0.2"
+
+[dev-dependencies]
+tempfile = "3.27.0"

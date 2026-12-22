@@ -100,7 +100,9 @@
     "unplug",
     "arrow-left",
     "clipboard-paste",
-    "mouse-pointer-2"
+    "mouse-pointer-2",
+    "blocks",
+    "music"
   ],
   "$rescue": "Icons for the phone rescue pages, bundled with the Sidecar mark into crates/sidecar-web/static/rescue/icons.svg. Those pages work without the dashboard (rescue hotspot, GitHub Pages), so they can't use the main sprite.",
   "rescue": [

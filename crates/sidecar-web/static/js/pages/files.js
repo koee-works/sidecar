@@ -3,6 +3,7 @@
 import { $, api, ApiError, errorBox, h, icon, skeleton, toast } from "../core.js";
 import { vault, vaultGate } from "../vault.js";
 import { fold, sections } from "../ui.js";
+import { addons, isInstalled } from "../addons.js";
 
 //
 // Two panes side by side, each showing one place:
@@ -10,6 +11,8 @@ import { fold, sections } from "../ui.js";
 // - "Transfer area": the plain, flat folder the /host/ page and LocalSend use (/api/host/files).
 // - "USB drives": drives plugged into the Pi (/api/drives). The top level lists the drives;
 //   clicking one opens it, and Eject closes it.
+// - One place per add-on folder, such as Music (/api/addons/<id>/folders/<name>): encrypted,
+//   and readable by that add-on.
 // - "This computer": a folder on the host, reached only through the browser. Where the
 //   browser has folder access (Chrome, Edge), the pane can browse and save into the folder
 //   the owner picks, after the browser asks them. Elsewhere it shows files they pick, and
@@ -242,6 +245,39 @@ function usbPlace() {
   return place;
 }
 
+/** A folder the owner fills for an add-on. Folder refs are paths below it, "" for the top. */
+function addonPlace(a, name) {
+  const base = `/api/addons/${a.id}/folders/${encodeURIComponent(name)}`;
+  const at = (path) => `path=${encodeURIComponent(path)}`;
+  const join = (folder, n) => (folder ? `${folder}/${n}` : n);
+  return {
+    id: `addon:${a.id}:${name}`, addon: true, needsVault: true, label: name, icon: a.icon, canMkdir: true, canUpload: true,
+    root: "",
+    up(folder) { return folder.split("/").slice(0, -1).join("/"); },
+    async list(folder) {
+      const r = await api("GET", `${base}?${at(folder)}`);
+      const parts = folder ? folder.split("/") : [];
+      return {
+        path: parts.map((n, i) => ({ ref: parts.slice(0, i + 1).join("/"), name: n })),
+        entries: r.entries.map((e) => ({ ...e, ref: join(folder, e.name), key: e.name })),
+        footer: `${r.free_bytes !== null ? `${fmtSize(r.free_bytes)} free · ` : ""}encrypted · ${a.name} can read what's here`,
+      };
+    },
+    url(e, inline) { return `${base}/content?${at(e.ref)}${inline ? "&inline=1" : ""}`; },
+    async mkdir(folder, n, renameIfTaken) {
+      const e = await api("POST", `${base}/mkdir`, { path: folder, name: n, rename_if_taken: !!renameIfTaken });
+      return join(folder, e.name);
+    },
+    async remove(e) { await api("DELETE", `${base}?${at(e.ref)}`); },
+    upload(folder, n, file, onProgress, signal) {
+      return putFile(`${base}/upload?${at(folder)}&name=${encodeURIComponent(n)}`, file, onProgress, signal);
+    },
+    /** Copies that stay on the Sidecar; `place` is "vault" or "transfer". */
+    async copyIn(place, item, folder) { await api("POST", `${base}/copy-in`, { from: place, item, path: folder }); },
+    async copyOut(place, path, parent) { await api("POST", `${base}/copy-out`, { to: place, path, parent }); },
+  };
+}
+
 /** A host folder through the File System Access API (Chrome, Edge). Refs are handles. */
 function hostPlace(rootHandle) {
   async function freeName(dir, name, isDir) {
@@ -349,9 +385,11 @@ function hostNothingPlace() {
 
 // ---- the page
 
-export function renderFiles(main) {
+export function renderFiles(main, wanted) {
   const status = h("div", { class: "files-progress", hidden: true, role: "status", "aria-live": "polite" });
-  const left = filePane("vault");
+  // #/files/music/Music opens the Music add-on's folder on the left.
+  const [wantedId, wantedFolder] = (wanted || "").split("/").map(decodeURIComponent);
+  const left = filePane(wantedFolder ? `addon:${wantedId}:${wantedFolder}` : "vault");
   const right = filePane("host");
   left.other = right; right.other = left;
   const info = fold("files-about", "How Sidecar keeps your files",
@@ -359,6 +397,7 @@ export function renderFiles(main) {
       h("dt", {}, "Sidecar"), h("dd", {}, "Encrypted with your vault key, names included. Locking the vault hides them."),
       h("dt", {}, "Transfer area"), h("dd", {}, "A plain drop box shared with the This computer page and LocalSend. Not encrypted, so move files to Sidecar to keep them."),
       h("dt", {}, "USB drives"), h("dd", {}, "Drives plugged into Sidecar's own USB ports. Not encrypted by Sidecar. Eject a drive before you unplug it. FAT, exFAT, NTFS and Linux (ext4) drives work."),
+      h("dt", {}, "Add-on folders"), h("dd", {}, "Folders such as Music, shown once that add-on is installed. Encrypted, and the add-on can read what you put there but not change it."),
       h("dt", {}, "This computer"), h("dd", {},
         hasFolderAccess
           ? "Your browser asks before Sidecar can see a folder here, and Sidecar sees only that folder, only while this page is open."
@@ -415,10 +454,19 @@ export function renderFiles(main) {
           await api("POST", "/api/files/from-transfer", { name: item.name, parent: folder });
         } else if (src.id === "vault" && dst.id === "transfer") {
           await api("POST", `/api/files/${encodeURIComponent(item.ref)}/to-transfer`);
+        } else if ((src.id === "usb" && dst.addon) || (src.addon && dst.id === "usb")) {
+          // The Sidecar has no direct copy between these two, so it passes through the browser.
+          const res = await fetch(src.url(item, false), { credentials: "same-origin", signal });
+          if (!res.ok) throw new ApiError(`Sidecar couldn't read “${item.name}” (${res.status}).`, res.status);
+          await dst.upload(folder, item.name, await res.blob(), tick, signal);
         } else if (src.id === "usb" && dst.id !== "host") {
           await src.copyTo(dst, folder, item, tick, signal);
         } else if (dst.id === "usb" && src.id !== "host") {
           await dst.copyFrom(src, folder, item, tick, signal);
+        } else if (dst.addon && (src.id === "vault" || src.id === "transfer")) {
+          await dst.copyIn(src.id, item.ref, folder);
+        } else if (src.addon && (dst.id === "vault" || dst.id === "transfer")) {
+          await src.copyOut(dst.id, item.ref, folder);
         } else if (dst.id === "host" && !dst.writable) {
           downloadUrl(src.url(item, false));
         } else if (dst.id === "host") {
@@ -469,7 +517,9 @@ export function renderFiles(main) {
     const fileInput = h("input", { type: "file", multiple: true, hidden: true, onchange: () => { upload(pane, fileInput.files); fileInput.value = ""; } });
     pane.el = h("div", { class: "file-pane" }, h("div", { class: "file-head" }, switcher, tools), crumbs, selbar, body, foot, fileInput);
 
-    const places = [["vault", "Sidecar", "hard-drive"], ["transfer", "Transfer area", "inbox"], ["usb", "USB drives", "usb"], ["host", "This computer", "laptop"]];
+    const places = () => [["vault", "Sidecar", "hard-drive"], ["transfer", "Transfer area", "inbox"],
+      ...addonFolders().map(([a, name]) => [`addon:${a.id}:${name}`, name, a.icon]), ["usb", "USB drives", "usb"], ["host", "This computer", "laptop"]];
+    const addonFolders = () => addons.list.filter(isInstalled).flatMap((a) => a.folders.map((name) => [a, name]));
     const hostState = { place: null };
 
     function where() {
@@ -484,14 +534,22 @@ export function renderFiles(main) {
       if (id === "vault") pane.place = vaultPlace();
       else if (id === "transfer") pane.place = transferPlace();
       else if (id === "usb") pane.place = usbPlace();
-      else pane.place = hostState.place || hostNothingPlace();
+      else if (id.startsWith("addon:")) {
+        const found = addonFolders().find(([a, name]) => id === `addon:${a.id}:${name}`);
+        if (!found) return setPlace("vault");
+        pane.place = addonPlace(...found);
+      } else pane.place = hostState.place || hostNothingPlace();
       pane.folder = pane.place.root;
       pane.trail = [];
       pane.parents = pane.place.id === "host" && pane.place.root ? [pane.place.root] : [];
-      switcher.replaceChildren(...places.map(([pid, label, ic]) => h("button", {
-        type: "button", "aria-pressed": String(pid === id), "aria-label": label, title: label, onclick: () => setPlace(pid),
-      }, icon(ic), h("span", { class: "place-label" }, pid === "usb" ? "USB" : label))));
+      drawSwitcher();
       await refresh();
+    }
+
+    function drawSwitcher() {
+      switcher.replaceChildren(...places().map(([pid, label, ic]) => h("button", {
+        type: "button", "aria-pressed": String(!!pane.place && pid === pane.place.id), "aria-label": label, title: label, onclick: () => setPlace(pid),
+      }, icon(ic), h("span", { class: "place-label" }, pid === "usb" ? "USB" : label))));
     }
 
     function setHost(place) {
@@ -614,8 +672,8 @@ export function renderFiles(main) {
       const atRoot = p.id === "host" || p.picked ? pane.parents.length <= 1 : !pane.folder;
       tools.replaceChildren(...[
         p.flat || p.empty || (p.needsVault && vault.state !== "unlocked") ? null : iconButton("corner-left-up", "Up one folder", up, atRoot),
-        p.canMkdir && !p.empty && (p.id !== "vault" || vault.state === "unlocked") ? iconButton("folder-plus", "New folder", newFolder) : null,
-        p.canUpload && (p.id !== "vault" || vault.state === "unlocked") ? iconButton("upload", "Upload files from this computer", () => fileInput.click()) : null,
+        p.canMkdir && !p.empty && (!p.needsVault || vault.state === "unlocked") ? iconButton("folder-plus", "New folder", newFolder) : null,
+        p.canUpload && (!p.needsVault || vault.state === "unlocked") ? iconButton("upload", "Upload files from this computer", () => fileInput.click()) : null,
         p.id === "host" && !p.empty ? iconButton("x", hasFolderAccess ? "Close this folder" : "Clear picked files", () => { hostState.place = null; setPlace("host"); }) : null,
         p.empty ? null : iconButton("refresh-cw", "Refresh", () => refresh())].filter(Boolean));
     }
@@ -821,8 +879,9 @@ export function renderFiles(main) {
       let target = null;
       if (op && p.id === "vault" && op.id === "vault") {
         target = h("button", { type: "button", class: "small", onclick: () => move(pane, other, items) }, icon("folder-input"), `Move to ${other.where()}`);
-      } else if (op && !(p.id === "host" && op.id === "host") && !(p.id === "transfer" && op.id === "transfer") &&
-                 !op.readOnly && !(op.id === "vault" && vault.state !== "unlocked")) {
+      } else if (op && !(p.id === "host" && op.id === "host") && !(p.id === "transfer" && op.id === "transfer") && !(p.addon && op.addon) &&
+                 !op.readOnly &&
+                 !(op.needsVault && vault.state !== "unlocked")) {
         const dest = op.id === "host" && !op.writable ? "Downloads" : other.where();
         target = h("button", { type: "button", class: "small", onclick: () => copy(pane, other, items) }, icon("copy"), `Copy to ${dest}`);
       }
@@ -862,10 +921,18 @@ export function renderFiles(main) {
 
     // Re-render when the vault locks or unlocks elsewhere.
     const onVault = () => { if (pane.place && pane.place.needsVault) refresh(); else renderSel(); };
+    // An add-on was installed or removed.
+    const onAddons = () => {
+      if (pane.place && pane.place.addon && !places().some(([pid]) => pid === pane.place.id)) setPlace("vault");
+      else drawSwitcher();
+    };
+    addons.listeners.add(onAddons);
     vault.listeners.add(onVault);
-    pane.dispose = () => { vault.listeners.delete(onVault); clearInterval(driveTimer); };
+    pane.dispose = () => { vault.listeners.delete(onVault); addons.listeners.delete(onAddons); clearInterval(driveTimer); };
 
-    setPlace(start);
+    // Opened by its address: the add-on list may still be on its way.
+    if (start.startsWith("addon:") && addons.available === null) addons.refresh().then(() => setPlace(start));
+    else setPlace(start);
     return pane;
   }
 

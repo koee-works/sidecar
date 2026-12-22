@@ -181,7 +181,7 @@ async fn upload(
 }
 
 /// RFC 6266 / 5987 `filename*` value.
-fn encode_filename(name: &str) -> String {
+pub fn encode_filename(name: &str) -> String {
     let mut out = String::from("UTF-8''");
     for b in name.bytes() {
         if b.is_ascii_alphanumeric() || b"-._~".contains(&b) {

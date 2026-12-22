@@ -1,0 +1,310 @@
+//! `addon.toml`: what an add-on is and what it needs.
+//!
+//! The format is closed on purpose. Unknown keys are refused, and there is no way to pass raw
+//! container options, so an add-on can only ask for things Sidecar can explain to its owner.
+
+use std::collections::BTreeMap;
+
+use serde::{Deserialize, Serialize};
+
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Manifest {
+    pub id: String,
+    pub name: String,
+    pub summary: String,
+    /// A Lucide icon in the dashboard's sprite.
+    pub icon: String,
+    pub version: String,
+    #[serde(default)]
+    pub website: Option<String>,
+    /// `registry/name@sha256:<digest>`: always one exact build.
+    pub image: String,
+    /// Shown before installing, and used to check for room.
+    pub download_mb: u32,
+    /// Where the container keeps its own data. Encrypted on the Sidecar.
+    pub data: String,
+    pub page: Page,
+    pub needs: Needs,
+    #[serde(default)]
+    pub folders: Vec<Folder>,
+    /// Fixed environment variables.
+    #[serde(default)]
+    pub env: BTreeMap<String, String>,
+    #[serde(default)]
+    pub settings: Vec<Setting>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Page {
+    /// The port the app's web page listens on inside the container.
+    pub port: u16,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Needs {
+    #[serde(default)]
+    pub network: Network,
+    pub memory_mb: u32,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Network {
+    /// The page works; the add-on can't start any connection.
+    #[default]
+    None,
+    /// The internet, but not the local network, home services or the Sidecar itself.
+    Internet,
+    /// The internet, the local network and home services, but not the Sidecar itself.
+    Home,
+}
+
+/// A folder the owner fills from the Files page. The add-on can only read it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Folder {
+    pub name: String,
+    /// Where the container sees it.
+    pub path: String,
+}
+
+/// A choice the owner makes on the Add-ons page, passed on as an environment variable.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Setting {
+    pub key: String,
+    pub label: String,
+    pub env: String,
+    pub default: String,
+    pub choices: Vec<Choice>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Choice {
+    pub value: String,
+    pub label: String,
+}
+
+/// Lowercase letters, digits and dashes; short enough for a Linux user name with a prefix.
+pub fn valid_id(id: &str) -> bool {
+    (2..=16).contains(&id.len())
+        && id.starts_with(|c: char| c.is_ascii_lowercase())
+        && !id.ends_with('-')
+        && id
+            .bytes()
+            .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
+}
+
+fn valid_text(s: &str, max: usize) -> bool {
+    !s.trim().is_empty() && s.len() <= max && !s.chars().any(char::is_control)
+}
+
+fn valid_env_name(s: &str) -> bool {
+    s.len() <= 64
+        && s.starts_with(|c: char| c.is_ascii_uppercase())
+        && s.bytes()
+            .all(|b| b.is_ascii_uppercase() || b.is_ascii_digit() || b == b'_')
+}
+
+/// An absolute path of plain components, not one of the container's system folders.
+fn valid_mount(p: &str) -> bool {
+    let Some(rest) = p.strip_prefix('/') else {
+        return false;
+    };
+    let plain = |c: &str| {
+        !c.is_empty()
+            && !c.starts_with('.')
+            && c.bytes()
+                .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.'))
+    };
+    p.len() <= 100
+        && rest.split('/').all(plain)
+        && !matches!(
+            rest.split('/').next(),
+            Some("proc" | "sys" | "dev" | "etc" | "run" | "tmp")
+        )
+}
+
+fn valid_image(s: &str) -> bool {
+    let Some((name, digest)) = s.split_once("@sha256:") else {
+        return false;
+    };
+    let mut parts = name.split('/');
+    let host = parts.next().unwrap_or("");
+    let rest: Vec<_> = parts.collect();
+    host.contains('.')
+        && !rest.is_empty()
+        && !host.starts_with(['-', '.'])
+        && name.len() <= 200
+        && std::iter::once(&host).chain(&rest).all(|p| {
+            !p.is_empty()
+                && p.bytes().all(|b| {
+                    b.is_ascii_lowercase() || b.is_ascii_digit() || matches!(b, b'.' | b'-' | b'_')
+                })
+        })
+        && digest.len() == 64
+        && digest
+            .bytes()
+            .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+}
+
+impl Manifest {
+    pub fn parse(text: &str) -> Result<Self, String> {
+        let m: Manifest = toml::from_str(text).map_err(|e| e.to_string())?;
+        m.validate()?;
+        Ok(m)
+    }
+
+    fn validate(&self) -> Result<(), String> {
+        let check = |ok: bool, what: &str| {
+            if ok {
+                Ok(())
+            } else {
+                Err(format!("add-on manifest: {what}"))
+            }
+        };
+        check(valid_id(&self.id), "id must be 2 to 16 of a-z, 0-9 and -")?;
+        check(valid_text(&self.name, 32), "name is missing or too long")?;
+        check(
+            valid_text(&self.summary, 120),
+            "summary is missing or too long",
+        )?;
+        check(valid_id(&self.icon) || valid_icon(&self.icon), "bad icon")?;
+        check(valid_text(&self.version, 32), "bad version")?;
+        check(
+            self.website
+                .as_deref()
+                .is_none_or(|w| w.starts_with("https://") && valid_text(w, 200)),
+            "website must be an https address",
+        )?;
+        check(
+            valid_image(&self.image),
+            "image must be registry/name@sha256:<digest>",
+        )?;
+        check(
+            (1..=4000).contains(&self.download_mb),
+            "download_mb out of range",
+        )?;
+        check(valid_mount(&self.data), "bad data path")?;
+        check(self.page.port != 0, "bad page port")?;
+        check(
+            (32..=2048).contains(&self.needs.memory_mb),
+            "memory_mb must be 32 to 2048",
+        )?;
+        check(self.folders.len() <= 4, "at most 4 folders")?;
+        let mut mounts = vec![self.data.as_str()];
+        let mut names = Vec::new();
+        for f in &self.folders {
+            check(valid_folder_name(&f.name), "bad folder name")?;
+            check(valid_mount(&f.path), "bad folder path")?;
+            check(!names.contains(&f.name.as_str()), "folder named twice")?;
+            check(
+                mounts.iter().all(|m| {
+                    let (a, b) = (format!("{m}/"), format!("{}/", f.path));
+                    !a.starts_with(&b) && !b.starts_with(&a)
+                }),
+                "folder paths overlap",
+            )?;
+            names.push(&f.name);
+            mounts.push(&f.path);
+        }
+        for (k, v) in &self.env {
+            check(valid_env_name(k), "bad env name")?;
+            check(valid_text(v, 500), "bad env value")?;
+        }
+        for s in &self.settings {
+            check(valid_id(&s.key), "bad setting key")?;
+            check(valid_text(&s.label, 60), "bad setting label")?;
+            check(
+                valid_env_name(&s.env) && !self.env.contains_key(&s.env),
+                "bad setting env",
+            )?;
+            check(
+                !s.choices.is_empty()
+                    && s.choices
+                        .iter()
+                        .all(|c| valid_text(&c.value, 100) && valid_text(&c.label, 60)),
+                "bad setting choices",
+            )?;
+            check(s.allows(&s.default), "setting default isn't a choice")?;
+        }
+        Ok(())
+    }
+
+    pub fn setting(&self, key: &str) -> Option<&Setting> {
+        self.settings.iter().find(|s| s.key == key)
+    }
+}
+
+fn valid_icon(s: &str) -> bool {
+    (2..=40).contains(&s.len())
+        && s.bytes()
+            .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
+}
+
+/// Letters, digits, spaces and dashes: safe as a directory name and in a URL path.
+pub fn valid_folder_name(s: &str) -> bool {
+    (1..=32).contains(&s.len())
+        && s.trim() == s
+        && s.bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b' ' | b'-'))
+}
+
+impl Setting {
+    pub fn allows(&self, value: &str) -> bool {
+        self.choices.iter().any(|c| c.value == value)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const MUSIC: &str = crate::CATALOG[0];
+
+    #[test]
+    fn parses_music() {
+        let m = Manifest::parse(MUSIC).unwrap();
+        assert_eq!(m.needs.network, Network::None);
+        assert_eq!(m.folders[0].path, "/music");
+        assert!(m.setting("scan").unwrap().allows("@every 1h"));
+    }
+
+    #[test]
+    fn refuses_what_sidecar_cannot_explain() {
+        for (from, to) in [
+            // Raw container options and unknown keys.
+            ("[page]", "podman_args = [\"--privileged\"]\n[page]"),
+            ("network = \"none\"", "network = \"host\""),
+            (
+                "network = \"none\"",
+                "network = \"none\"\nprivileged = true",
+            ),
+            // A tag can change under us; only a digest can't.
+            (
+                "navidrome@sha256:9e53a54af883627d7c4ca54a7a11c804e4b89844544eb715656fa93badce0ce4",
+                "navidrome:latest",
+            ),
+            ("image = \"ghcr.io", "image = \"--privileged"),
+            // Mounts over system folders, relative paths, overlaps.
+            ("data = \"/data\"", "data = \"/etc\""),
+            ("data = \"/data\"", "data = \"/data/../etc\""),
+            ("path = \"/music\"", "path = \"/data/music\""),
+            ("path = \"/music\"", "path = \"/music:rw\""),
+            ("name = \"Music\"\npath", "name = \"../Music\"\npath"),
+            ("id = \"music\"", "id = \"Music/../x\""),
+            ("id = \"music\"", "id = \"a-name-that-is-too-long\""),
+            ("memory_mb = 384", "memory_mb = 9000"),
+            ("default = \"@every 1h\"", "default = \"rm -rf\""),
+            ("ND_LOGLEVEL = ", "\"ND LOGLEVEL\" = "),
+        ] {
+            assert!(MUSIC.contains(from), "{from}");
+            let bad = MUSIC.replacen(from, to, 1);
+            assert!(Manifest::parse(&bad).is_err(), "{to} was accepted");
+        }
+    }
+}
