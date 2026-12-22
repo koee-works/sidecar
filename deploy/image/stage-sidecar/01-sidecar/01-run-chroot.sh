@@ -15,6 +15,9 @@ systemd-sysusers /usr/lib/sysusers.d/authelia.conf
 /usr/local/share/sidecar/deploy/guacd/build-guacd.sh \
   /usr/local/share/sidecar/deploy/versions.env /usr/local/share/sidecar/deploy
 
+# What this version needs from Debian, for Sidecars that update to it (docs/updates.md).
+cat /usr/local/lib/guacd-sidecar-packages >> /usr/local/share/sidecar/packages
+
 # First boot stops if the image's own Caddy rejects the config, so find out here instead.
 /usr/local/share/sidecar/deploy/caddy/test-caddyfile.sh
 

@@ -4,6 +4,7 @@ import { $, api, h, icon } from "../core.js";
 import { vault } from "../vault.js";
 import { KIND, setStatus, statusTile, TS_STATE } from "../ui.js";
 import { sleepBanner } from "../power.js";
+import { updateNotice } from "../update.js";
 import { addons, isInstalled } from "../addons.js";
 
 export function renderHome(main) {
@@ -18,12 +19,13 @@ export function renderHome(main) {
     tile("#/files", "folder", "Files", "Encrypted files, and this computer's"),
     ...addons.list.filter(isInstalled).map((a) => tile(`#/addon/${a.id}`, a.icon, a.name, a.summary)),
     tile("#/network", "network", "Network", "Wi-Fi, USB link and Tailscale"),
-    tile("#/settings", "settings", "Settings", "Vault, account and power"));
+    tile("#/settings", "settings", "Settings", "Vault, account, updates and power"));
   drawTiles();
   addons.listeners.add(drawTiles);
   main.append(h("div", { class: "page" },
     h("div", { class: "page-head" }, h("div", {}, h("h1", {}, "Home"), h("p", { class: "muted" }, "Your Sidecar at a glance."))),
     asleep,
+    updateNotice(),
     h("div", { class: "status-strip" }, internet.el, tailscale.el, vaultTile.el),
     h("h3", {}, "Apps"),
     tiles));

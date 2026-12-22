@@ -43,7 +43,7 @@ is at least two minutes behind. It never moves the clock back.
 The Image workflow boots every image it builds in an emulated Pi (`deploy/image/boot-test.sh`)
 and fails if first boot doesn't finish or the setup page doesn't answer. Releases go through the
 same workflow. The USB link, the green light, Wi-Fi and Bluetooth aren't emulated: those still
-need a real Pi.
+need a real Pi. It also updates the last release to the new image: see [updates.md](updates.md#testing).
 
 ## The green light
 
@@ -116,8 +116,8 @@ The recipe is a [pi-gen](https://github.com/RPi-Distro/pi-gen) stage in
 
 Add the release notes as `docs/releases/vX.Y.Z.md` in a PR and merge it. The **Release**
 workflow (`.github/workflows/release.yml`) then builds the image from that commit, creates
-the `vX.Y.Z` tag and the GitHub release, and attaches the image, the arm64 binaries and
-`SHA256SUMS`. 0.x versions and versions with a `-` suffix are marked pre-release. Don't
+the `vX.Y.Z` tag and the GitHub release, and attaches the image, the signed over-the-air update
+(see [updates.md](updates.md)), the arm64 binaries and `SHA256SUMS`. 0.x versions and versions with a `-` suffix are marked pre-release. Don't
 create the tag or the release by hand: the workflow refuses a version whose tag already
 exists, and a hand-made release gets no image. To retry a failed release, run the workflow
 by hand (Actions → Release → Run workflow) with the same version.

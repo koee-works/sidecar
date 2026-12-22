@@ -185,6 +185,16 @@ pub enum Request {
     Sleep,
     /// Leave low-power mode and put everything back as it was.
     Wake,
+    /// Which version runs, whether a newer one is out, and how an update is going.
+    UpdateStatus,
+    /// Ask GitHub whether there's a newer version. Answers right away; the result shows up in
+    /// [`Request::UpdateStatus`].
+    UpdateCheck,
+    /// Download the newer version the last check found, install it and restart. It takes no
+    /// version or address: the updater only ever installs what Sidecar's own key has signed.
+    UpdateInstall,
+    /// Look for updates once a day, or only when asked.
+    UpdateAutoCheck { on: bool },
     /// One command from the rescue remote (Bluetooth), the rescue hotspot page, or the
     /// dashboard. A closed list, so a phone can never do more than these.
     Rescue {
@@ -661,6 +671,10 @@ impl std::fmt::Display for Request {
             Request::VpnDeactivate { name } => write!(f, "vpn_deactivate({name:?})"),
             Request::VpnDelete { name } => write!(f, "vpn_delete({name:?})"),
             Request::PowerStatus => write!(f, "power_status"),
+            Request::UpdateStatus => write!(f, "update_status"),
+            Request::UpdateCheck => write!(f, "update_check"),
+            Request::UpdateInstall => write!(f, "update_install"),
+            Request::UpdateAutoCheck { on } => write!(f, "update_auto_check(on={on})"),
             Request::PowerOff => write!(f, "power_off"),
             Request::Reboot => write!(f, "reboot"),
             Request::Sleep => write!(f, "sleep"),
@@ -741,6 +755,7 @@ pub enum Response {
     PowerStatus {
         sleeping: bool,
     },
+    UpdateStatus(UpdateStatus),
     RescueReply(RescueReply),
     RescueStatus(RescueSummary),
     /// A captive portal sign-in session is open.
@@ -799,6 +814,61 @@ pub enum WifiSecurity {
     Wpa2,
     Wpa3,
     Enterprise,
+}
+
+/// Software updates, for the dashboard.
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub struct UpdateStatus {
+    /// The installed version, such as `v0.5.0`. Empty when unknown.
+    pub current: String,
+    /// False on a Sidecar installed from source (`deploy/install.sh`), which has no updater.
+    pub supported: bool,
+    pub phase: UpdatePhase,
+    /// How much of the download is done, 0 to 100.
+    pub progress: Option<u8>,
+    /// A newer, signed version, if the last check found one.
+    pub available: Option<UpdateOffer>,
+    /// When the last successful check was (Unix seconds).
+    pub checked_at: Option<u64>,
+    /// Why the last check or install stopped before changing anything.
+    pub error: Option<String>,
+    /// How the last update that got as far as restarting ended.
+    pub last: Option<UpdateOutcome>,
+    pub auto_check: bool,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum UpdatePhase {
+    #[default]
+    Idle,
+    Checking,
+    Downloading,
+    /// Copying files. Losing power now means going back to the old version.
+    Installing,
+    Restarting,
+    /// Restarted into the new version, which has yet to show that it works.
+    Trial,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct UpdateOffer {
+    pub version: String,
+    /// Download size in bytes.
+    pub size: u64,
+    /// The release's page, with what's new.
+    pub url: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct UpdateOutcome {
+    pub from: String,
+    pub to: String,
+    pub ok: bool,
+    /// Why it went back to `from`.
+    pub reason: Option<String>,
+    /// Unix seconds.
+    pub at: u64,
 }
 
 /// The Wi-Fi radio's switch and country.

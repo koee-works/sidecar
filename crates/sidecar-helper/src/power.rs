@@ -74,6 +74,15 @@ pub async fn schedule(off: Off) -> Result<()> {
     Ok(())
 }
 
+/// Starts a unit without waiting for it to finish.
+pub async fn start(name: &str) -> Result<()> {
+    let (_conn, m) = manager().await?;
+    m.start_unit(name, "replace")
+        .await
+        .with_context(|| format!("starting {name}"))?;
+    Ok(())
+}
+
 /// Starts a oneshot unit and waits until it has finished.
 pub async fn run_oneshot(name: &str, limit: Duration) -> Result<()> {
     let (conn, m) = manager().await?;

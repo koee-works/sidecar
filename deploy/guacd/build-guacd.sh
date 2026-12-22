@@ -80,7 +80,8 @@ done
 for f in /usr/local/sbin/guacd /usr/local/lib/libguac-client-{rdp,vnc}.so; do
   ldd "$f" | awk '$3 ~ "^/" { print $3 }'
 done | sort -u | grep -v '^/usr/local/' | xargs -r realpath | xargs -r dpkg -S | cut -d: -f1 \
-  | sort -u | xargs -r apt-mark manual
+  | sort -u > /usr/local/lib/guacd-sidecar-packages
+xargs -r apt-mark manual < /usr/local/lib/guacd-sidecar-packages
 
 apt-get purge -y -q "${DEV_PKGS[@]}"
 install_unit

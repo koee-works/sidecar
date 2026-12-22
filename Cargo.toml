@@ -8,6 +8,7 @@ members = [
     "crates/sidecar-hostlink",
     "crates/sidecar-portal",
     "crates/sidecar-addons",
+    "crates/sidecar-update",
 ]
 
 [workspace.package]
@@ -27,6 +28,7 @@ sidecar-proto = { path = "crates/sidecar-proto" }
 sidecar-net = { path = "crates/sidecar-net" }
 sidecar-addons = { path = "crates/sidecar-addons" }
 sidecar-hostlink = { path = "crates/sidecar-hostlink" }
+sidecar-update = { path = "crates/sidecar-update" }
 
 [profile.release]
 lto = "thin"

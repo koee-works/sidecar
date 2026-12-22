@@ -4,8 +4,9 @@
 #
 #   deploy/image/build.sh BIN_DIR [WORK_DIR]
 #
-# BIN_DIR holds aarch64 builds of sidecar-web, sidecar-helper, sidecar-portal and sidecar-addons (CI builds them on an arm64
-# runner). Needs Docker. Output: WORK_DIR/pi-gen/deploy/*.img.xz
+# BIN_DIR holds aarch64 builds of sidecar-web, sidecar-helper, sidecar-portal, sidecar-addons and
+# sidecar-update (CI builds them on an arm64 runner). Needs Docker. Output:
+# WORK_DIR/pi-gen/deploy/*.img.xz
 #
 # The image contains no secrets and no account. Each device generates its own secrets on
 # first boot, and the owner creates the account in the browser at /setup.
@@ -21,7 +22,7 @@ source "$DEPLOY/versions.env"
 PI_GEN_REPO="https://github.com/RPi-Distro/pi-gen.git"
 PI_GEN_BRANCH="arm64"
 
-for b in sidecar-web sidecar-helper sidecar-portal sidecar-addons; do
+for b in sidecar-web sidecar-helper sidecar-portal sidecar-addons sidecar-update; do
   [[ -x "$BIN_DIR/$b" ]] || { echo "missing $BIN_DIR/$b" >&2; exit 1; }
   file "$BIN_DIR/$b" | grep -q aarch64 || { echo "$BIN_DIR/$b is not an aarch64 binary" >&2; exit 1; }
 done
@@ -39,7 +40,7 @@ touch "$PG/stage2/SKIP_IMAGES"
 
 F="$PG/stage-sidecar/01-sidecar/files"
 mkdir -p "$F/bin" "$F/authelia" "$F/deploy"
-install -m 0755 "$BIN_DIR/sidecar-web" "$BIN_DIR/sidecar-helper" "$BIN_DIR/sidecar-portal" "$BIN_DIR/sidecar-addons" "$F/bin/"
+install -m 0755 "$BIN_DIR"/sidecar-{web,helper,portal,addons,update} "$F/bin/"
 
 # Authelia, pinned and checksum-verified.
 tmp="$(mktemp -d)"
@@ -56,12 +57,13 @@ rm -rf "$tmp"
 cp -r "$DEPLOY/caddy" "$DEPLOY/authelia" "$DEPLOY/systemd" "$DEPLOY/boot" "$DEPLOY/guacd" "$DEPLOY/gadget" "$F/deploy/"
 install -m 0644 "$DEPLOY/versions.env" "$F/deploy/versions.env"
 install -m 0755 "$DEPLOY/sidecar-configure" "$F/deploy/sidecar-configure"
+grep -v "^#" "$HERE/stage-sidecar/00-packages/00-packages" > "$F/packages"
 install -m 0755 "$HERE/firstboot.sh" "$F/firstboot.sh"
 install -m 0755 "$HERE/firstboot-report.sh" "$F/firstboot-report.sh"
 install -m 0644 "$HERE/sidecar-firstboot.service" "$F/sidecar-firstboot.service"
 
 VERSION="${SIDECAR_VERSION:-$(git -C "$DEPLOY/.." describe --tags --always --dirty 2>/dev/null || echo dev)}"
-# Shown on the SIDECAR drive's pages.
+# Shown on the SIDECAR drive's pages and in Settings, and compared with new releases.
 echo "$VERSION" > "$F/VERSION"
 cat > "$PG/config" <<EOF
 IMG_NAME="sidecar-$VERSION"

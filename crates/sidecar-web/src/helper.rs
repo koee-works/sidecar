@@ -91,6 +91,7 @@ impl IntoResponse for CallResult {
             CallResult::Ok(HelperResponse::PowerStatus { sleeping }) => {
                 Json(json!({ "sleeping": sleeping })).into_response()
             }
+            CallResult::Ok(HelperResponse::UpdateStatus(s)) => Json(s).into_response(),
             CallResult::Ok(HelperResponse::RescueReply(r)) => Json(r).into_response(),
             CallResult::Ok(HelperResponse::RescueStatus(s)) => Json(s).into_response(),
             CallResult::Ok(HelperResponse::PortalSignIn(p)) => Json(p).into_response(),

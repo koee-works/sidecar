@@ -13,6 +13,11 @@ on:
         type: string
         required: false
         default: ""
+      version:
+        description: What the image calls itself (default, what git describe says)
+        type: string
+        required: false
+        default: ""
   pull_request:
     paths:
       - "deploy/image/**"
@@ -22,6 +27,8 @@ on:
       - "deploy/gadget/**"
       - "deploy/guacd/**"
       - "deploy/systemd/**"
+      - "deploy/update/**"
+      - "crates/sidecar-update/**"
       - ".github/workflows/image.yml"
 
 jobs:
@@ -37,14 +44,9 @@ jobs:
       - uses: Swatinem/rust-cache@v2
       - run: cargo build --release --locked
       - name: Build image
+        env:
+          SIDECAR_VERSION: ${{ inputs.version }}
         run: deploy/image/build.sh target/release "$RUNNER_TEMP/image-build"
-      - name: Boot the image in an emulated Pi
-        timeout-minutes: 45
-        run: |
-          sudo apt-get update -q
-          sudo apt-get install -y -q qemu-system-arm device-tree-compiler mtools \
-            fdisk dosfstools exfatprogs ntfs-3g e2fsprogs
-          sudo deploy/image/boot-test.sh "$RUNNER_TEMP"/image-build/pi-gen/deploy/*.img.xz
       - uses: actions/upload-artifact@v4
         with:
           name: sidecar-image
@@ -59,4 +61,61 @@ jobs:
             target/release/sidecar-helper
             target/release/sidecar-portal
             target/release/sidecar-addons
+            target/release/sidecar-update
           retention-days: 14
+
+  boot:
+    name: Boot the image in an emulated Pi
+    needs: image
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.ref || github.sha }}
+      - uses: actions/download-artifact@v4
+        with:
+          name: sidecar-image
+          path: image
+      - run: |
+          sudo apt-get update -q
+          sudo apt-get install -y -q qemu-system-arm device-tree-compiler mtools \
+            fdisk dosfstools exfatprogs ntfs-3g e2fsprogs
+          sudo deploy/image/boot-test.sh image/*.img.xz
+
+  update:
+    # Sidecars out there update over the air, and nobody can log in to one that's stuck.
+    name: Update ${{ matrix.from }} to it, and back from a broken one
+    needs: image
+    strategy:
+      fail-fast: false
+      matrix:
+        # v0.4.1 has no updater and none of the packages add-ons need.
+        from: [the last release, v0.4.1]
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.ref || github.sha }}
+      - uses: actions/download-artifact@v4
+        with:
+          name: sidecar-image
+          path: image
+      - name: Get the old image
+        env:
+          GH_TOKEN: ${{ github.token }}
+          FROM: ${{ matrix.from }}
+        run: |
+          set -euo pipefail
+          tag="$FROM"
+          if [[ "$tag" != v* ]]; then
+            tag=$(gh api "repos/$GITHUB_REPOSITORY/releases?per_page=30" --jq \
+              '[.[] | select(.draft | not) | select(any(.assets[]; .name | endswith(".img.xz")))][0].tag_name')
+          fi
+          echo "Updating from $tag"
+          gh release download "$tag" --pattern '*.img.xz' --dir old
+      - run: |
+          sudo apt-get update -q
+          sudo apt-get install -y -q qemu-system-arm device-tree-compiler mtools
+          sudo deploy/update/update-test.sh old/*.img.xz image/*.img.xz

@@ -17,7 +17,7 @@ jobs:
       - run: cargo fmt --check
       - run: cargo clippy --all-targets --locked -- -D warnings
       - run: cargo test --locked
-      - run: bash -n deploy/install.sh
+      - run: bash -n deploy/install.sh && for f in deploy/image/*.sh deploy/update/*.sh; do bash -n "$f"; done
       - name: Design tokens are up to date and pass contrast checks
         run: python3 design/build_tokens.py --check
       - name: UI follows the Radix-based standard (docs/ui-standard.md)
@@ -59,4 +59,5 @@ jobs:
             target/release/sidecar-web
             target/release/sidecar-helper
             target/release/sidecar-portal
+            target/release/sidecar-update
             target/release/sidecar-addons

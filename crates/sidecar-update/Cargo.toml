@@ -1,0 +1,18 @@
+[package]
+name = "sidecar-update"
+description = "Sidecar's updater: fetches signed releases, installs them, and goes back if they don't start"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+sidecar-proto.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+anyhow.workspace = true
+base64 = "0.23.1"
+# Signature check (Ed25519) and SHA-256.
+ring = "0.17"
+
+[dev-dependencies]
+tempfile = "3.27.0"

@@ -900,6 +900,10 @@ impl NetCtl {
             | Request::EndSignInSessions
             | Request::SetClockFromHost { .. }
             | Request::PowerStatus
+            | Request::UpdateStatus
+            | Request::UpdateCheck
+            | Request::UpdateInstall
+            | Request::UpdateAutoCheck { .. }
             | Request::PowerOff
             | Request::Reboot
             | Request::Sleep

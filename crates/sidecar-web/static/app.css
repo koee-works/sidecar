@@ -380,6 +380,10 @@ input.mono { font-family: var(--sc-font-family-mono); letter-spacing: .02em; }
 .banner.portal-banner .hint { margin-top: var(--sc-space-1); color: var(--sc-color-text-muted); font-size: var(--sc-type-caption-size); line-height: var(--sc-type-caption-leading); letter-spacing: var(--sc-type-caption-tracking); }
 
 /* ---- power controls ---- */
+.update-state { margin-top: var(--sc-space-4); }
+.update-state p { margin: 0 0 var(--sc-space-2); }
+.update-auto { margin-top: var(--sc-space-4); }
+.update-auto .toggle { margin: 0; }
 .power-row { margin-top: var(--sc-space-4); flex-wrap: wrap; }
 .confirm { margin-top: var(--sc-space-3); padding: var(--sc-space-3); border-radius: var(--sc-radius-2);
            background: var(--sc-color-surface-sunken); border: var(--sc-border-width-thin) solid var(--sc-color-border); }
