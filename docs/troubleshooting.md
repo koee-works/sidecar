@@ -22,7 +22,12 @@ Find what you see, then try the fixes in order. New to Sidecar? Start with
 
 Check these first. They're limits of the current version, not something you did.
 
-- **Wi-Fi is off on the flashed image** (found in v0.3.0). The Wi-Fi list on **Network** stays
+- **v0.3.0 and v0.4.0 never finish their first start.** The green light keeps pulsing slowly and
+  the start page never opens. It's a fault in those two images, not your card, cable or computer.
+  Waiting, plugging in again or writing the same image again doesn't help. The fix is planned for
+  v0.4.1: when it's on the [releases page](https://github.com/koee-works/sidecar/releases), write
+  that image to the card.
+- **Wi-Fi is off on the flashed image** (v0.3.0 and v0.4.0). The Wi-Fi list on **Network** stays
   empty and the rescue hotspot can't start, because the image starts with the Wi-Fi radio off
   and Sidecar has no switch for it yet. Use an Ethernet cable for Sidecar's internet. If you
   know Linux, see [Turn Wi-Fi on by hand](#turn-wi-fi-on-by-hand).
@@ -35,7 +40,7 @@ Check these first. They're limits of the current version, not something you did.
 - **The browser warns about the certificate**, until you
   [trust it](getting-started.md#trust-sidecars-certificate).
 
-The last four go away once Sidecar has its own domain.
+The sslip.io, USB-only, sharing and certificate problems go away once Sidecar has its own domain.
 
 ## Starting up
 
@@ -119,13 +124,19 @@ The full list is in Raspberry Pi's documentation, under
 
 The slow pulse means Linux is running, but Sidecar isn't ready yet.
 
+**Using the v0.3.0 or v0.4.0 image?** Stop here: those two always get stuck on their first start, and
+nothing below helps. You need v0.4.1 or later (see [Known problems](#known-problems)). The version is
+in the name of the image file you downloaded.
+
+With any other version:
+
 1. Wait five minutes on the very first start, three on later ones.
 2. Open http://10.12.194.1/. If **Sidecar is connected** appears, choose **Open Sidecar** and see
    whether it works anyway.
 3. Unplug Sidecar, wait ten seconds, and plug it in again.
 4. If you had already set up an account, sign-in may be what's failing.
    [Reset the account](#reset-files): your notes and files stay, and your recovery key opens them.
-5. If this is a new card, write it again.
+5. If this is a new card, write it again with the newest version.
 
 To see what it's waiting for, connect a screen to the Pi's **HDMI 0** port (the one next to the
 USB-C port) with a micro-HDMI cable before you plug Sidecar in. Startup messages appear there. A
