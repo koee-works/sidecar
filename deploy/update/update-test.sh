@@ -40,6 +40,12 @@ start() {
   grep -aqE "$2" "$W/$n.log" || fail "failed: $1" "$W/$n.log"
 }
 RESTART='reboot: Restarting system'
+# log_to_console UNIT [LINE]: on the mounted card, and another line for its [Service] section
+log_to_console() {
+  mkdir -p "$W/root/etc/systemd/system/$1.service.d"
+  printf '[Service]\nStandardOutput=journal+console\nStandardError=journal+console\n%s\n' "${2:-}" \
+    > "$W/root/etc/systemd/system/$1.service.d/test.conf"
+}
 
 [[ -f "$W/key.pem" ]] || openssl genpkey -algorithm ed25519 -out "$W/key.pem"
 openssl pkey -in "$W/key.pem" -pubout -out "$W/key.pub"
@@ -48,7 +54,21 @@ GOOD="$(python3 -I -c 'import json,sys; print(json.load(open(sys.argv[1]))["vers
 
 if [[ ! -f "$W/disk.img" ]]; then
   prepare_emulator "$OLD" "$W"
-  start "first boot of the old version" "$RESTART"
+  mount_root "$W"
+  log_to_console sidecar-firstboot
+  umount "$W/root"
+  # firstboot.sh restarts to try again if the USB link's network profile didn't get made.
+  for try in 1 2 3; do
+    start "first boot of the old version, try $try" "$RESTART"
+    mount_root "$W"
+    ready=0
+    [[ -e "$W/root/var/lib/sidecar-firstboot.done" ]] && ready=1
+    umount "$W/root"
+    [[ $ready -eq 0 ]] || break
+    echo "update-test: it restarted before it was set up. Last console output:"
+    console_tail "$W/$n.log"
+  done
+  [[ $ready -eq 1 ]] || fail "the old version never finished its first boot" "$W/$n.log"
 fi
 
 # put_on_card BUNDLE: what the owner does, plus logs on the console and the throwaway key
@@ -58,9 +78,7 @@ put_on_card() {
   cp "$W/key.pub" "$W/root/etc/sidecar-update-test.pub"
   local u
   for u in recover verify staged; do
-    mkdir -p "$W/root/etc/systemd/system/sidecar-update-$u.service.d"
-    printf '[Service]\nStandardOutput=journal+console\nStandardError=journal+console\nEnvironment=SIDECAR_UPDATE_KEY_FILE=/etc/sidecar-update-test.pub\n' \
-      > "$W/root/etc/systemd/system/sidecar-update-$u.service.d/test.conf"
+    log_to_console "sidecar-update-$u" "Environment=SIDECAR_UPDATE_KEY_FILE=/etc/sidecar-update-test.pub"
   done
   umount "$W/root"
 }
