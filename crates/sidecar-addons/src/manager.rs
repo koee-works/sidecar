@@ -454,10 +454,19 @@ impl Manager {
             .ok();
         if let Err(e) = system::run("/usr/bin/systemctl", &[verb, &unit]).await {
             tracing::error!(id, "{e:#}");
+            let show = ["show", "--property=Result", "--value", &unit];
+            let result = system::run("/usr/bin/systemctl", &show).await;
             // Don't let systemd keep trying behind a "failed" on the page.
             system::run("/usr/bin/systemctl", &["stop", &unit])
                 .await
                 .ok();
+            if result.is_ok_and(|r| r.trim() == "oom-kill") {
+                bail!(
+                    "{} didn't start: it needs more than its {} MB of memory",
+                    m.name,
+                    m.needs.memory_mb
+                );
+            }
             bail!("{} didn't start. The Sidecar's log says why", m.name);
         }
         let deadline = tokio::time::Instant::now() + READY_LIMIT;

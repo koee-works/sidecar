@@ -220,8 +220,9 @@ impl Manifest {
         check(valid_mount(&self.data), "bad data path")?;
         check(self.page.port != 0, "bad page port")?;
         check(
-            (32..=2048).contains(&self.needs.memory_mb),
-            "memory_mb must be 32 to 2048",
+            // Podman starts inside the limit too, and needs a good part of the minimum itself.
+            (96..=2048).contains(&self.needs.memory_mb),
+            "memory_mb must be 96 to 2048",
         )?;
         check(self.folders.len() <= 4, "at most 4 folders")?;
         let mut mounts = vec![self.data.as_str()];
@@ -342,6 +343,7 @@ mod tests {
             ("name = \"Music\"", "name = \"Mu\\u202Esic\""),
             ("name = \"Music\"", "name = \"Music\\nUser=root\""),
             ("memory_mb = 384", "memory_mb = 9000"),
+            ("memory_mb = 384", "memory_mb = 32"),
             ("default = \"@every 1h\"", "default = \"rm -rf\""),
             ("ND_LOGLEVEL = ", "\"ND LOGLEVEL\" = "),
         ] {

@@ -133,7 +133,7 @@ one, which covers every processor. These are all the fields; anything else is re
 | `image`, `download_mb` | The image with its `@sha256:` digest (the multi-platform index, with arm64) |
 | `data` | Where the program keeps its data |
 | `[page] port` | The port its web page listens on |
-| `[needs] network, memory_mb` | `none`, `internet` or `home`, and the memory limit (32 to 2048) |
+| `[needs] network, memory_mb` | `none`, `internet` or `home`, and the memory limit (96 to 2048), which also has to hold Podman while it starts |
 | `[[folders]] name, path` | Up to 4 folders the owner fills from the Files page, read-only for the add-on |
 | `[env]`, `[[settings]]` | Fixed environment, and choices the owner can change. Not for secrets |
 

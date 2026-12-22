@@ -169,7 +169,7 @@ data = "/data"
 port = 8080
 [needs]
 network = "$3"
-memory_mb = 32
+memory_mb = 96
 [env]
 WHOAMI_PORT_NUMBER = "8080"
 TOML
