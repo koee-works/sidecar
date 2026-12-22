@@ -26,7 +26,9 @@ if ! systemctl is-enabled --quiet rpi-usb-gadget-ics.service 2>/dev/null || ! sh
   # (deploy/gadget/install-gadget.sh); the USB controller overlay and the usb0 profiles are
   # what count. This unit runs after NetworkManager, but wait for it to answer anyway.
   nm_up || echo "sidecar-firstboot: NetworkManager isn't answering yet"
-  rpi-usb-gadget on || echo "sidecar-firstboot: rpi-usb-gadget on reported an error"
+  # -f: on a board missing from its list (Pi 400, Compute Module 4) it asks "continue? (y/n)"
+  # and, with nobody to answer, asks forever.
+  rpi-usb-gadget on -f </dev/null || echo "sidecar-firstboot: rpi-usb-gadget on reported an error"
   NEED_REBOOT=1
 fi
 PROFILE_OK=1

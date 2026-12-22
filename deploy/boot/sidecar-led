@@ -5,6 +5,7 @@
 #   sidecar-led setup     double blink (heartbeat): waiting for setup in the browser
 #   sidecar-led ready     steady on: set up, the dashboard can be reached
 #   sidecar-led sleeping  short flash every 3 s: low-power mode, wake it from the dashboard
+#   sidecar-led problem   fast blink (5 times a second): first boot failed, see sidecar-problem.txt
 #   sidecar-led auto      ready, setup or booting, worked out from the system's state
 #   sidecar-led default   back to the stock SD-card activity blink
 #
@@ -31,12 +32,17 @@ case "${1:-}" in
       echo 100 2>/dev/null > "$L/delay_on"
       echo 2900 2>/dev/null > "$L/delay_off"
     fi ;;
+  problem)
+    if trigger timer; then
+      echo 100 2>/dev/null > "$L/delay_on"
+      echo 100 2>/dev/null > "$L/delay_off"
+    fi ;;
   auto)
     if systemctl is-active --quiet authelia.service; then exec "$0" ready
     elif [ -e /etc/authelia/users.yml ]; then exec "$0" booting
     else exec "$0" setup
     fi ;;
   default) trigger mmc0 ;;
-  *) echo "usage: sidecar-led booting|setup|ready|sleeping|auto|default" >&2; exit 2 ;;
+  *) echo "usage: sidecar-led booting|setup|ready|sleeping|problem|auto|default" >&2; exit 2 ;;
 esac
 exit 0

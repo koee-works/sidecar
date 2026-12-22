@@ -10,6 +10,10 @@ Before=caddy.service sidecar-helper.service sidecar-web.service authelia.service
 [Service]
 Type=oneshot
 ExecStart=/usr/local/lib/sidecar/firstboot.sh
+# There's no screen and no login: on failure, blink fast and leave the log on the boot partition.
+ExecStopPost=-/usr/local/lib/sidecar/firstboot-report.sh
+# Normally well under a minute. Oneshot units have no time limit by default.
+TimeoutStartSec=10min
 RemainAfterExit=yes
 
 [Install]

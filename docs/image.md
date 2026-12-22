@@ -47,6 +47,7 @@ Sidecar has no screen, so the Pi's green activity LED shows what it's doing
 | --- | --- |
 | Slow pulse (1 s on, 1 s off) | Starting up. The first boot takes about two minutes and restarts once. |
 | Double blink | Ready for setup: open http://10.12.194.1/ on the plugged-in computer. |
+| Fast blink (5 times a second) | First boot failed. `sidecar-problem.txt` on the card's **bootfs** drive has the log. |
 | Steady | Set up. Sign in to use it. |
 | Red flashing | Not enough power (the Pi's firmware does this). Use another port or a powered hub. |
 

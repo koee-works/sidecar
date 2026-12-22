@@ -33,8 +33,10 @@ sidecar.__DOMAIN__ {
 	}
 
 	# Authelia isn't running yet on a freshly flashed Sidecar: send people to setup.
-	handle_errors 502 {
-		redir * /setup 302
+	# (Written for Debian's Caddy 2.6: `handle_errors 502` needs 2.8.)
+	handle_errors {
+		@not_up expression {http.error.status_code} == 502
+		redir @not_up /setup 302
 	}
 }
 

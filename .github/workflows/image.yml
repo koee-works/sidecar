@@ -17,6 +17,11 @@ on:
     paths:
       - "deploy/image/**"
       - "deploy/sidecar-configure"
+      - "deploy/boot/**"
+      - "deploy/caddy/**"
+      - "deploy/gadget/**"
+      - "deploy/guacd/**"
+      - "deploy/systemd/**"
       - ".github/workflows/image.yml"
 
 jobs:

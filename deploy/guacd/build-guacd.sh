@@ -31,7 +31,7 @@ if [[ -x /usr/local/sbin/guacd && "$(cat "$marker" 2>/dev/null)" == "$build_id" 
 fi
 
 # Build dependencies. The -dev packages pull in the runtime libraries guacd needs; only the
-# -dev packages are removed afterwards, so the libraries stay.
+# -dev packages are removed afterwards, and the libraries are marked to stay.
 DEV_PKGS=(libcairo2-dev libjpeg-dev libpng-dev uuid-dev freerdp3-dev libvncserver-dev libssl-dev libwebp-dev)
 apt-get install -y -q build-essential pkg-config libtool-bin patch "${DEV_PKGS[@]}"
 
@@ -74,6 +74,13 @@ for f in /usr/local/sbin/guacd /usr/local/lib/libguac-client-rdp.so /usr/local/l
     exit 1
   fi
 done
+
+# The runtime libraries came in as dependencies of the -dev packages. Mark them as wanted, or
+# the next autoremove (the image build's export step runs one) takes them away.
+for f in /usr/local/sbin/guacd /usr/local/lib/libguac-client-{rdp,vnc}.so; do
+  ldd "$f" | awk '$3 ~ "^/" { print $3 }'
+done | sort -u | grep -v '^/usr/local/' | xargs -r realpath | xargs -r dpkg -S | cut -d: -f1 \
+  | sort -u | xargs -r apt-mark manual
 
 apt-get purge -y -q "${DEV_PKGS[@]}"
 install_unit
