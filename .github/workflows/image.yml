@@ -59,6 +59,9 @@ jobs:
           path: |
             target/release/sidecar-web
             target/release/sidecar-helper
+            target/release/sidecar-portal
+            target/release/sidecar-addons
+            target/release/sidecar-update
           retention-days: 14
 
   boot:
@@ -76,13 +79,19 @@ jobs:
           path: image
       - run: |
           sudo apt-get update -q
-          sudo apt-get install -y -q qemu-system-arm device-tree-compiler mtools
+          sudo apt-get install -y -q qemu-system-arm device-tree-compiler mtools \
+            fdisk dosfstools exfatprogs ntfs-3g e2fsprogs
           sudo deploy/image/boot-test.sh image/*.img.xz
 
   update:
     # Sidecars out there update over the air, and nobody can log in to one that's stuck.
-    name: Update the last release to it, and back from a broken one
+    name: Update ${{ matrix.from }} to it, and back from a broken one
     needs: image
+    strategy:
+      fail-fast: false
+      matrix:
+        # v0.4.1 has no updater and none of the packages add-ons need.
+        from: [the last release, v0.4.1]
     runs-on: ubuntu-24.04-arm
     timeout-minutes: 120
     steps:
@@ -93,13 +102,17 @@ jobs:
         with:
           name: sidecar-image
           path: image
-      - name: Get the last release's image
+      - name: Get the old image
         env:
           GH_TOKEN: ${{ github.token }}
+          FROM: ${{ matrix.from }}
         run: |
           set -euo pipefail
-          tag=$(gh api "repos/$GITHUB_REPOSITORY/releases?per_page=30" --jq \
-            '[.[] | select(.draft | not) | select(any(.assets[]; .name | endswith(".img.xz")))][0].tag_name')
+          tag="$FROM"
+          if [[ "$tag" != v* ]]; then
+            tag=$(gh api "repos/$GITHUB_REPOSITORY/releases?per_page=30" --jq \
+              '[.[] | select(.draft | not) | select(any(.assets[]; .name | endswith(".img.xz")))][0].tag_name')
+          fi
           echo "Updating from $tag"
           gh release download "$tag" --pattern '*.img.xz' --dir old
       - run: |

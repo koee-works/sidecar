@@ -12,6 +12,7 @@ use crate::state::Trial;
 const CORE: &[&str] = &[
     "sidecar-helper.service",
     "sidecar-web.service",
+    "sidecar-addons.service",
     "caddy.service",
 ];
 

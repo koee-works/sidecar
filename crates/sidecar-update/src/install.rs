@@ -485,6 +485,7 @@ pub fn verify(p: &Paths) -> Result<()> {
         "caddy.service",
         "sidecar-web.service",
         "authelia.service",
+        "sidecar-addons.service",
         "sidecar-helper.service",
         "guacd.service",
     ]);

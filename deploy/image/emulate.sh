@@ -52,19 +52,24 @@ stop_emulator() {
   QEMU=""
 }
 
-# boot DIR LOG LIMIT PATTERN: runs the Pi until PATTERN shows up on its console, then stops it
+# boot DIR LOG LIMIT PATTERN: runs the Pi until PATTERN shows up on its console, then stops it.
+# DIR/usb.img, if there is one, is a USB stick in it. EMULATE_NET=1 gives it internet (wired).
 boot() {
   # Read again for every start: the first one grows the system partition to fill the card
   # ("resize"), gives the card a new ID, and writes both down there.
   local args
   args="$(mtype -i "$1/disk.img@@$(partition_offset "$1/disk.img" 1)" ::cmdline.txt \
     | tr -d '\r\n' | sed 's/console=[^ ]* *//g')"
+  local usb=()
+  [[ -f "$1/usb.img" ]] && usb+=(-drive "file=$1/usb.img,if=none,id=usb,format=raw" -device usb-storage,drive=usb,removable=on)
+  # A Raspberry Pi MAC address: Linux calls the adapter eth0, not usb0 (the link to the computer).
+  [[ "${EMULATE_NET:-0}" -eq 1 ]] && usb+=(-netdev user,id=net -device usb-net,netdev=net,mac=b8:27:eb:12:34:56)
   # Without the blacklist the emulated watchdog resets the Pi in the initramfs. It also means
   # the Pi can't restart itself, so each boot is started from here.
   qemu-system-aarch64 -M raspi3b -m 1G -smp 4 -display none -monitor none \
     -kernel "$1/Image" -initrd "$1/initramfs8" -dtb "$1/bcm2710-rpi-3-b.dtb" \
     -append "console=ttyAMA1,115200 $args loglevel=4 initcall_blacklist=bcm2835_wdt_driver_init" \
-    -drive "file=$1/disk.img,if=sd,format=raw" -serial "file:$2" &
+    -drive "file=$1/disk.img,if=sd,format=raw" "${usb[@]}" -serial "file:$2" &
   QEMU=$!
   local end=$((SECONDS + $3)) ok=1
   while (( SECONDS < end )) && kill -0 "$QEMU" 2>/dev/null; do

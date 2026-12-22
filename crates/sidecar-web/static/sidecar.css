@@ -43,8 +43,9 @@ code { padding: 0.1em 0.25em; }
 pre { padding: var(--sc-space-3); overflow: auto; }
 
 /* Link (Radix Link, underline on hover). */
-a { color: var(--sc-color-accent); text-decoration: none; text-underline-offset: 0.15em; }
-a:hover { text-decoration: underline; text-decoration-color: color-mix(in oklab, currentColor 50%, transparent); }
+/* :where, so a link styled as a button (.sc-btn, .button) keeps the button's colours. */
+:where(a) { color: var(--sc-color-accent); text-decoration: none; text-underline-offset: 0.15em; }
+:where(a):hover { text-decoration: underline; text-decoration-color: color-mix(in oklab, currentColor 50%, transparent); }
 
 :focus-visible {
   outline: var(--sc-focus-width) solid var(--sc-color-focus-ring);

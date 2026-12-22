@@ -403,6 +403,11 @@ Writing the card erases your notes and files, and Sidecar has no backup feature 
 | A session ended with "The vault locked" | Unlock the vault and connect again |
 | Files: can't open a folder on this computer | Only Chrome and Edge can. In Firefox and Safari, pick the files instead. |
 | Files: an upload is refused | Sidecar keeps 1 GB free. Delete something first. |
+| Files: a USB drive isn't listed | It must be in one of the Pi's own USB ports, not the computer's. Wait a few seconds, then try another port. A drive that isn't formatted isn't listed. |
+| Files: a USB drive is listed but can't be opened | Encrypted drives and Mac formats (APFS, HFS+) don't work. FAT, exFAT, NTFS and ext4 do. |
+| Files: a USB drive is read-only | It's write-protected, or Windows didn't shut it down fully. Plug it into Windows, eject it there, and try again. |
+| Files: a drive won't eject | Something is still being copied to it. Wait for that, then eject again. |
+| Sidecar restarts when a USB drive is plugged in | The drive draws too much power. Use one with its own power supply, or a powered USB hub. |
 | Clipboard or screen capture is missing | They need a [trusted certificate](getting-started.md#trust-sidecars-certificate), and some work computers block them |
 
 ## Logs and commands

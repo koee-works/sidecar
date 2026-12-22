@@ -45,6 +45,9 @@ access_control:
     # Prototype: password only. Switch to 'two_factor' once a passkey or TOTP is enrolled.
     - domain: 'sidecar.__DOMAIN__'
       policy: 'one_factor'
+    # Add-on pages (docs/addons.md).
+    - domain: '*.apps.__DOMAIN__'
+      policy: 'one_factor'
 
 session:
   cookies:

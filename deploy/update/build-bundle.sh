@@ -45,7 +45,7 @@ for f in usr/lib/sysusers.d/{authelia,guacd}.conf \
          etc/systemd/system/{authelia,guacd}.service etc/systemd/system/sidecar-*.{service,path,timer}; do
   [[ -f "$f" && ! -L "$f" ]] && FILES+=("$f")
 done
-for must in usr/local/bin/{sidecar-web,sidecar-helper,sidecar-update,authelia} usr/local/share/sidecar/deploy/sidecar-configure; do
+for must in usr/local/bin/{sidecar-web,sidecar-helper,sidecar-portal,sidecar-addons,sidecar-update,authelia} usr/local/share/sidecar/deploy/sidecar-configure; do
   [[ -x "$must" ]] || die "$must is missing from the image"
 done
 

@@ -30,6 +30,20 @@ jobs:
         run: deploy/caddy/test-caddyfile.sh
       - run: deploy/gadget/test-gadget.sh
 
+  addons:
+    # Installs the real Music add-on on this throwaway machine: encryption, isolation, locking.
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo build -p sidecar-addons --locked
+      - run: sudo apt-get update -q && sudo apt-get install -y -q podman passt slirp4netns uidmap netavark nftables caddy
+      - name: The Caddyfile, filled in as on a Sidecar
+        run: sed -e 's/__DOMAIN__/10.12.194.1.sslip.io/g' -e 's/__PI_IP__/10.12.194.1/g' deploy/caddy/Caddyfile.tmpl > "$RUNNER_TEMP/Caddyfile"
+      - run: sudo ADDONS_TEST=throwaway-machine CADDYFILE="$RUNNER_TEMP/Caddyfile" deploy/addons/test-addons.sh target/debug/sidecar-addons
+
   build-arm64:
     # Same CPU architecture as the Pi 4's 64-bit OS.
     runs-on: ubuntu-24.04-arm
@@ -46,3 +60,4 @@ jobs:
             target/release/sidecar-helper
             target/release/sidecar-portal
             target/release/sidecar-update
+            target/release/sidecar-addons

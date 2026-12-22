@@ -15,7 +15,8 @@ NEW="$(realpath "${2:?usage: update-test.sh OLD_IMAGE NEW_IMAGE}")"
 HERE="$(cd "$(dirname "$0")" && pwd)"
 # shellcheck source=deploy/image/emulate.sh
 source "$HERE/../image/emulate.sh"
-LIMIT=1200   # for each start; emulation is slow
+LIMIT=2400   # for each start; emulation is slow, and so is its network
+EMULATE_NET=1   # an old version may be missing Debian packages the new one needs
 
 W="${UPDATE_TEST_DIR:-$(mktemp -d)}"
 cleanup() {
@@ -94,6 +95,18 @@ YML
   chmod 0640 "$W/root/etc/authelia/users.yml"
   install -d "$W/root/var/lib/sidecar"
   echo "a note" > "$W/root/var/lib/sidecar/keep-me"
+  # QEMU's network adapter has the USB ID of a computer-to-computer cable, for which
+  # NetworkManager doesn't ask for an address by itself.
+  install -m 0600 /dev/stdin "$W/root/etc/NetworkManager/system-connections/update-test.nmconnection" <<'NM'
+[connection]
+id=update-test
+type=ethernet
+interface-name=eth0
+[ipv4]
+method=auto
+[ipv6]
+method=disabled
+NM
 fi
 umount "$W/root"
 

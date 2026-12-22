@@ -5,23 +5,30 @@ import { vault } from "../vault.js";
 import { KIND, setStatus, statusTile, TS_STATE } from "../ui.js";
 import { sleepBanner } from "../power.js";
 import { updateNotice } from "../update.js";
+import { addons, isInstalled } from "../addons.js";
 
 export function renderHome(main) {
   const internet = statusTile("Internet", "globe");
   const tailscale = statusTile("Home network (Tailscale)", "house");
   const vaultTile = statusTile("Vault", "lock");
   const asleep = sleepBanner();
+  const tiles = h("div", { class: "tiles" });
+  const tile = (href, ic, name, text) => h("a", { class: "tile", href }, icon(ic, "sc-icon--lg"), h("strong", {}, name), h("span", {}, text));
+  const drawTiles = () => tiles.replaceChildren(
+    tile("#/notes", "notebook-pen", "Notes", "Encrypted markdown notes"),
+    tile("#/files", "folder", "Files", "Encrypted files, and this computer's"),
+    ...addons.list.filter(isInstalled).map((a) => tile(`#/addon/${a.id}`, a.icon, a.name, a.summary)),
+    tile("#/network", "network", "Network", "Wi-Fi, USB link and Tailscale"),
+    tile("#/settings", "settings", "Settings", "Vault, account, updates and power"));
+  drawTiles();
+  addons.listeners.add(drawTiles);
   main.append(h("div", { class: "page" },
     h("div", { class: "page-head" }, h("div", {}, h("h1", {}, "Home"), h("p", { class: "muted" }, "Your Sidecar at a glance."))),
     asleep,
     updateNotice(),
     h("div", { class: "status-strip" }, internet.el, tailscale.el, vaultTile.el),
     h("h3", {}, "Apps"),
-    h("div", { class: "tiles" },
-      h("a", { class: "tile", href: "#/notes" }, icon("notebook-pen", "sc-icon--lg"), h("strong", {}, "Notes"), h("span", {}, "Encrypted markdown notes")),
-      h("a", { class: "tile", href: "#/files" }, icon("folder", "sc-icon--lg"), h("strong", {}, "Files"), h("span", {}, "Encrypted files, and this computer's")),
-      h("a", { class: "tile", href: "#/network" }, icon("network", "sc-icon--lg"), h("strong", {}, "Network"), h("span", {}, "Wi-Fi, USB link and Tailscale")),
-      h("a", { class: "tile", href: "#/settings" }, icon("settings", "sc-icon--lg"), h("strong", {}, "Settings"), h("span", {}, "Vault, account, updates and power")))));
+    tiles));
 
   api("GET", "/api/network").then((n) => {
     if (!n.primary) return setStatus(internet, "Offline", "warn");
@@ -42,5 +49,5 @@ export function renderHome(main) {
     st === "unlocked" ? "ok" : "warn");
   vault.refresh().then(() => showVault(vault.state)).catch(() => setStatus(vaultTile, "Unknown", "warn"));
   vault.listeners.add(showVault);
-  return () => { vault.listeners.delete(showVault); asleep.dispose(); };
+  return () => { vault.listeners.delete(showVault); addons.listeners.delete(drawTiles); asleep.dispose(); };
 }

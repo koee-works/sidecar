@@ -20,6 +20,7 @@ mod setup;
 mod tailscale;
 mod tsctl;
 mod update;
+mod usb;
 mod wifi;
 mod zerotier;
 
@@ -364,6 +365,9 @@ async fn perform_inner(req: Request, app: &Arc<App>) -> Response {
         Request::Reboot => power::schedule(power::Off::Reboot)
             .await
             .map(|()| Response::Done),
+        Request::UsbDrives => usb::list().map(|drives| Response::UsbDrives { drives }),
+        Request::UsbDriveEject { id } => usb::eject(&id).await.map(|()| Response::Done),
+        Request::UsbDriveOpen { id } => usb::open(&id).await.map(|()| Response::Done),
         other => Err(anyhow::anyhow!("unhandled action {other}")),
     };
     result.unwrap_or_else(|e| {

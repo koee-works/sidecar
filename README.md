@@ -25,6 +25,7 @@ AI will be an optional add-on module, never part of the core.
 - [Security model](docs/security.md)
 - [Architecture](docs/architecture.md)
 - [Host connection](docs/host-connection.md): USB link, trusted HTTPS, files, clipboard, printing, screen capture, links
+- [Add-ons](docs/addons.md): optional apps such as Music, how they're kept apart, and how to add one
 - [UI standard](docs/ui-standard.md): the Radix-based design language every screen follows
 
 ## Layout
@@ -35,6 +36,8 @@ crates/sidecar-helper   privileged helper (Unix socket, NetworkManager, Tailscal
 crates/sidecar-web      web app and dashboard
 crates/sidecar-hostlink connection to the host computer (page at /host/, LocalSend receiver)
 crates/sidecar-update   over-the-air updates: signature check, install, going back
+crates/sidecar-addons   add-on manager (rootless Podman, encrypted folders, firewall)
+deploy/addons/          the add-on catalog
 deploy/install.sh       installer for a running Pi (over SSH)
 deploy/sidecar-configure  per-device configuration, shared by the installer and the image
 deploy/image/           recipe for the flashable image (pi-gen stage, first-boot service)

@@ -29,7 +29,8 @@ have no updater. After that, updates come over the air.
    update, and restarts by itself. Leave it plugged in for about five minutes.
 
 If the version needs Debian packages the card doesn't have, the Sidecar waits for its own
-internet connection (Wi-Fi, say) before it installs. It keeps working as it is until then.
+internet connection (Wi-Fi, say) before it installs. It keeps working as it is until then. A card
+from before v0.5.0 always needs this once, for the programs that run add-ons.
 
 ## What an update is
 
@@ -42,7 +43,9 @@ Each release carries, next to the image:
 | `sidecar-update.json.sig` | Ed25519 signature of `sidecar-update.json` |
 
 Raspberry Pi OS and Debian packages aren't upgraded by this, except that packages a version
-newly needs get installed. The kernel and boot partition are never touched.
+newly needs get installed. The kernel isn't touched either. On the boot partition, only
+`sidecar-configure` may add a start option (`cgroup_enable=memory`, for add-ons), and going back
+leaves it there: older versions ignore it.
 
 ## How it installs
 
@@ -60,7 +63,7 @@ can only ask the helper to start them; it can't choose a version or an address.
 4. **Install**: writes `trial.json`, copies the new files in, and runs the new version's
    `sidecar-configure`. If that fails, the old files go back at once, without a restart.
 5. **Restart, on trial**: `sidecar-update-verify` waits up to six minutes for the helper, the web
-   app, Caddy and Authelia to answer, and for the USB gadget, guacd and Tailscale to run if they
+   app, Caddy and Authelia to answer, for the add-on manager to run, and for the USB gadget, guacd and Tailscale to run if they
    ran before. All of it has to hold for 30 seconds.
 6. **Keep or go back**: the backup is deleted, or put back followed by another restart.
 
@@ -83,7 +86,8 @@ round**. A change to the vault's format needs one release that reads both first.
 
 ## Testing
 
-CI updates the last release's image to the new one in an emulated Pi
+CI updates the last release's image, and v0.4.1's (the oldest version that finishes its first
+start), to the new one in an emulated Pi
 (`deploy/update/update-test.sh`, in the **Image** workflow), then pulls the plug during an install,
 then installs a version whose web app can't start, and checks each time that the right version
 runs and the owner's data is still there. A release that fails this isn't published. The USB link

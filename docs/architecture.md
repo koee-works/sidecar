@@ -24,6 +24,7 @@
 | Authelia 4.39.20 | `authelia` | Sign-in. File-based users, SQLite, argon2id tuned to 64 MiB / 2 threads for the Pi |
 | `sidecar-web` | `sidecar` (no privileges) | Dashboard (Home, Notes, Files, Remote, Network, Settings) and JSON API on localhost. Refuses any request without `Remote-User`. Holds the encrypted vault in `/var/lib/sidecar/vault` |
 | `sidecar-helper` | root, group `sidecar` | A closed list of system actions. Socket mode 0660, so only `sidecar` and root can call it |
+| `sidecar-addons` | root, group `sidecar` | Installs and runs optional apps in rootless containers, each under its own account. A closed list of actions, like the helper. See [addons.md](addons.md) |
 | `guacd` (built from source, 1.6.0) | `guacd`, sandboxed | Remote desktop engine (RDP, VNC) for the Remote page. Localhost:4822 only; `sidecar-web` is its only client. Optional: SSH works without it. See [remote.md](remote.md) |
 | `sidecar-portal` | `sidecar-portal` (no privileges but `CAP_NET_RAW`) | Captive portal sign-in proxy on port 8098, USB link only. Runs only while a sign-in is open (`sidecar-portal.path`). See [networking](networking.md#6-captive-portals-hotel-and-cafe-sign-in-pages) |
 | `sidecar-update` | root, only while checking or updating | Downloads, verifies and installs new versions, and goes back if one doesn't work. See [updates.md](updates.md) |
@@ -38,6 +39,7 @@ commands, paths or URLs from the caller.
 | :-- | :-- | :-- |
 | List Wi-Fi | `{"action":"wifi_list","rescan":false}` | NetworkManager over D-Bus (`GetAllAccessPoints`, optional `RequestScan`) |
 | Tailscale status | `{"action":"tailscale_status"}` | `GET /localapi/v0/status` on `/var/run/tailscale/tailscaled.sock` |
+| USB drives | `{"action":"usb_drives"}`, `{"action":"usb_drive_open","id":"sda1"}`, `usb_drive_eject {id}` | List USB file systems from sysfs and udev; mount or unmount one through `sidecar-usb-drive@.service` |
 | Network status | `{"action":"network_status"}` | NetworkManager devices plus the networking controller: uplinks, USB mode and dashboard address, VPN profiles, pending change |
 | Join Wi-Fi | `{"action":"wifi_connect","ssid":"…","passphrase":"…"}` | Checkpoint, `AddAndActivateConnection`, answers a pending change |
 | Confirm / undo | `confirm_change {id, token}`, `rollback_change {id}` | `CheckpointDestroy` / `CheckpointRollback`, or restoring Tailscale prefs |
@@ -62,6 +64,8 @@ All under the Authelia-protected hostname. Writes need a same-origin request.
 | `GET /api/vault`, `POST /api/vault/{setup,unlock,lock,recover,recovery-key}` | Vault state, unlock, recovery key |
 | `GET/POST /api/notes`, `GET/PUT/DELETE /api/notes/{id}` | Notes (423 when the vault is locked, 409 on an edit conflict) |
 | `/api/files/*` | Files, encrypted in the vault (see [files.md](files.md)) |
+| `/api/drives/*` | USB drives plugged into the Pi (see [files.md](files.md#usb-drives)) |
+| `/api/addons/*` | Add-ons: list, install, remove, options, and the folders the owner fills (see [addons.md](addons.md)) |
 | `/api/remote/*` | Remote: saved SSH/RDP/VNC connections, SSH keys, trusted servers, and the session WebSockets (see [remote.md](remote.md)) |
 | `POST /api/markdown` | Sanitised markdown preview |
 | `GET /api/network`, `GET /api/wifi`, `POST /api/wifi/connect` | Network status, Wi-Fi list, join (answers a pending change) |
@@ -91,8 +95,7 @@ for local development only.
 
 ## Not in this prototype
 
-- The AI module. It stays an optional add-on and will plug in beside `sidecar-web`, never
-  into the core.
+- The AI module. It will be an optional [add-on](addons.md), never part of the core.
 - A real domain and publicly trusted certificates (Caddy DNS-01 once the domain is bought).
 - Files and the app launcher.
 - Routing the host's traffic through the VPN.

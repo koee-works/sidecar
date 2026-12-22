@@ -3,6 +3,7 @@
 import { $, h } from "./core.js";
 import { vault } from "./vault.js";
 import { dropPage } from "./router.js";
+import { dropFrames } from "./addons.js";
 import { power, showPoweringDown } from "./power.js";
 import { statusBar } from "./statusbar.js";
 
@@ -16,6 +17,7 @@ export let gone = false;
 function hideEverything() {
   gone = true;
   dropPage();
+  dropFrames(true);
   vault.listeners.clear();
   for (const el of document.querySelectorAll("textarea, input")) el.value = "";
   if (power.expecting) {

@@ -119,4 +119,6 @@ cat <<EOF
 Done: $VERSION is on the card (it has $OLD now).
 Eject both drives, put the card back in the Pi and plug it in. It starts as usual, installs
 the update, and restarts by itself. Give it about five minutes before you unplug it.
+If Settings still shows $OLD after that, connect Sidecar to the internet (Network page): it
+may have to download parts this version needs, and installs by itself once it can.
 EOF

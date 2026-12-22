@@ -4,8 +4,9 @@
 #
 #   deploy/image/build.sh BIN_DIR [WORK_DIR]
 #
-# BIN_DIR holds aarch64 builds of sidecar-web, sidecar-helper, sidecar-portal and sidecar-update (CI builds
-# them on an arm64 runner). Needs Docker. Output: WORK_DIR/pi-gen/deploy/*.img.xz
+# BIN_DIR holds aarch64 builds of sidecar-web, sidecar-helper, sidecar-portal, sidecar-addons and
+# sidecar-update (CI builds them on an arm64 runner). Needs Docker. Output:
+# WORK_DIR/pi-gen/deploy/*.img.xz
 #
 # The image contains no secrets and no account. Each device generates its own secrets on
 # first boot, and the owner creates the account in the browser at /setup.
@@ -21,7 +22,7 @@ source "$DEPLOY/versions.env"
 PI_GEN_REPO="https://github.com/RPi-Distro/pi-gen.git"
 PI_GEN_BRANCH="arm64"
 
-for b in sidecar-web sidecar-helper sidecar-portal sidecar-update; do
+for b in sidecar-web sidecar-helper sidecar-portal sidecar-addons sidecar-update; do
   [[ -x "$BIN_DIR/$b" ]] || { echo "missing $BIN_DIR/$b" >&2; exit 1; }
   file "$BIN_DIR/$b" | grep -q aarch64 || { echo "$BIN_DIR/$b is not an aarch64 binary" >&2; exit 1; }
 done
@@ -39,7 +40,7 @@ touch "$PG/stage2/SKIP_IMAGES"
 
 F="$PG/stage-sidecar/01-sidecar/files"
 mkdir -p "$F/bin" "$F/authelia" "$F/deploy"
-install -m 0755 "$BIN_DIR/sidecar-web" "$BIN_DIR/sidecar-helper" "$BIN_DIR/sidecar-portal" "$BIN_DIR/sidecar-update" "$F/bin/"
+install -m 0755 "$BIN_DIR"/sidecar-{web,helper,portal,addons,update} "$F/bin/"
 
 # Authelia, pinned and checksum-verified.
 tmp="$(mktemp -d)"
