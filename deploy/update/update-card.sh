@@ -18,7 +18,9 @@
 set -euo pipefail
 
 # The same key as deploy/update/release-key.pub (a test checks).
-RELEASE_KEY='The public half of the release signing key goes here (openssl pkey -pubout).'
+RELEASE_KEY='-----BEGIN PUBLIC KEY-----
+MCowBQYDK2VwAyEAP9Xmh8BPwojRmq/ARnFnKs04/GwDR205KG7ekJK9izM=
+-----END PUBLIC KEY-----'
 RELEASES=https://github.com/koee-works/sidecar/releases
 API='https://api.github.com/repos/koee-works/sidecar/releases?per_page=30'
 
