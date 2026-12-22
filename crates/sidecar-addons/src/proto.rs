@@ -1,17 +1,19 @@
 //! Wire protocol between `sidecar-web` and the add-on manager.
 //!
 //! Same shape as the helper's: a Unix socket, one JSON [`Request`] line in, one JSON
-//! [`Response`] line out. The actions are a closed list; callers name an add-on from the
-//! catalog and never pass commands, paths or image names.
+//! [`Response`] line out. The actions are a closed list. Callers name an add-on, or hand over
+//! an add-on file, which can only ask for what [`crate::manifest`] allows: never a command, a
+//! path on the Sidecar or a container option.
 
 use std::collections::BTreeMap;
 
 use serde::{Deserialize, Serialize};
 
-use crate::manifest::{Choice, Network};
+use crate::manifest::{Choice, Network, MAX_FILE_BYTES};
 
 pub const DEFAULT_SOCKET_PATH: &str = "/run/sidecar-addons/addons.sock";
-pub const MAX_REQUEST_BYTES: usize = 16 * 1024;
+/// An add-on file as a JSON string, with room for escapes.
+pub const MAX_REQUEST_BYTES: usize = 4 * MAX_FILE_BYTES;
 
 #[derive(Clone, Serialize, Deserialize)]
 #[serde(tag = "action", rename_all = "snake_case")]
@@ -26,6 +28,11 @@ pub enum Request {
     Lock,
     /// Download and start. Answers at once; [`Request::List`] shows how it goes.
     Install { id: String },
+    /// Reads an add-on file and says what it asks for. Changes nothing.
+    ReviewFile { file: String },
+    /// Installs the add-on in a file, or updates it when it came from a file before. Answers
+    /// at once, like [`Request::Install`].
+    InstallFile { file: String },
     Remove {
         id: String,
         /// Also erase the add-on's data and folders.
@@ -49,6 +56,8 @@ impl std::fmt::Display for Request {
             Request::Unlock { .. } => write!(f, "unlock"),
             Request::Lock => write!(f, "lock"),
             Request::Install { id } => write!(f, "install {id:?}"),
+            Request::ReviewFile { .. } => write!(f, "review a file"),
+            Request::InstallFile { .. } => write!(f, "install from a file"),
             Request::Remove { id, delete_data } => {
                 write!(f, "remove {id:?} (delete data: {delete_data})")
             }
@@ -61,8 +70,18 @@ impl std::fmt::Display for Request {
 #[serde(tag = "result", rename_all = "snake_case")]
 pub enum Response {
     Addons(Overview),
+    Review(Box<Review>),
     Done,
     Error { message: String },
+}
+
+/// What an add-on file would do.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct Review {
+    pub addon: AddonInfo,
+    /// The one by that name on this Sidecar, from an earlier file: installing replaces its
+    /// program, and the new one gets its data.
+    pub before: Option<AddonInfo>,
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
@@ -90,10 +109,16 @@ pub enum State {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct AddonInfo {
     pub id: String,
+    /// Installed from a file: nobody reviewed it.
+    #[serde(default)]
+    pub from_file: bool,
     pub name: String,
     pub summary: String,
     pub icon: String,
     pub version: String,
+    /// The exact image it runs.
+    #[serde(default)]
+    pub image: String,
     pub website: Option<String>,
     pub download_mb: u32,
     pub memory_mb: u32,
@@ -102,7 +127,7 @@ pub struct AddonInfo {
     pub folders: Vec<String>,
     pub settings: Vec<SettingInfo>,
     pub state: State,
-    /// Why it's `failed`.
+    /// Why it's `failed`, or why an update didn't happen.
     pub error: Option<String>,
     pub keep_running: bool,
     /// Not installed, but its data was kept.

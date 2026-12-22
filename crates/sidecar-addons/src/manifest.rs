@@ -2,12 +2,17 @@
 //!
 //! The format is closed on purpose. Unknown keys are refused, and there is no way to pass raw
 //! container options, so an add-on can only ask for things Sidecar can explain to its owner.
+//! Files the owner installs from come from anyone, so every field that ends up in a unit, a
+//! Caddy site or a firewall rule is checked here.
 
 use std::collections::BTreeMap;
 
 use serde::{Deserialize, Serialize};
 
-#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+/// Far more than an add-on needs; keeps a wrong file from getting any further.
+pub const MAX_FILE_BYTES: usize = 16 * 1024;
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Manifest {
     pub id: String,
@@ -35,14 +40,14 @@ pub struct Manifest {
     pub settings: Vec<Setting>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Page {
     /// The port the app's web page listens on inside the container.
     pub port: u16,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Needs {
     #[serde(default)]
@@ -72,7 +77,7 @@ pub struct Folder {
 }
 
 /// A choice the owner makes on the Add-ons page, passed on as an environment variable.
-#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Setting {
     pub key: String,
@@ -99,8 +104,19 @@ pub fn valid_id(id: &str) -> bool {
             .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
 }
 
+/// Ids that would be mistaken for something else: `music-download` is the unit that downloads
+/// Music, and a double dash starts the encoded form of a name in another alphabet.
+fn confusing_id(id: &str) -> bool {
+    id.ends_with("-download") || id.contains("--")
+}
+
 fn valid_text(s: &str, max: usize) -> bool {
-    !s.trim().is_empty() && s.len() <= max && !s.chars().any(char::is_control)
+    // Invisible characters and ones that reorder text could make a name read as another.
+    let hidden = |c: char| {
+        c.is_control()
+            || matches!(c, '\u{200b}'..='\u{200f}' | '\u{2028}'..='\u{202e}' | '\u{2060}'..='\u{206f}' | '\u{feff}')
+    };
+    !s.trim().is_empty() && s.len() <= max && !s.chars().any(hidden)
 }
 
 fn valid_env_name(s: &str) -> bool {
@@ -154,7 +170,16 @@ fn valid_image(s: &str) -> bool {
 
 impl Manifest {
     pub fn parse(text: &str) -> Result<Self, String> {
-        let m: Manifest = toml::from_str(text).map_err(|e| e.to_string())?;
+        if text.len() > MAX_FILE_BYTES {
+            return Err("that file is too big to be an add-on".into());
+        }
+        let m: Manifest = toml::from_str(text).map_err(|e| {
+            let line = e.span().map(|s| text[..s.start].matches('\n').count() + 1);
+            match line {
+                Some(n) => format!("line {n}: {}", e.message()),
+                None => e.message().to_string(),
+            }
+        })?;
         m.validate()?;
         Ok(m)
     }
@@ -164,10 +189,13 @@ impl Manifest {
             if ok {
                 Ok(())
             } else {
-                Err(format!("add-on manifest: {what}"))
+                Err(what.to_string())
             }
         };
-        check(valid_id(&self.id), "id must be 2 to 16 of a-z, 0-9 and -")?;
+        check(
+            valid_id(&self.id) && !confusing_id(&self.id),
+            "id must be 2 to 16 of a-z, 0-9 and single dashes, and not end in -download",
+        )?;
         check(valid_text(&self.name, 32), "name is missing or too long")?;
         check(
             valid_text(&self.summary, 120),
@@ -192,8 +220,9 @@ impl Manifest {
         check(valid_mount(&self.data), "bad data path")?;
         check(self.page.port != 0, "bad page port")?;
         check(
-            (32..=2048).contains(&self.needs.memory_mb),
-            "memory_mb must be 32 to 2048",
+            // Podman starts inside the limit too, and needs a good part of the minimum itself.
+            (96..=2048).contains(&self.needs.memory_mb),
+            "memory_mb must be 96 to 2048",
         )?;
         check(self.folders.len() <= 4, "at most 4 folders")?;
         let mut mounts = vec![self.data.as_str()];
@@ -274,6 +303,16 @@ mod tests {
         assert!(m.setting("scan").unwrap().allows("@every 1h"));
     }
 
+    /// What docs/addons.md tells people to write works.
+    #[test]
+    fn the_guides_example_is_valid() {
+        let guide = include_str!("../../../docs/addons.md");
+        let example = guide.split("```toml\n").nth(1).unwrap();
+        let example = example.split("```").next().unwrap();
+        let example = example.replace("<64 letters and digits>", &"0a".repeat(32));
+        assert_eq!(Manifest::parse(&example).unwrap().id, "recipes");
+    }
+
     #[test]
     fn refuses_what_sidecar_cannot_explain() {
         for (from, to) in [
@@ -298,7 +337,13 @@ mod tests {
             ("name = \"Music\"\npath", "name = \"../Music\"\npath"),
             ("id = \"music\"", "id = \"Music/../x\""),
             ("id = \"music\"", "id = \"a-name-that-is-too-long\""),
+            ("id = \"music\"", "id = \"music-download\""),
+            ("id = \"music\"", "id = \"xn--msic-0ra\""),
+            // Text that would read as something else, or start a new line in a unit.
+            ("name = \"Music\"", "name = \"Mu\\u202Esic\""),
+            ("name = \"Music\"", "name = \"Music\\nUser=root\""),
             ("memory_mb = 384", "memory_mb = 9000"),
+            ("memory_mb = 384", "memory_mb = 32"),
             ("default = \"@every 1h\"", "default = \"rm -rf\""),
             ("ND_LOGLEVEL = ", "\"ND LOGLEVEL\" = "),
         ] {
@@ -306,5 +351,9 @@ mod tests {
             let bad = MUSIC.replacen(from, to, 1);
             assert!(Manifest::parse(&bad).is_err(), "{to} was accepted");
         }
+        let e = Manifest::parse(&MUSIC.replacen("[page]", "root = true\n[page]", 1)).unwrap_err();
+        assert!(e.starts_with("line ") && e.contains("`root`"), "{e}");
+        let long = format!("{MUSIC}\n#{}", "x".repeat(MAX_FILE_BYTES));
+        assert!(Manifest::parse(&long).is_err());
     }
 }

@@ -5,6 +5,8 @@
 //! | :-- | :-- |
 //! | `GET /api/addons` | the catalog with each add-on's state, page address and settings |
 //! | `POST /api/addons/{id}/install` | downloads and starts it (answers at once) |
+//! | `POST /api/addon-file/review` | `{file}`: what an add-on file asks for. Changes nothing |
+//! | `POST /api/addon-file/install` | `{file}`: installs it, or updates the one it replaces |
 //! | `DELETE /api/addons/{id}[?data=1]` | removes it, with `data=1` also what it stored |
 //! | `PUT /api/addons/{id}/options` | `{settings?, keep_running?}` |
 //! | `GET /api/addons/{id}/folders/{name}?path=A/B` | lists one of its folders |
@@ -31,7 +33,8 @@ use axum::{Json, Router};
 use futures_util::{Stream, StreamExt};
 use serde::Deserialize;
 use serde_json::json;
-use sidecar_addons::proto::Request as ManagerRequest;
+use sidecar_addons::manifest::MAX_FILE_BYTES;
+use sidecar_addons::proto::{Request as ManagerRequest, Response as ManagerResponse};
 use sidecar_hostlink::transfer::{check_name, FileEntry, TransferError};
 use sidecar_hostlink::{HostEvent, TransferStore};
 use tokio_util::io::ReaderStream;
@@ -49,6 +52,8 @@ pub fn routes() -> Router<Arc<AppState>> {
         .route("/api/addons", get(list))
         .route("/api/addons/{id}", axum::routing::delete(remove))
         .route("/api/addons/{id}/install", post(install))
+        .route("/api/addon-file/review", post(review_file))
+        .route("/api/addon-file/install", post(install_file))
         .route("/api/addons/{id}/options", put(options))
         .route(FOLDER, get(folder_list).delete(folder_delete))
         .route(&format!("{FOLDER}/content"), get(folder_content))
@@ -130,6 +135,41 @@ async fn manage(state: &AppState, req: ManagerRequest) -> Response {
 
 async fn install(State(state): State<Arc<AppState>>, Path(id): Path<String>) -> Response {
     manage(&state, ManagerRequest::Install { id }).await
+}
+
+#[derive(Deserialize)]
+struct AddonFile {
+    file: String,
+}
+
+fn too_big() -> Response {
+    error(
+        StatusCode::PAYLOAD_TOO_LARGE,
+        "too_large",
+        "That file is too big to be an add-on.",
+    )
+}
+
+async fn review_file(State(state): State<Arc<AppState>>, Json(b): Json<AddonFile>) -> Response {
+    if let Err(r) = unlocked(&state) {
+        return r;
+    }
+    if b.file.len() > MAX_FILE_BYTES {
+        return too_big();
+    }
+    let req = ManagerRequest::ReviewFile { file: b.file };
+    match state.addons.call(&req).await {
+        Ok(ManagerResponse::Review(r)) => Json(r).into_response(),
+        Ok(_) => CallError::Unavailable("unexpected answer".into()).into_response(),
+        Err(e) => e.into_response(),
+    }
+}
+
+async fn install_file(State(state): State<Arc<AppState>>, Json(b): Json<AddonFile>) -> Response {
+    if b.file.len() > MAX_FILE_BYTES {
+        return too_big();
+    }
+    manage(&state, ManagerRequest::InstallFile { file: b.file }).await
 }
 
 #[derive(Deserialize)]

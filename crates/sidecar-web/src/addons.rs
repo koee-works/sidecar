@@ -6,7 +6,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use anyhow::{bail, Result};
-use sidecar_addons::manifest::Manifest;
+use sidecar_addons::manifest::{valid_folder_name, valid_id, Manifest};
 use sidecar_addons::proto::{Overview, Request, Response};
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 use tokio::net::UnixStream;
@@ -76,11 +76,18 @@ impl Addons {
             .map(|d| format!("https://{id}.apps.{d}/"))
     }
 
-    /// A folder the owner may fill. `None` when the catalog doesn't have it.
+    /// A folder the owner may fill. `None` when there's no such folder. The catalog's are known
+    /// before they exist; an add-on from a file has the ones the manager made for it.
     pub fn folder(&self, id: &str, name: &str) -> Option<PathBuf> {
-        let m = self.catalog.iter().find(|m| m.id == id)?;
-        let f = m.folders.iter().find(|f| f.name == name)?;
-        Some(self.data.join(&m.id).join("folders").join(&f.name))
+        if !valid_id(id) || !valid_folder_name(name) {
+            return None;
+        }
+        let path = self.data.join(id).join("folders").join(name);
+        let in_catalog = self
+            .catalog
+            .iter()
+            .any(|m| m.id == id && m.folders.iter().any(|f| f.name == name));
+        (in_catalog || path.is_dir()).then_some(path)
     }
 
     pub async fn call(&self, req: &Request) -> Result<Response, CallError> {
