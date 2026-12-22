@@ -5,6 +5,9 @@ rpi-usb-gadget
 curl
 ca-certificates
 nftables
+# Updates (crates/sidecar-update).
+rsync
+xz-utils
 bluez
 # Unblocking the radios and setting the Wi-Fi country (deploy/boot/sidecar-radio).
 rfkill

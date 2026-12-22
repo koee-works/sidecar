@@ -19,6 +19,7 @@ mod rescue;
 mod setup;
 mod tailscale;
 mod tsctl;
+mod update;
 mod usb;
 mod wifi;
 mod zerotier;
@@ -51,6 +52,8 @@ pub struct Config {
     mock_user: std::sync::atomic::AtomicBool,
     /// Mock mode only: the Wi-Fi country. None at first, like a freshly flashed Sidecar.
     mock_wifi_country: std::sync::Mutex<Option<String>>,
+    /// Mock mode only: a pretend update.
+    mock_update: update::Mock,
     /// Leave the Bluetooth rescue remote out entirely.
     no_bluetooth: bool,
     /// Mock mode only: whether the Sidecar is asleep.
@@ -72,6 +75,7 @@ fn parse_args() -> Result<Config> {
         mock_user: Default::default(),
         mock_sleeping: Default::default(),
         mock_wifi_country: Default::default(),
+        mock_update: Default::default(),
         no_bluetooth: false,
         portal_session: None,
     };
@@ -291,6 +295,10 @@ async fn perform_inner(req: Request, app: &Arc<App>) -> Response {
                     country: c.clone(),
                 })
             }
+            Request::UpdateStatus
+            | Request::UpdateCheck
+            | Request::UpdateInstall
+            | Request::UpdateAutoCheck { .. } => cfg.mock_update.perform(&req),
             Request::EndSignInSessions => Response::SignInSessionsEnded,
             // A development machine's clock is its own business.
             Request::SetClockFromHost { .. } => Response::ClockFromHost { changed: false },
@@ -347,6 +355,10 @@ async fn perform_inner(req: Request, app: &Arc<App>) -> Response {
             .map(|sleeping| Response::PowerStatus { sleeping }),
         Request::Sleep => power::set_sleeping(true).await.map(|()| Response::Done),
         Request::Wake => power::set_sleeping(false).await.map(|()| Response::Done),
+        Request::UpdateStatus => Ok(Response::UpdateStatus(update::status())),
+        Request::UpdateCheck => update::check().await,
+        Request::UpdateInstall => update::install().await,
+        Request::UpdateAutoCheck { on } => update::set_auto_check(on),
         Request::PowerOff => power::schedule(power::Off::PowerOff)
             .await
             .map(|()| Response::Done),

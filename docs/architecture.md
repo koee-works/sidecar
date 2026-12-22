@@ -27,6 +27,7 @@
 | `sidecar-addons` | root, group `sidecar` | Installs and runs optional apps in rootless containers, each under its own account. A closed list of actions, like the helper. See [addons.md](addons.md) |
 | `guacd` (built from source, 1.6.0) | `guacd`, sandboxed | Remote desktop engine (RDP, VNC) for the Remote page. Localhost:4822 only; `sidecar-web` is its only client. Optional: SSH works without it. See [remote.md](remote.md) |
 | `sidecar-portal` | `sidecar-portal` (no privileges but `CAP_NET_RAW`) | Captive portal sign-in proxy on port 8098, USB link only. Runs only while a sign-in is open (`sidecar-portal.path`). See [networking](networking.md#6-captive-portals-hotel-and-cafe-sign-in-pages) |
+| `sidecar-update` | root, only while checking or updating | Downloads, verifies and installs new versions, and goes back if one doesn't work. See [updates.md](updates.md) |
 
 ## Helper protocol
 
@@ -48,6 +49,7 @@ commands, paths or URLs from the caller.
 | NetBird | `netbird_up {setup_key, management_url}`, `vpn_activate`/`vpn_deactivate {name: "netbird"}` | NetBird daemon JSON socket `/var/run/netbird-http.sock` |
 | ZeroTier | `zerotier_join {network_id, allow_default}`, `zerotier_leave {network_id}`, or activate/deactivate with the network id | ZeroTier One local API on `127.0.0.1:9993`, token from `/var/lib/zerotier-one/authtoken.secret` |
 | Settings | `net_settings_set {dashboard_on_networks, kill_switch}` | Writes `/var/lib/sidecar-helper/firewall.nft`, loaded by `sidecar-firewall.path` with `nft -f` |
+| Updates | `update_status`, `update_check`, `update_install`, `update_auto_check {on}` | Starts the `sidecar-update-*` units; reads the status they leave |
 | Captive portal | `portal_sign_in {open}` | Writes or removes `/run/sidecar-portal/session.json`, which starts or stops `sidecar-portal`; asks NetworkManager `CheckConnectivity` every 6 s while open |
 
 Everything that can cut the browser off answers with a pending change and rolls back unless
@@ -73,6 +75,7 @@ All under the Authelia-protected hostname. Writes need a same-origin request.
 | `POST /api/net/netbird/up` | NetBird login (setup key or sign-in link) |
 | `POST /api/net/zerotier/join {network_id, allow_default?}`, `POST /api/net/zerotier/leave {network_id}` | Join or leave a ZeroTier network (pending changes) |
 | `POST /api/net/settings {dashboard_on_networks?, kill_switch?}` | Dashboard on Wi-Fi (opt-in) and the VPN kill switch (pending change) |
+| `GET /api/update`, `POST /api/update/{check,install}`, `PUT /api/update/auto-check {on}` | Software updates |
 | `GET /api/tailscale` | Tailscale summary |
 
 See [security.md](security.md) for the threat model.

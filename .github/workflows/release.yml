@@ -4,7 +4,8 @@ name: Release
 #
 # To release, merge a PR that adds docs/releases/vX.Y.Z.md (the release notes). This
 # workflow then builds the image from that commit, creates the vX.Y.Z tag and the release,
-# and attaches the image, its SHA-256 and the arm64 binaries. Nobody has to press Publish
+# and attaches the image, the over-the-air update made from it, the arm64 binaries and their
+# SHA-256 sums. The update is signed with the SIDECAR_UPDATE_KEY secret (docs/updates.md). Nobody has to press Publish
 # by hand. It can also be run by hand (Actions -> Release -> Run workflow) with a version
 # whose notes file already exists on main.
 #
@@ -42,6 +43,7 @@ jobs:
           INPUT_VERSION: ${{ inputs.version }}
           BEFORE: ${{ github.event.before }}
           GH_TOKEN: ${{ github.token }}
+          UPDATE_KEY: ${{ secrets.SIDECAR_UPDATE_KEY }}
         run: |
           set -euo pipefail
           if [ -n "${INPUT_VERSION:-}" ]; then
@@ -64,6 +66,13 @@ jobs:
           if git ls-remote --exit-code --tags origin "refs/tags/$version" >/dev/null; then
             echo "::error::Tag $version already exists. Pick a new version."; exit 1
           fi
+          # Without the key, the release would be one no Sidecar can update to.
+          if [ -z "$UPDATE_KEY" ]; then
+            echo "::error::The SIDECAR_UPDATE_KEY secret is missing (docs/updates.md)"; exit 1
+          fi
+          if [ "$(openssl pkey -pubout <<< "$UPDATE_KEY")" != "$(cat deploy/update/release-key.pub)" ]; then
+            echo "::error::SIDECAR_UPDATE_KEY doesn't belong to deploy/update/release-key.pub"; exit 1
+          fi
           prerelease=false
           if [[ "$version" == *-* || "$version" == v0.* ]]; then prerelease=true; fi
           {
@@ -79,6 +88,7 @@ jobs:
     uses: ./.github/workflows/image.yml
     with:
       ref: ${{ needs.plan.outputs.sha }}
+      version: ${{ needs.plan.outputs.version }}
 
   publish:
     needs: [plan, image]
@@ -101,6 +111,18 @@ jobs:
         with:
           name: sidecar-aarch64-binaries
           path: dist/bin
+      - name: Make the over-the-air update and sign it
+        env:
+          UPDATE_KEY: ${{ secrets.SIDECAR_UPDATE_KEY }}
+        run: |
+          set -euo pipefail
+          (umask 077 && printf '%s\n' "$UPDATE_KEY" > "$RUNNER_TEMP/key.pem")
+          trap 'rm -f "$RUNNER_TEMP/key.pem"' EXIT
+          sudo deploy/update/build-bundle.sh dist/image/*.img.xz dist/update "$RUNNER_TEMP/key.pem"
+          sudo chown -R "$USER" dist/update
+          openssl pkeyutl -verify -rawin -pubin -inkey deploy/update/release-key.pub \
+            -in dist/update/sidecar-update.json -sigfile dist/update/sidecar-update.json.sig
+          grep -q "\"version\": \"$VERSION\"" dist/update/sidecar-update.json
       - name: Name and checksum the assets
         run: |
           set -euo pipefail
@@ -113,6 +135,7 @@ jobs:
           for b in sidecar-web sidecar-helper; do
             install -m 0755 "dist/bin/$b" "dist/release/$b-$VERSION-aarch64"
           done
+          mv dist/update/* dist/release/
           (cd dist/release && sha256sum * > SHA256SUMS)
           ls -lh dist/release
       - name: Create the tag and the release

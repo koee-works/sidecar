@@ -28,7 +28,7 @@ const POWER = {
 
 export const power = {
   sleeping: false,
-  /** "shutdown" or "restart" once one has been sent, so the disconnected screen says so. */
+  /** "shutdown", "restart" or "update" once one has been sent, so the disconnected screen says so. */
   expecting: null,
   listeners: new Set(),
   set(sleeping) {
@@ -114,11 +114,12 @@ export function sleepBanner() {
 }
 
 export function showPoweringDown(action) {
-  const restart = action === "restart";
+  const [title, text] = {
+    restart: ["Restarting the Sidecar", "This page reconnects by itself once it's back, usually within a minute."],
+    update: ["Updating the Sidecar", "It's restarting into the new version. This page reconnects by itself once it's back, usually within two minutes. Keep it plugged in until then."],
+    shutdown: ["Shutting down the Sidecar", "Wait until the green light stops flashing, then it's safe to unplug. To turn it back on, plug it in again."],
+  }[action];
   $("#main").replaceChildren(h("div", { class: "gate" }, h("div", { class: "card", role: "status" },
-    h("h1", {}, restart ? "Restarting the Sidecar" : "Shutting down the Sidecar"),
-    h("p", { class: "muted" }, restart
-      ? "This page reconnects by itself once it's back, usually within a minute."
-      : "Wait until the green light stops flashing, then it's safe to unplug. To turn it back on, plug it in again."))));
+    h("h1", {}, title), h("p", { class: "muted" }, text))));
   $("#lock-btn").hidden = true;
 }

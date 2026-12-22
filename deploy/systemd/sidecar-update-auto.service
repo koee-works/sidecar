@@ -1,0 +1,15 @@
+[Unit]
+Description=Daily check for a new Sidecar version
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/bin/sidecar-update check --auto
+TimeoutStartSec=5min
+NoNewPrivileges=yes
+ProtectSystem=strict
+StateDirectory=sidecar-update
+RuntimeDirectory=sidecar-update
+RuntimeDirectoryPreserve=yes
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes

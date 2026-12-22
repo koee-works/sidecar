@@ -1,0 +1,14 @@
+[Unit]
+Description=Check that a just-installed Sidecar version works, or go back to the old one
+ConditionPathExists=/var/lib/sidecar-update/trial.json
+# Only after recover: it doesn't wait for Sidecar's services, which may never start.
+After=sidecar-update-recover.service
+
+[Service]
+Type=exec
+ExecStart=/var/lib/sidecar-update/guard verify
+Restart=on-failure
+RestartSec=10
+
+[Install]
+WantedBy=multi-user.target

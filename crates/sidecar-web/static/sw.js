@@ -16,6 +16,7 @@ const SHELL = [
   "/assets/js/prefs.js",
   "/assets/js/ui.js",
   "/assets/js/power.js",
+  "/assets/js/update.js",
   "/assets/js/rescue.js",
   "/assets/js/heartbeat.js",
   "/assets/js/statusbar.js",

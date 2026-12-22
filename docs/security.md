@@ -15,6 +15,7 @@ peripheral: it gets a browser view, not access to the Pi.
 | Vault encryption | Someone who takes the SSD or SD card reading your notes | `vault.rs` |
 | Vault auto-lock | A walked-away session exposing notes | Locks after 30 min idle, on demand, and on restart |
 | Privileged helper with a closed action list | A bug in the web app becoming root | `sidecar-helper`, socket `0660` group `sidecar` |
+| Signed updates | A tampered download or release page, or a bug in the web app, putting other software on the Sidecar. The updater installs only what the release key signed, and only newer versions | `sidecar-update`, see [updates.md](updates.md) |
 | Add-ons in containers, each with its own account, address, encrypted folder and firewall rules | A bug (or worse) in someone else's program reaching your notes, the sign-in cookie, the network or root | `sidecar-addons`, see [addons.md](addons.md) |
 | Captive portal pages on their own origin and process | A hotel's sign-in page (untrusted HTML and scripts) reaching the dashboard, its cookie, or the vault | `sidecar-portal`: port 8098 (a different origin), own user, USB link only, destinations on the Pi refused, firewall pins it to the portal network |
 | USB drives mounted only when the owner opens them, without devices, set-uid files or programs; links refused | A crafted drive running something, or leading the app to Sidecar's own files | `sidecar-usb-drive`, `drives.rs` |
@@ -69,6 +70,8 @@ in. `/etc/sidecar/keep-linux-users` opts out.
   fill the card with data.
 - The data key sits in the web app's memory while unlocked. Root on the Pi can read it.
 - No export or backup yet.
+- Updates cover Sidecar's own software. Debian's security fixes for the rest of the system aren't
+  installed automatically yet.
 - Captive portal sign-in: anything typed on a hotel's sign-in page goes to that hotel (as
   it would on any computer). The proxy carries it over plain HTTP on the USB cable between
   the host and the Pi; the Pi then uses HTTPS to the portal when the portal does.

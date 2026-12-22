@@ -1,0 +1,11 @@
+[Unit]
+Description=Check for a new Sidecar version once a day
+
+[Timer]
+# A Sidecar is plugged in for a while and then switched off, so count from the start.
+OnBootSec=3min
+OnUnitActiveSec=1d
+RandomizedDelaySec=2min
+
+[Install]
+WantedBy=timers.target
