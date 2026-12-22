@@ -1,4 +1,4 @@
-// Hash router: #/notes and so on. Each page renderer may return a cleanup function.
+// Hash router: #/notes, #/addon/music and so on. The part after the page name goes to the page. Each page renderer may return a cleanup function.
 
 import { $ } from "./core.js";
 import { renderHome } from "./pages/home.js";
@@ -7,14 +7,24 @@ import { renderNetwork } from "./pages/network.js";
 import { renderSettings } from "./pages/settings.js";
 import { renderFiles } from "./pages/files.js";
 import { renderRemote } from "./pages/remote.js";
+import { renderAddon, renderAddons } from "./pages/addons.js";
 
-const routes = { home: renderHome, notes: renderNotes, files: renderFiles, remote: renderRemote, network: renderNetwork, settings: renderSettings };
+const routes = { home: renderHome, notes: renderNotes, files: renderFiles, remote: renderRemote, network: renderNetwork, addons: renderAddons, addon: renderAddon, settings: renderSettings };
 let cleanup = null;
 
 function currentRoute() {
-  const m = location.hash.match(/^#\/([a-z]*)/);
+  const m = location.hash.match(/^#\/([a-z]*)(?:\/(.*))?$/);
   const name = (m && m[1]) || "home";
-  return routes[name] ? name : "home";
+  return routes[name] ? [name, (m && m[2]) || ""] : ["home", ""];
+}
+
+/** Marks the open page in the sidebar. */
+export function markNav() {
+  const [name, rest] = currentRoute();
+  const route = name === "addon" ? `addon/${rest}` : name;
+  for (const a of document.querySelectorAll("nav a")) {
+    if (a.dataset.route === route) a.setAttribute("aria-current", "page"); else a.removeAttribute("aria-current");
+  }
 }
 
 /** Runs the open page's cleanup (saves an open note, stops timers) and forgets it. */
@@ -29,12 +39,10 @@ export function dropPage() {
 
 export async function navigate() {
   await leavePage();
-  const name = currentRoute();
-  for (const a of document.querySelectorAll("nav a")) {
-    if (a.dataset.route === name) a.setAttribute("aria-current", "page"); else a.removeAttribute("aria-current");
-  }
+  const [name, rest] = currentRoute();
+  markNav();
   const main = $("#main");
   main.replaceChildren();
-  document.title = name === "home" ? "Sidecar" : `${name[0].toUpperCase()}${name.slice(1)} · Sidecar`;
-  cleanup = routes[name](main) || null;
+  document.title = name === "home" ? "Sidecar" : `${name === "addons" ? "Add-ons" : `${name[0].toUpperCase()}${name.slice(1)}`} · Sidecar`;
+  cleanup = routes[name](main, rest) || null;
 }

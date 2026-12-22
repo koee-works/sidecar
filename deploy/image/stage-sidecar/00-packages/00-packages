@@ -9,3 +9,8 @@ bluez
 # The SIDECAR drive the USB gadget shows to the host (deploy/gadget/build-drive.sh).
 dosfstools
 mtools
+# Add-ons run in rootless Podman containers (docs/addons.md).
+podman
+passt
+uidmap
+netavark

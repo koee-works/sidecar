@@ -15,6 +15,7 @@ peripheral: it gets a browser view, not access to the Pi.
 | Vault encryption | Someone who takes the SSD or SD card reading your notes | `vault.rs` |
 | Vault auto-lock | A walked-away session exposing notes | Locks after 30 min idle, on demand, and on restart |
 | Privileged helper with a closed action list | A bug in the web app becoming root | `sidecar-helper`, socket `0660` group `sidecar` |
+| Add-ons in containers, each with its own account, address, encrypted folder and firewall rules | A bug (or worse) in someone else's program reaching your notes, the sign-in cookie, the network or root | `sidecar-addons`, see [addons.md](addons.md) |
 | Captive portal pages on their own origin and process | A hotel's sign-in page (untrusted HTML and scripts) reaching the dashboard, its cookie, or the vault | `sidecar-portal`: port 8098 (a different origin), own user, USB link only, destinations on the Pi refused, firewall pins it to the portal network |
 
 ## Vault
@@ -56,6 +57,10 @@ in. `/etc/sidecar/keep-linux-users` opts out.
 - The sign-in is one factor. Passkeys and TOTP are enabled in Authelia; the access rule
   switches to `two_factor` once one is enrolled.
 - Note titles and bodies are encrypted, but file sizes and modification times are visible.
+- Add-ons share the Pi's kernel. A kernel bug could let one out of its container; the add-on's
+  own account and firewall rules still apply then, but root on the Pi would not be stopped.
+- `sidecar-addons` runs as root and starts programs, so it is a larger target than the helper.
+  Only the web app can talk to it, and only to name something in the built-in catalog.
 - The data key sits in the web app's memory while unlocked. Root on the Pi can read it.
 - No export or backup yet.
 - Captive portal sign-in: anything typed on a hotel's sign-in page goes to that hotel (as

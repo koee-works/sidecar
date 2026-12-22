@@ -7,6 +7,7 @@ The Files page (`#/files`) is a simple two-pane file manager. Each pane shows on
 | :-- | :-- | :-- |
 | **Sidecar** | The owner's own files: folders, upload, download, rename, move, delete | Encrypted in the vault, `/var/lib/sidecar/vault/files/` |
 | **Transfer area** | The plain drop box the `/host/` page and LocalSend use | `/var/lib/sidecar/transfer/` (not encrypted) |
+| **Music** and other add-on folders | What you give an add-on to use, shown while it's installed. The add-on can read it, not change it | Encrypted, `/var/lib/sidecar-addons/data/<id>/folders/` (see [addons.md](addons.md)) |
 | **This computer** | A folder on the host, through the host's own browser | Never stored on Sidecar unless copied in |
 
 ## Sidecar storage (encrypted)

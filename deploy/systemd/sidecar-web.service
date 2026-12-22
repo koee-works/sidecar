@@ -1,7 +1,7 @@
 [Unit]
 Description=Sidecar web app (unprivileged)
-After=network.target sidecar-helper.service
-Wants=sidecar-helper.service
+After=network.target sidecar-helper.service sidecar-addons.service
+Wants=sidecar-helper.service sidecar-addons.service
 
 [Service]
 ExecStart=/usr/local/bin/sidecar-web
@@ -15,6 +15,8 @@ StateDirectory=sidecar
 StateDirectoryMode=0700
 UMask=0077
 EnvironmentFile=-/etc/sidecar/sidecar.env
+# SIDECAR_DOMAIN, for the addresses of add-on pages.
+EnvironmentFile=-/etc/sidecar/host.env
 Restart=on-failure
 RestartSec=2
 # Green LED: double blink while setup is waiting, steady once ready ("+" runs these as root,
@@ -25,6 +27,8 @@ ExecStopPost=-+/usr/local/lib/sidecar/sidecar-led booting
 NoNewPrivileges=yes
 CapabilityBoundingSet=
 ProtectSystem=strict
+# Folders the owner fills for add-ons (such as Music).
+ReadWritePaths=-/var/lib/sidecar-addons/data
 ProtectHome=yes
 PrivateTmp=yes
 PrivateDevices=yes

@@ -47,6 +47,17 @@ wipe_everything() {
   if [[ -d /var/lib/sidecar ]]; then
     find /var/lib/sidecar -mindepth 1 -delete
   fi
+  # Add-ons: their data, programs and front-door pages. Encrypted data can be removed while
+  # locked.
+  if [[ -d /var/lib/sidecar-addons ]]; then
+    find /var/lib/sidecar-addons -mindepth 1 -delete
+    install -d -m 0755 /var/lib/sidecar-addons/data
+  fi
+  rm -f /etc/caddy/addons/*.caddy
+  local account
+  while IFS=: read -r account _; do
+    if [[ "$account" == sc-* ]]; then userdel "$account"; fi
+  done < <(getent passwd)
   # Networking state: kill switch, settings, firewall, OpenVPN keys (the helper writes fresh
   # defaults at startup), VPN logins and joined networks. The Tailscale state also holds a
   # Headscale server choice. ZeroTier keeps its identity (the device's address).

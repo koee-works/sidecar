@@ -1,0 +1,45 @@
+# Music: Navidrome 0.65.0 (https://www.navidrome.org, GPL-3.0). See docs/addons.md.
+id = "music"
+name = "Music"
+summary = "Play your own music in the browser, with no internet needed"
+icon = "music"
+version = "0.65.0"
+website = "https://www.navidrome.org"
+# The multi-platform index of ghcr.io/navidrome/navidrome:0.65.0 (Docker Hub has the same one).
+image = "ghcr.io/navidrome/navidrome@sha256:9e53a54af883627d7c4ca54a7a11c804e4b89844544eb715656fa93badce0ce4"
+download_mb = 93
+data = "/data"
+
+[page]
+port = 4533
+
+[needs]
+network = "none"
+memory_mb = 384
+
+[[folders]]
+name = "Music"
+path = "/music"
+
+[env]
+# Only Sidecar's front door can reach the page (the firewall and the localhost port see to
+# that), so whatever address it comes from inside the container, its Remote-User is good.
+ND_EXTAUTH_TRUSTEDSOURCES = "0.0.0.0/0,::/0"
+ND_ENABLEUSEREDITING = "false"
+# No network, so nothing to fetch from and nothing to report to.
+ND_ENABLEEXTERNALSERVICES = "false"
+ND_ENABLEINSIGHTSCOLLECTOR = "false"
+ND_ENABLESHARING = "false"
+# Logs go to the Pi's unencrypted journal: keep song names out of them.
+ND_LOGLEVEL = "error"
+
+[[settings]]
+key = "scan"
+label = "Look for new music"
+env = "ND_SCANNER_SCHEDULE"
+default = "@every 1h"
+choices = [
+  { value = "@every 15m", label = "Every 15 minutes" },
+  { value = "@every 1h", label = "Every hour" },
+  { value = "@every 24h", label = "Once a day" },
+]

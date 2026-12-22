@@ -54,7 +54,7 @@ die() { echo "Error: $*" >&2; exit 1; }
 # ---------------------------------------------------------------------------
 step "Installing packages"
 apt-get update -q
-apt-get install -y -q caddy curl ca-certificates build-essential pkg-config network-manager network-manager-openvpn nftables bluez
+apt-get install -y -q caddy curl ca-certificates build-essential pkg-config network-manager network-manager-openvpn nftables bluez podman passt uidmap netavark
 
 if [[ $SKIP_GADGET -eq 0 ]]; then
   step "Enabling USB gadget networking (rpi-usb-gadget)"
@@ -98,6 +98,12 @@ sudo -u "$SUDO_USER" bash -lc "source '$BUILD_HOME/.cargo/env' 2>/dev/null || tr
 install -m 0755 "$REPO/target/release/sidecar-helper" /usr/local/bin/sidecar-helper
 install -m 0755 "$REPO/target/release/sidecar-web" /usr/local/bin/sidecar-web
 install -m 0755 "$REPO/target/release/sidecar-portal" /usr/local/bin/sidecar-portal
+install -m 0755 "$REPO/target/release/sidecar-addons" /usr/local/bin/sidecar-addons
+
+# Pi firmware starts Linux with memory limits off; add-ons need them.
+if [[ -f /boot/firmware/cmdline.txt ]] && ! grep -q 'cgroup_enable=memory' /boot/firmware/cmdline.txt; then
+  NEED_REBOOT=1  # sidecar-configure turns them on
+fi
 
 step "Building guacd $GUACD_VERSION (remote desktop for the Remote page; a few minutes)"
 if ! "$DEPLOY/guacd/build-guacd.sh" "$DEPLOY/versions.env" "$DEPLOY"; then
@@ -154,12 +160,12 @@ sudo -u authelia env \
 
 # ---------------------------------------------------------------------------
 step "Starting services"
-systemctl restart sidecar-helper sidecar-web authelia caddy
+systemctl restart sidecar-helper sidecar-addons sidecar-web authelia caddy
 systemctl restart guacd 2>/dev/null || echo "note: guacd isn't running, so remote desktop (RDP, VNC) is off; SSH still works"
 systemctl start sidecar-firewall.path sidecar-portal.path
 systemctl reload NetworkManager || true
 sleep 2
-for s in sidecar-helper sidecar-web authelia caddy; do
+for s in sidecar-helper sidecar-addons sidecar-web authelia caddy; do
   printf '  %-16s %s\n' "$s" "$(systemctl is-active "$s")"
 done
 
@@ -172,7 +178,7 @@ Done.
 EOF
 if [[ ${NEED_REBOOT:-0} -eq 1 ]]; then
   echo
-  echo "USB gadget networking was just enabled. Reboot now: sudo reboot"
+  echo "Some changes (USB networking, memory limits) need a restart. Reboot now: sudo reboot"
 fi
 if command -v tailscale >/dev/null && [[ "$(tailscale status --json 2>/dev/null | grep -o '"BackendState": *"[A-Za-z]*"' || true)" != *Running* ]]; then
   echo

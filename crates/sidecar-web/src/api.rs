@@ -14,7 +14,9 @@ use sidecar_proto::Request as HelperRequest;
 
 use crate::notes::{self, NoteInput, NotesError};
 use crate::prefs::Prefs;
-use crate::security::{remote_user, require_user, same_origin_writes, security_headers};
+use crate::security::{
+    dashboard_policy, remote_user, require_user, same_origin_writes, security_headers,
+};
 use crate::vault::{UnlockError, VaultError, VaultMode, VaultState};
 use crate::{helper, AppState};
 
@@ -37,7 +39,9 @@ const JS_MODULES: &[(&str, &str)] = js_modules![
     "rescue.js",
     "heartbeat.js",
     "statusbar.js",
+    "addons.js",
     "pages/home.js",
+    "pages/addons.js",
     "pages/notes.js",
     "pages/files.js",
     "pages/network.js",
@@ -140,6 +144,7 @@ pub fn router(state: Arc<AppState>) -> Router {
         .merge(crate::rescue::dashboard_routes())
         .merge(crate::net_api::routes())
         .merge(crate::files_api::routes())
+        .merge(crate::addons_api::routes())
         .merge(crate::remote_api::routes())
         .merge(state.hostlink.clone().router())
         .layer(middleware::from_fn_with_state(state.clone(), require_user));
@@ -200,7 +205,10 @@ pub fn router(state: Arc<AppState>) -> Router {
         .merge(public)
         .merge(protected)
         .layer(middleware::from_fn(same_origin_writes))
-        .layer(middleware::from_fn(security_headers))
+        .layer(middleware::from_fn_with_state(
+            dashboard_policy(state.addons.domain()),
+            security_headers,
+        ))
         .layer(DefaultBodyLimit::max(BODY_LIMIT))
         .with_state(state)
 }
@@ -699,6 +707,15 @@ mod tests {
         helper_socket: std::path::PathBuf,
         setup_any_address: bool,
     ) -> (tempfile::TempDir, Router) {
+        let (tmp, state) = state_with(require, helper_socket, setup_any_address);
+        (tmp, router(state))
+    }
+
+    fn state_with(
+        require: bool,
+        helper_socket: std::path::PathBuf,
+        setup_any_address: bool,
+    ) -> (tempfile::TempDir, Arc<AppState>) {
         let tmp = tempfile::tempdir().unwrap();
         let state = Arc::new(AppState {
             helper_socket,
@@ -720,9 +737,14 @@ mod tests {
                 sidecar_hostlink::TransferStore::new(tmp.path().join("transfer"), 1_000, 10_000),
                 sidecar_hostlink::LinkSources::for_interface("usb-test"),
             ),
+            addons: crate::addons::Addons::new(
+                tmp.path().join("addons.sock"),
+                tmp.path().join("addons"),
+                Some("example.test".into()),
+            ),
             sessions: crate::remote::Sessions::default(),
         });
-        (tmp, router(state))
+        (tmp, state)
     }
 
     async fn send(
@@ -1455,6 +1477,161 @@ mod tests {
                 );
             }
         }
+    }
+
+    #[tokio::test]
+    async fn addon_folders() {
+        use std::os::unix::fs::PermissionsExt;
+        let (tmp, app) = app(true);
+        let base = "/api/addons/music/folders/Music";
+        let (s, v) = send(&app, "GET", base, None, false).await;
+        assert_eq!(
+            (s, &v["code"]),
+            (StatusCode::LOCKED, &json!("vault_locked"))
+        );
+        let body = json!({ "passphrase": "correct horse battery" });
+        let (s, _) = send(&app, "POST", "/api/vault/setup", Some(body), true).await;
+        assert_eq!(s, StatusCode::OK);
+        // Not opened by the manager yet.
+        let (s, _) = send(&app, "GET", base, None, false).await;
+        assert_eq!(s, StatusCode::CONFLICT);
+        let root = tmp.path().join("addons/music/folders/Music");
+        std::fs::create_dir_all(&root).unwrap();
+
+        let album = json!({ "name": "Album" });
+        let (s, _) = send(
+            &app,
+            "POST",
+            &format!("{base}/mkdir"),
+            Some(album.clone()),
+            true,
+        )
+        .await;
+        assert_eq!(s, StatusCode::CREATED);
+        let (s, _) = send(&app, "POST", &format!("{base}/mkdir"), Some(album), true).await;
+        assert_eq!(s, StatusCode::CONFLICT);
+        let up = format!("{base}/upload?path=Album&name=song.txt");
+        let (s, v) = send(&app, "PUT", &up, Some(json!("la la")), true).await;
+        assert_eq!(s, StatusCode::CREATED, "{v}");
+        let (_, v) = send(&app, "PUT", &up, Some(json!("la la")), true).await;
+        assert_eq!(v["name"], "song (1).txt", "nothing is overwritten");
+        // The add-on runs under another account and must be able to read it.
+        let mode = |p: &str| {
+            std::fs::metadata(root.join(p))
+                .unwrap()
+                .permissions()
+                .mode()
+                & 0o777
+        };
+        assert_eq!((mode("Album"), mode("Album/song.txt")), (0o755, 0o644));
+        let (_, v) = send(&app, "GET", &format!("{base}?path=Album"), None, false).await;
+        assert_eq!(v["entries"].as_array().unwrap().len(), 2);
+
+        // Into the vault and back, without passing through the browser.
+        let out = json!({ "to": "vault", "path": "Album/song.txt" });
+        let (s, v) = send(&app, "POST", &format!("{base}/copy-out"), Some(out), true).await;
+        assert_eq!(s, StatusCode::CREATED, "{v}");
+        let copy = json!({ "from": "vault", "item": v["id"], "path": "" });
+        let (s, v) = send(&app, "POST", &format!("{base}/copy-in"), Some(copy), true).await;
+        assert_eq!(s, StatusCode::CREATED, "{v}");
+        assert_eq!(
+            std::fs::read_to_string(root.join("song.txt")).unwrap(),
+            "\"la la\""
+        );
+
+        // Nothing outside the folder can be named, and only catalog folders exist.
+        for uri in [
+            format!("{base}?path=.."),
+            format!("{base}?path=../../app"),
+            format!("{base}/content?path=../../../../vault/vault.json"),
+            "/api/addons/music/folders/app".into(),
+            "/api/addons/music/folders/..".into(),
+            "/api/addons/..%2Fvault/folders/Music".into(),
+        ] {
+            let (s, _) = send(&app, "GET", &uri, None, false).await;
+            assert!(s.is_client_error(), "{uri}: {s}");
+        }
+        let (s, _) = send(&app, "DELETE", base, None, true).await;
+        assert_eq!(s, StatusCode::NOT_FOUND, "the folder itself stays");
+        let (s, _) = send(&app, "DELETE", &format!("{base}?path=Album"), None, true).await;
+        assert_eq!(s, StatusCode::OK);
+        assert!(root.is_dir() && !root.join("Album").exists());
+
+        let (_, _) = send(&app, "POST", "/api/vault/lock", None, true).await;
+        let (s, _) = send(&app, "GET", base, None, false).await;
+        assert_eq!(s, StatusCode::LOCKED);
+    }
+
+    /// The manager hears about every unlock and lock.
+    #[tokio::test]
+    async fn addons_follow_the_vault() {
+        use sidecar_addons::proto::{Overview, Request, Response};
+        use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
+        let (tmp, state) = state_with(true, "/nonexistent/helper.sock".into(), false);
+        let listener = tokio::net::UnixListener::bind(tmp.path().join("addons.sock")).unwrap();
+        let (tell, mut heard) = tokio::sync::mpsc::unbounded_channel();
+        tokio::spawn(async move {
+            let mut unlocked = false;
+            loop {
+                let (stream, _) = listener.accept().await.unwrap();
+                let (r, mut w) = stream.into_split();
+                let mut line = String::new();
+                BufReader::new(r).read_line(&mut line).await.unwrap();
+                let req: Request = serde_json::from_str(&line).unwrap();
+                let answer = match &req {
+                    Request::List => Response::Addons(Overview {
+                        unlocked,
+                        ..Default::default()
+                    }),
+                    _ => {
+                        unlocked = matches!(req, Request::Unlock { .. });
+                        tell.send(req).unwrap();
+                        Response::Done
+                    }
+                };
+                w.write_all((serde_json::to_string(&answer).unwrap() + "\n").as_bytes())
+                    .await
+                    .unwrap();
+            }
+        });
+        tokio::spawn(crate::addons::follow_vault(state.clone()));
+        let mut next = async || {
+            tokio::time::timeout(Duration::from_secs(5), heard.recv())
+                .await
+                .expect("the manager was told")
+                .unwrap()
+        };
+        state
+            .vault
+            .setup("correct horse battery", VaultMode::Separate)
+            .unwrap();
+        let Request::Unlock { key } = next().await else {
+            panic!("expected an unlock")
+        };
+        state.vault.lock();
+        assert!(matches!(next().await, Request::Lock));
+        state.vault.unlock("correct horse battery").unwrap();
+        let Request::Unlock { key: again } = next().await else {
+            panic!("expected an unlock")
+        };
+        assert_eq!(key, again, "the same folders open again");
+    }
+
+    #[tokio::test]
+    async fn only_addon_pages_may_be_framed() {
+        let (_t, app) = app(true);
+        let req = axum::http::Request::builder()
+            .uri("/")
+            .header("Remote-User", "karl")
+            .body(Body::empty())
+            .unwrap();
+        let res = app.oneshot(req).await.unwrap();
+        let policy = res.headers()[header::CONTENT_SECURITY_POLICY]
+            .to_str()
+            .unwrap();
+        assert!(policy.contains("frame-src https://*.apps.example.test;"));
+        assert!(policy.contains("frame-ancestors 'none'"));
+        assert!(!policy.contains("script-src 'self' "), "{policy}");
     }
 
     #[tokio::test]

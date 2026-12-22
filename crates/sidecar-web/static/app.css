@@ -428,3 +428,31 @@ input.mono { font-family: var(--sc-font-family-mono); letter-spacing: .02em; }
   .remote-quick { grid-template-columns: 1fr; }
   .remote-session { height: calc(100dvh - var(--sc-size-statusbar) - var(--sc-size-control-lg) - 4 * var(--sc-layout-page-pad)); }
 }
+
+/* ---- add-ons ---- */
+/* An add-on's page fills the space of the dashboard's own. Its frame is a sibling of main, so
+   it stays loaded (and keeps playing) while other pages are open. */
+#addon-links { display: contents; }
+#addon-frames { display: none; }
+body.addon-open .shell { height: 100vh; grid-template-rows: auto minmax(0, 1fr); }
+body.addon-open .sidebar { grid-row: 1 / -1; }
+body.addon-open main { padding: 0; }
+body.addon-open #addon-frames { display: block; grid-column: 2; min-height: 0; }
+body.addon-open:has(.statusbar:not(:empty)) main { padding-bottom: 0; }
+body.addon-open:has(.statusbar:not(:empty)) #addon-frames { padding-bottom: var(--sc-size-statusbar); }
+.addon-frame { display: block; width: 100%; height: 100%; border: 0; background: var(--sc-color-bg); }
+.addon-frame[hidden] { display: none; }
+.addon-bar { display: flex; align-items: center; justify-content: space-between; gap: var(--sc-space-3); flex-wrap: wrap;
+             padding: var(--sc-space-2) var(--sc-space-4); background: var(--sc-color-surface);
+             border-bottom: var(--sc-border-width-thin) solid var(--sc-color-border); }
+.addon-bar h1 { display: flex; align-items: center; gap: var(--sc-space-2); margin: 0; font-size: var(--sc-type-subheading-size);
+                line-height: var(--sc-type-subheading-leading); letter-spacing: var(--sc-type-subheading-tracking); }
+.addon-options { display: grid; gap: var(--sc-space-3); margin-top: var(--sc-layout-gap); max-width: 32rem; }
+.addon-actions, .addon-remove { margin-top: var(--sc-layout-gap); }
+.addon-remove p { margin-top: 0; }
+.addon-note { margin-bottom: var(--sc-layout-gap); }
+@media (max-width: 48rem) {
+  body.addon-open .shell { grid-template-rows: auto auto minmax(0, 1fr); }
+  body.addon-open .sidebar { grid-row: auto; }
+  body.addon-open #addon-frames { grid-column: 1; }
+}

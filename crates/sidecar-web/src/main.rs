@@ -5,6 +5,8 @@
 //! Anything that needs system privileges goes to `sidecar-helper` over its Unix socket.
 //! App data (notes, ...) is encrypted in the vault, which the user unlocks separately.
 
+mod addons;
+mod addons_api;
 mod api;
 mod files;
 mod files_api;
@@ -45,6 +47,8 @@ pub struct AppState {
     pub prefs: PrefsStore,
     /// Connection to the host computer: transfer area, clipboard shelf, links to open.
     pub hostlink: sidecar_hostlink::HostLink,
+    /// Optional apps in containers, through the add-on manager.
+    pub addons: addons::Addons,
     /// Remote (SSH, RDP, VNC): tickets waiting for their WebSocket, open session count.
     pub sessions: remote::Sessions,
 }
@@ -94,6 +98,7 @@ async fn main() -> Result<()> {
         files,
         prefs: PrefsStore::new(data_dir.join("prefs.json")),
         hostlink,
+        addons: addons::Addons::from_env()?,
         sessions: remote::Sessions::default(),
     });
     if !state.require_remote_user {
@@ -134,6 +139,9 @@ async fn main() -> Result<()> {
             ticket_state.sessions.forget_tickets();
         }
     });
+
+    // Add-ons follow the vault: their folders open and close with it.
+    tokio::spawn(addons::follow_vault(state.clone()));
 
     // Lock the vault when it has been idle, even if nobody makes a request.
     let timer_state = state.clone();

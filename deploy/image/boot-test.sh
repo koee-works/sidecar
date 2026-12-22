@@ -59,10 +59,11 @@ while sleep 5; do
   s="helper=$(systemctl is-active sidecar-helper) web=$(systemctl is-active sidecar-web)"
   s+=" caddy=$(systemctl is-active caddy) guacd=$(systemctl is-active guacd)"
   s+=" guacd-restarts=$(systemctl show -p NRestarts --value guacd)"
+  s+=" addons=$(systemctl is-active sidecar-addons)"
   s+=" ping=$(curl -s -m 10 -H 'Host: 10.12.194.1' http://127.0.0.1/sidecar-ping)"
   s+=" dashboard=$(code "https://$N/") setup=$(code "https://$N/setup")"
   echo "BOOT-TEST: $s"
-  if [[ "$s" == "helper=active web=active caddy=active guacd=active guacd-restarts=0 ping=ok dashboard=302 setup=200" ]]; then
+  if [[ "$s" == "helper=active web=active caddy=active guacd=active guacd-restarts=0 addons=active ping=ok dashboard=302 setup=200" ]]; then
     echo "BOOT-TEST: PASS"
     exit
   fi

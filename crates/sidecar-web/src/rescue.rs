@@ -144,7 +144,10 @@ pub fn hotspot_router(state: Arc<AppState>) -> Router {
         .fallback(get(|| async { Html(HOTSPOT_HTML) }))
         .layer(middleware::from_fn(same_origin_writes))
         .layer(middleware::from_fn(only_rescue_host))
-        .layer(middleware::from_fn(security_headers))
+        .layer(middleware::from_fn_with_state(
+            crate::security::dashboard_policy(None),
+            security_headers,
+        ))
         .layer(axum::extract::DefaultBodyLimit::max(4096))
         .with_state(state)
 }

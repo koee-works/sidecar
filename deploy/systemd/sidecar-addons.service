@@ -1,0 +1,30 @@
+[Unit]
+Description=Sidecar add-on manager (optional apps in containers)
+Documentation=https://github.com/koee-works/sidecar/blob/main/docs/addons.md
+After=sidecar-boot.service network-pre.target
+Wants=network-pre.target
+
+[Service]
+ExecStart=/usr/local/bin/sidecar-addons --socket /run/sidecar-addons/addons.sock
+# SIDECAR_DOMAIN, written by sidecar-configure.
+EnvironmentFile=/etc/sidecar/host.env
+# Root: it creates accounts, opens encrypted folders and loads firewall rules. The socket and
+# its directory belong to group "sidecar", so only the web app (and root) can talk to it.
+# Add-ons don't run here: each has a unit and a Linux account of its own.
+User=root
+Group=sidecar
+RuntimeDirectory=sidecar-addons
+RuntimeDirectoryMode=0750
+Restart=on-failure
+RestartSec=2
+
+ProtectHome=yes
+# (Not ProtectClock: it also closes the disk device, and tune2fs has to switch on folder
+# encryption there once.)
+ProtectKernelModules=yes
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6 AF_NETLINK
+LockPersonality=yes
+SystemCallArchitectures=native
+
+[Install]
+WantedBy=multi-user.target
