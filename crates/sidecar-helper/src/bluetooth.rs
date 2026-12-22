@@ -96,7 +96,7 @@ impl Bluetooth {
         let conn = system().await?;
         let adapter = adapter(&conn).await?;
         if open {
-            adapter.set_powered(true).await.ok();
+            power_on(&adapter).await?;
             adapter
                 .set_discoverable_timeout(PAIRING_WINDOW.as_secs() as u32)
                 .await
@@ -104,11 +104,11 @@ impl Bluetooth {
             adapter
                 .set_pairable(true)
                 .await
-                .context("making Bluetooth pairable")?;
+                .map_err(|e| failed("making Bluetooth pairable", e))?;
             adapter
                 .set_discoverable(true)
                 .await
-                .context("making Bluetooth visible")?;
+                .map_err(|e| failed("making Bluetooth visible", e))?;
             let mut s = self.shared.lock().unwrap();
             s.pairing_until = Some(Instant::now() + PAIRING_WINDOW);
             s.passkey = None;
@@ -263,9 +263,7 @@ impl Bluetooth {
             }
             let want = window || (enabled && !paired.is_empty());
             if want && !advertising {
-                if adapter.powered().await.unwrap_or(false)
-                    || adapter.set_powered(true).await.is_ok()
-                {
+                if power_on(&adapter).await.is_ok() {
                     advertising = adv
                         .register_advertisement(&adv_path, HashMap::new())
                         .await
@@ -290,6 +288,41 @@ async fn adapter(conn: &Connection) -> Result<AdapterProxy<'static>> {
     let a = AdapterProxy::builder(conn).path(ADAPTER)?.build().await?;
     a.address().await.context("no Bluetooth adapter")?;
     Ok(a)
+}
+
+const BLUETOOTH_FAILED: &str =
+    "Bluetooth couldn't switch on. Try again in a moment, or restart the Sidecar";
+
+/// Logs what BlueZ said and gives the owner a message they can act on.
+fn failed(what: &str, e: zbus::Error) -> anyhow::Error {
+    tracing::warn!("{what}: {e}");
+    anyhow!(BLUETOOTH_FAILED)
+}
+
+/// Switches the adapter on and waits until it is. Raspberry Pi OS starts with radios blocked,
+/// and BlueZ can't power a blocked adapter, so a refusal unblocks it and tries again.
+async fn power_on(adapter: &AdapterProxy<'_>) -> Result<()> {
+    if adapter.powered().await.unwrap_or(false) {
+        return Ok(());
+    }
+    if let Err(e) = adapter.set_powered(true).await {
+        tracing::info!("Bluetooth didn't switch on ({e}); unblocking the radio");
+        crate::radio::unblock().await?;
+    }
+    let mut last = None;
+    for _ in 0..10 {
+        if adapter.powered().await.unwrap_or(false) {
+            return Ok(());
+        }
+        // BlueZ may already be switching it on after the unblock, and answers "busy" then.
+        last = adapter.set_powered(true).await.err();
+        tokio::time::sleep(Duration::from_millis(300)).await;
+    }
+    if adapter.powered().await.unwrap_or(false) {
+        return Ok(());
+    }
+    tracing::warn!("Bluetooth stayed off: {last:?}");
+    Err(anyhow!(BLUETOOTH_FAILED))
 }
 
 struct DeviceFacts {

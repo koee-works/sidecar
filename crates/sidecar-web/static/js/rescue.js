@@ -96,7 +96,10 @@ export function rescueCard() {
       toggle("rescue-auto", "Start it by itself after 2 minutes without internet",
         "It stops again once internet is back, or after 10 minutes nobody uses it. While it's on, Wi-Fi can't be used for internet.",
         hs.auto_start, (on) => api("PUT", "/api/rescue/settings", { auto_hotspot: on })),
-      h("div", { class: "row" }, busyButton(hs.active ? "Turn off" : "Turn on now", "radio-tower", hs.active ? "ghost" : "", async () => {
+      hs.needs_country
+        ? h("div", { class: "sc-callout sc-callout--warn" }, icon("wifi-off"),
+          h("span", {}, "Wi-Fi is off until you pick the country you're in. ", h("a", { href: "#/network" }, "Choose it on Network")))
+        : h("div", { class: "row" }, busyButton(hs.active ? "Turn off" : "Turn on now", "radio-tower", hs.active ? "ghost" : "", async () => {
         const r = await api("POST", "/api/rescue/command", { cmd: "hotspot", on: !hs.active });
         toast(r.message); await load();
       }))];

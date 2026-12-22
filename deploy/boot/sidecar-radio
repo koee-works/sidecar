@@ -1,0 +1,33 @@
+#!/bin/sh
+# Lets the Pi's radios work, run by sidecar-radio.service at boot and whenever sidecar-helper
+# needs a radio (it never runs programs itself).
+#
+# Raspberry Pi OS starts with every radio blocked (rfkill default_state=0), because Wi-Fi must
+# follow the rules of the country it's in.
+#   Bluetooth  needs no country: always unblocked.
+#   Wi-Fi      unblocked once the owner has picked a country, in setup or on the Network page.
+#              sidecar-helper stores it in the file below. Without one, Wi-Fi is left alone.
+set -u
+COUNTRY_FILE="${SIDECAR_WIFI_COUNTRY_FILE:-/var/lib/sidecar-helper/wifi-country}"
+MODPROBE_CONF="${SIDECAR_WIFI_MODPROBE_CONF:-/etc/modprobe.d/sidecar-wifi.conf}"
+log() { echo "sidecar-radio: $*"; }
+
+rfkill unblock bluetooth || log "couldn't unblock Bluetooth"
+
+country=""
+[ -r "$COUNTRY_FILE" ] && country="$(tr -d '[:space:]' < "$COUNTRY_FILE")"
+case "$country" in
+  [A-Z][A-Z]) ;;
+  "") log "no Wi-Fi country chosen yet"; exit 0 ;;
+  *) log "ignoring a malformed Wi-Fi country"; exit 0 ;;
+esac
+
+# For the next boot, before the Wi-Fi driver starts; then for right now.
+conf="options cfg80211 ieee80211_regdom=$country"
+[ "$(cat "$MODPROBE_CONF" 2>/dev/null)" = "$conf" ] || echo "$conf" > "$MODPROBE_CONF"
+modprobe cfg80211 2>/dev/null || true
+iw reg set "$country" || log "couldn't set the Wi-Fi country now; it applies at the next start"
+rfkill unblock wifi || log "couldn't unblock Wi-Fi"
+# NetworkManager keeps its own on/off switch, which the image ships turned off.
+nmcli radio wifi on || { log "NetworkManager didn't turn Wi-Fi on"; exit 1; }
+log "Wi-Fi on for $country"

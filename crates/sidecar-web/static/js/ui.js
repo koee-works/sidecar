@@ -19,6 +19,19 @@ export function setStatus(t, text, cls) { t.value.textContent = text; t.value.cl
 export function sections(...cards) { return h("div", { class: "sections" }, cards); }
 // A section's own parts side by side; wraps to one column when narrow.
 export function subgrid(...parts) { return h("div", { class: "subgrid" }, parts.map((p) => h("div", {}, p))); }
+/**
+ * Country list for the Wi-Fi radio, named in the browser's language. Starts on `current`, or
+ * on the browser's own region as a guess the owner can see and change.
+ */
+export function countrySelect(id, codes, current) {
+  const names = new Intl.DisplayNames(undefined, { type: "region" });
+  const guess = current || (/-([A-Z]{2})\b/.exec(navigator.language) || [])[1];
+  const start = codes.includes(guess) ? guess : "";
+  const list = codes.map((c) => [c, names.of(c)]).sort((a, b) => a[1].localeCompare(b[1]));
+  return h("select", { id },
+    h("option", { value: "", selected: start === "" }, "Choose a country"),
+    list.map(([c, name]) => h("option", { value: c, selected: c === start }, name)));
+}
 // A part of a section that opens to show more. Remembers being open across
 // refreshes, which redraw the section.
 const openFolds = new Set();

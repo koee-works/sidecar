@@ -14,6 +14,7 @@ mod netmock;
 mod network;
 mod nm;
 mod power;
+mod radio;
 mod rescue;
 mod setup;
 mod tailscale;
@@ -47,6 +48,8 @@ pub struct Config {
     zerotier_home: PathBuf,
     /// Mock mode only: whether setup has created a user.
     mock_user: std::sync::atomic::AtomicBool,
+    /// Mock mode only: the Wi-Fi country. None at first, like a freshly flashed Sidecar.
+    mock_wifi_country: std::sync::Mutex<Option<String>>,
     /// Leave the Bluetooth rescue remote out entirely.
     no_bluetooth: bool,
     /// Mock mode only: whether the Sidecar is asleep.
@@ -67,6 +70,7 @@ fn parse_args() -> Result<Config> {
         zerotier_home: zerotier::DEFAULT_HOME.into(),
         mock_user: Default::default(),
         mock_sleeping: Default::default(),
+        mock_wifi_country: Default::default(),
         no_bluetooth: false,
         portal_session: None,
     };
@@ -276,6 +280,16 @@ async fn perform_inner(req: Request, app: &Arc<App>) -> Response {
                     Response::InitialUserCreated { username }
                 }
             }
+            Request::WifiRadio | Request::WifiCountrySet { .. } => {
+                let mut c = cfg.mock_wifi_country.lock().unwrap();
+                if let Request::WifiCountrySet { country } = req {
+                    *c = Some(country);
+                }
+                Response::WifiRadio(sidecar_proto::WifiRadio {
+                    enabled: c.is_some(),
+                    country: c.clone(),
+                })
+            }
             Request::EndSignInSessions => Response::SignInSessionsEnded,
             // A development machine's clock is its own business.
             Request::SetClockFromHost { .. } => Response::ClockFromHost { changed: false },
@@ -300,6 +314,10 @@ async fn perform_inner(req: Request, app: &Arc<App>) -> Response {
         Request::WifiList { rescan } => wifi::list_networks(rescan)
             .await
             .map(|networks| Response::WifiList { networks }),
+        Request::WifiRadio => radio::status(&cfg.state_dir).await.map(Response::WifiRadio),
+        Request::WifiCountrySet { country } => radio::set_country(&cfg.state_dir, &country)
+            .await
+            .map(Response::WifiRadio),
         Request::TailscaleStatus => tailscale::status(&cfg.tailscale_socket)
             .await
             .map(Response::TailscaleStatus),

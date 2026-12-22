@@ -6,6 +6,10 @@ curl
 ca-certificates
 nftables
 bluez
+# Unblocking the radios and setting the Wi-Fi country (deploy/boot/sidecar-radio).
+rfkill
+iw
+wireless-regdb
 # The SIDECAR drive the USB gadget shows to the host (deploy/gadget/build-drive.sh).
 dosfstools
 mtools

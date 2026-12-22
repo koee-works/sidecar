@@ -154,7 +154,7 @@ impl Rescue {
             Request::Rescue { command, via } => Ok(Response::RescueReply(
                 me.command(app, command.clone(), *via, None).await,
             )),
-            Request::RescueStatus => me.summary().await.map(Response::RescueStatus),
+            Request::RescueStatus => me.summary(app).await.map(Response::RescueStatus),
             Request::RescueSettings {
                 auto_hotspot,
                 bluetooth,
@@ -173,7 +173,7 @@ impl Rescue {
                 if !me.is_mock() {
                     save(&me.state_dir, &s);
                 }
-                me.summary().await.map(Response::RescueStatus)
+                me.summary(app).await.map(Response::RescueStatus)
             }
             Request::BluetoothPairing { open } => {
                 let r = match &me.mock {
@@ -185,7 +185,7 @@ impl Rescue {
                     None => me.bluetooth.set_pairing(*open).await,
                 };
                 match r {
-                    Ok(()) => me.summary().await.map(Response::RescueStatus),
+                    Ok(()) => me.summary(app).await.map(Response::RescueStatus),
                     Err(e) => Err(e),
                 }
             }
@@ -205,7 +205,7 @@ impl Rescue {
                     None => me.bluetooth.forget(address).await,
                 };
                 match r {
-                    Ok(()) => me.summary().await.map(Response::RescueStatus),
+                    Ok(()) => me.summary(app).await.map(Response::RescueStatus),
                     Err(e) => Err(e),
                 }
             }
@@ -341,7 +341,12 @@ impl Rescue {
         };
         match &self.mock {
             Some(m) => m.lock().unwrap().hotspot = on,
-            None => crate::nm::rescue_hotspot_set(on, &ssid, &psk).await?,
+            None => {
+                if on {
+                    crate::radio::ensure_wifi(&self.state_dir).await?;
+                }
+                crate::nm::rescue_hotspot_set(on, &ssid, &psk).await?
+            }
         }
         let mut a = self.auto.lock().unwrap();
         a.auto_active = on && automatic;
@@ -378,7 +383,7 @@ impl Rescue {
         }
     }
 
-    pub async fn summary(&self) -> Result<RescueSummary> {
+    pub async fn summary(&self, app: &Arc<App>) -> Result<RescueSummary> {
         let s = self.settings.lock().unwrap().clone();
         let active = self.hotspot_active().await;
         let hotspot = HotspotInfo {
@@ -387,6 +392,7 @@ impl Rescue {
             ssid: s.ssid,
             password: s.psk,
             auto_start: s.auto_hotspot,
+            needs_country: needs_country(app).await,
         };
         let bluetooth = match &self.mock {
             Some(m) => {
@@ -438,6 +444,12 @@ impl Rescue {
                 continue;
             };
             let (online, wait) = assess(&net);
+            // Without a Wi-Fi country it can't start. Not trying keeps the outage's one start
+            // for when the owner has picked one.
+            let wait = match wait {
+                Some(_) if needs_country(&app).await => None,
+                w => w,
+            };
             let auto_enabled = me.settings.lock().unwrap().auto_hotspot;
             let now = Instant::now();
             let action = {
@@ -560,6 +572,13 @@ async fn power(app: &Arc<App>, req: Request, done: &str) -> Result<String> {
         Response::Error { message } => Err(anyhow!(message)),
         _ => Ok(done.into()),
     }
+}
+
+async fn needs_country(app: &Arc<App>) -> bool {
+    matches!(
+        crate::perform(Request::WifiRadio, app).await,
+        Response::WifiRadio(r) if r.needs_country()
+    )
 }
 
 async fn undo(app: &Arc<App>) -> Result<String> {

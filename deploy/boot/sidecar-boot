@@ -55,6 +55,11 @@ wipe_everything() {
   fi
   rm -f /var/lib/tailscale/tailscaled.state /etc/netbird/config.json
   rm -rf /var/lib/netbird /var/lib/zerotier-one/networks.d
+  # The Wi-Fi country went with the helper's state: Wi-Fi goes back to off, as shipped.
+  if [[ -f /etc/modprobe.d/sidecar-wifi.conf ]]; then
+    rm -f /etc/modprobe.d/sidecar-wifi.conf
+    sed -i 's/^WirelessEnabled=.*/WirelessEnabled=false/' /var/lib/NetworkManager/NetworkManager.state 2>/dev/null || true
+  fi
   local f
   for f in /etc/NetworkManager/system-connections/*.nmconnection; do
     [[ -f "$f" ]] || continue

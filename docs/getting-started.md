@@ -118,8 +118,8 @@ You're in. Next time, plug Sidecar in, wait for the steady green light, and open
 ## Next steps
 
 - **Get Sidecar online:** on **Network**, join a Wi-Fi network. Sidecar uses its own connection;
-  the computer you're plugged into keeps its own. If the Wi-Fi list is empty, see
-  [Known problems](troubleshooting.md#known-problems).
+  the computer you're plugged into keeps its own. If Wi-Fi is
+  off, pick the country you're in there first.
 - **Reach your home services:** on **Network**, sign Sidecar in to Tailscale (or another VPN).
 - **Install it as an app:** once Sidecar's certificate is trusted, the browser's **Install**
   button gives Sidecar its own window and taskbar icon.

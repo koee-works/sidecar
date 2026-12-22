@@ -23,6 +23,27 @@ pub const MAX_OPENVPN_CONFIG_BYTES: usize = 48 * 1024;
 /// Names that belong to built-in VPNs rather than imported profiles.
 pub const BUILTIN_VPN_NAMES: &[&str] = &["tailscale", "netbird"];
 
+/// Countries with Wi-Fi rules in Linux's wireless-regdb (ISO 3166-1 alpha-2). The radio stays
+/// off until the owner picks one.
+pub const WIFI_COUNTRIES: &[&str] = &[
+    "AD", "AE", "AF", "AI", "AL", "AM", "AR", "AS", "AT", "AU", "AW", "AZ", "BA", "BB", "BD", "BE",
+    "BF", "BG", "BH", "BL", "BM", "BN", "BO", "BR", "BS", "BT", "BW", "BY", "BZ", "CA", "CF", "CH",
+    "CI", "CL", "CN", "CO", "CR", "CU", "CX", "CY", "CZ", "DE", "DK", "DM", "DO", "DZ", "EC", "EE",
+    "EG", "ES", "ET", "FI", "FM", "FO", "FR", "GB", "GD", "GE", "GF", "GH", "GI", "GL", "GP", "GR",
+    "GT", "GU", "GY", "HK", "HN", "HR", "HT", "HU", "ID", "IE", "IL", "IM", "IN", "IR", "IS", "IT",
+    "JM", "JO", "JP", "KE", "KH", "KN", "KP", "KR", "KW", "KY", "KZ", "LB", "LC", "LI", "LK", "LS",
+    "LT", "LU", "LV", "MA", "MC", "MD", "ME", "MF", "MH", "MK", "MN", "MO", "MP", "MQ", "MR", "MT",
+    "MU", "MV", "MW", "MX", "MY", "NA", "NG", "NI", "NL", "NO", "NP", "NZ", "OM", "PA", "PE", "PF",
+    "PG", "PH", "PK", "PL", "PM", "PR", "PT", "PW", "PY", "QA", "RE", "RO", "RS", "RU", "RW", "SA",
+    "SE", "SG", "SI", "SK", "SM", "SN", "SR", "SV", "SX", "SY", "TC", "TD", "TG", "TH", "TN", "TR",
+    "TT", "TW", "TZ", "UA", "UG", "US", "UY", "UZ", "VA", "VC", "VE", "VI", "VN", "VU", "WF", "WS",
+    "YE", "YT", "ZA", "ZW",
+];
+
+pub fn is_wifi_country(c: &str) -> bool {
+    WIFI_COUNTRIES.contains(&c)
+}
+
 /// Every action the helper can perform.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "action", rename_all = "snake_case")]
@@ -33,6 +54,10 @@ pub enum Request {
         #[serde(default)]
         rescan: bool,
     },
+    /// Is the Wi-Fi radio on, and which country's rules does it follow?
+    WifiRadio,
+    /// Set the country Wi-Fi is used in, which also turns the radio on.
+    WifiCountrySet { country: String },
     /// Summarise Tailscale's state through its local API.
     TailscaleStatus,
     /// Summarise network interfaces, their addresses, and which one carries internet traffic.
@@ -259,6 +284,9 @@ pub struct HotspotInfo {
     pub url: String,
     /// Start it by itself after two minutes without internet.
     pub auto_start: bool,
+    /// Can't start: the Wi-Fi radio waits for a country.
+    #[serde(default)]
+    pub needs_country: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
@@ -396,6 +424,13 @@ impl Request {
                     Err("that time is out of range".into())
                 }
             }
+            Request::WifiCountrySet { country } => {
+                if is_wifi_country(country) {
+                    Ok(())
+                } else {
+                    Err("pick a country from the list".into())
+                }
+            }
             Request::WifiConnect { ssid, passphrase } => check_wifi_join(ssid, passphrase),
             Request::Rescue {
                 command: RescueCommand::JoinWifi { ssid, passphrase },
@@ -505,6 +540,8 @@ impl std::fmt::Display for Request {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             Request::WifiList { rescan } => write!(f, "wifi_list(rescan={rescan})"),
+            Request::WifiRadio => write!(f, "wifi_radio"),
+            Request::WifiCountrySet { country } => write!(f, "wifi_country_set({country:?})"),
             Request::TailscaleStatus => write!(f, "tailscale_status"),
             Request::NetworkStatus => write!(f, "network_status"),
             Request::SetupStatus => write!(f, "setup_status"),
@@ -630,6 +667,7 @@ pub enum Response {
     WifiList {
         networks: Vec<WifiNetwork>,
     },
+    WifiRadio(WifiRadio),
     TailscaleStatus(TailscaleSummary),
     NetworkStatus(Box<NetworkSummary>),
     /// A change was applied and waits for confirmation (or rolls back on its own).
@@ -694,6 +732,21 @@ pub enum WifiSecurity {
     Wpa2,
     Wpa3,
     Enterprise,
+}
+
+/// The Wi-Fi radio's switch and country.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct WifiRadio {
+    pub enabled: bool,
+    /// Chosen in Sidecar. None on a Pi whose country was set another way, too.
+    pub country: Option<String>,
+}
+
+impl WifiRadio {
+    /// Off because nobody has picked a country yet (not because the Sidecar is asleep).
+    pub fn needs_country(&self) -> bool {
+        !self.enabled && self.country.is_none()
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -954,6 +1007,22 @@ pub struct PendingChange {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn wifi_countries() {
+        let set = |c: &str| Request::WifiCountrySet { country: c.into() }.validate();
+        assert!(set("US").is_ok());
+        for bad in ["us", "XX", "", "USA", "00", "U\n"] {
+            assert!(set(bad).is_err(), "{bad:?}");
+        }
+        let radio = |enabled, country: Option<&str>| WifiRadio {
+            enabled,
+            country: country.map(Into::into),
+        };
+        assert!(radio(false, None).needs_country());
+        assert!(!radio(true, None).needs_country(), "set up outside Sidecar");
+        assert!(!radio(false, Some("US")).needs_country(), "asleep");
+    }
 
     #[test]
     fn request_wire_format() {

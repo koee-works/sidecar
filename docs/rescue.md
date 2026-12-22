@@ -63,7 +63,18 @@ the phone sending the command; from the dashboard you pick a paired phone.
   it itself once the new network reaches the internet within 45 s, since the phone often
   loses its link while the radio switches.
 
+### The radios
+
+Raspberry Pi OS blocks every radio at first (`rfkill.default_state=0`). `sidecar-radio.service`
+unblocks Bluetooth at every boot, and Wi-Fi once the owner has picked a country in setup or on
+the Network page (`/var/lib/sidecar-helper/wifi-country`). The helper starts the same service
+when the country changes, and when BlueZ refuses to switch Bluetooth on. Until a country is
+picked, the hotspot can't start and the automatic start waits.
+
 ## Hardware checklist (not yet run on a Pi)
+
+0. Fresh image: `rfkill list` shows Bluetooth unblocked and Wi-Fi blocked. Pick a country: Wi-Fi
+   lists networks within a few seconds, `iw reg get` shows the country, and both survive a restart.
 
 1. Sleep: governor switches to `powersave`, Wi-Fi off when not the uplink, LED pattern, wake
    restores all three. Measure current draw awake vs asleep.

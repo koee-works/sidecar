@@ -1,7 +1,7 @@
 // Network page: uplinks, Wi-Fi, VPN, kill switch and confirm-or-roll-back changes.
 
 import { $, api, ApiError, errorBox, h, icon, skeleton, toast } from "../core.js";
-import { fold, KIND, sections, subgrid, TS_STATE } from "../ui.js";
+import { countrySelect, fold, KIND, sections, subgrid, TS_STATE } from "../ui.js";
 
 const SECURITY = { open: "Open", owe: "Enhanced open", wep: "WEP", wpa: "WPA", wpa2: "WPA2", wpa3: "WPA3", enterprise: "Enterprise" };
 const UPLINK = { ethernet: "Ethernet", known_wifi: "Wi-Fi", host_shared: "Shared by this computer", phone_hotspot: "Phone hotspot" };
@@ -418,10 +418,18 @@ export function renderNetwork(main) {
     scanBtn.disabled = true;
     if (rescan) { scanBtn.replaceChildren(icon("refresh-cw"), "Scanning…"); scanBtn.setAttribute("aria-busy", "true"); }
     try {
+      const radio = await api("GET", "/api/wifi/country");
+      scanBtn.hidden = radio.needs_country;
+      if (radio.needs_country) {
+        wifi.replaceChildren(h("p", {}, "Wi-Fi is off. Each country has its own rules for Wi-Fi, so pick the one you're in to turn it on."),
+          countryForm(radio, "Turn on Wi-Fi"));
+        return;
+      }
       const { networks } = await api("GET", `/api/wifi${rescan ? "?rescan=true" : ""}`);
       openJoin = null;
-      if (!networks.length) { wifi.replaceChildren(h("p", { class: "empty" }, "No networks in range. Try scanning again.")); return; }
-      wifi.replaceChildren(h("ul", { class: "list" }, networks.map((n) => wifiRow(n))));
+      const country = fold("wifi-country", "Wi-Fi country", countryForm(radio, "Save country"));
+      if (!networks.length) { wifi.replaceChildren(h("p", { class: "empty" }, "No networks in range. Try scanning again."), country); return; }
+      wifi.replaceChildren(h("ul", { class: "list" }, networks.map((n) => wifiRow(n))), country);
     } catch (e) {
       wifi.replaceChildren(errorBox(e));
     } finally {
@@ -429,6 +437,26 @@ export function renderNetwork(main) {
       scanBtn.replaceChildren(icon("refresh-cw"), "Scan again");
       scanBtn.removeAttribute("aria-busy");
     }
+  }
+
+  function countryForm(radio, label) {
+    const select = countrySelect("wifi-country", radio.countries, radio.country);
+    const err = h("div", { class: "error-text", role: "alert" });
+    const save = h("button", { type: "submit", class: "small" }, label);
+    return h("form", { onsubmit: async (ev) => {
+      ev.preventDefault();
+      err.textContent = "";
+      if (!select.value) { err.textContent = "Choose the country you're in."; select.focus(); return; }
+      save.disabled = true; save.setAttribute("aria-busy", "true");
+      try {
+        await api("PUT", "/api/wifi/country", { country: select.value });
+        toast(`Wi-Fi is on, set to ${select.selectedOptions[0].textContent}.`);
+        await loadWifi(true);
+      } catch (e) { err.textContent = e.message; save.disabled = false; save.removeAttribute("aria-busy"); }
+    } },
+      h("div", { class: "field" }, h("label", { for: "wifi-country" }, "Country you're in"), select,
+        h("div", { class: "hint" }, "Change it here when you travel."), err),
+      h("div", { class: "row" }, save));
   }
 
   function wifiRow(n) {

@@ -108,6 +108,7 @@ pub async fn status(State(state): State<Arc<AppState>>, headers: HeaderMap) -> R
             "allowed_here": from_usb_host(&state, &headers).await,
             // After a reset the account is gone but the vault (and its data) stays.
             "vault_exists": state.vault.state() != VaultState::Uninitialized,
+            "wifi_countries": sidecar_proto::WIFI_COUNTRIES,
         }))
         .into_response(),
     }
@@ -121,6 +122,9 @@ pub struct SetupIn {
     /// password; "separate" leaves it for the dashboard, where a separate passphrase is chosen.
     #[serde(default)]
     vault: Option<VaultMode>,
+    /// Turns Wi-Fi on. Left out: chosen later on the Network page.
+    #[serde(default)]
+    wifi_country: Option<String>,
 }
 
 pub async fn create(
@@ -160,6 +164,12 @@ pub async fn create(
     if body.password.len() > 1024 {
         return error(StatusCode::BAD_REQUEST, "That password is too long.");
     }
+    let country = body
+        .wifi_country
+        .map(|country| HelperRequest::WifiCountrySet { country });
+    if let Some(Err(e)) = country.as_ref().map(HelperRequest::validate) {
+        return error(StatusCode::BAD_REQUEST, &e);
+    }
     let password = Zeroizing::new(body.password);
     let for_hash = password.clone();
     let hash = match tokio::task::spawn_blocking(move || authelia_hash(&for_hash)).await {
@@ -179,6 +189,14 @@ pub async fn create(
         CallResult::Ok(HelperResponse::InitialUserCreated { username }) => {
             tracing::info!(%username, "first-boot setup created the sign-in user");
             let vault = create_vault(&state, body.vault, password).await;
+            // Never fails the request: the account exists, and the Network page asks again.
+            if let Some(req) = country {
+                if let CallResult::ActionFailed(e) | CallResult::Unavailable(e) =
+                    helper::call(&state.helper_socket, &req).await
+                {
+                    tracing::warn!("setup could not turn Wi-Fi on: {e}");
+                }
+            }
             let mut out = json!({ "username": username });
             out.as_object_mut().unwrap().extend(vault);
             Json(out).into_response()

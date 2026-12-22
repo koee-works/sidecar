@@ -1,0 +1,16 @@
+[Unit]
+Description=Unblock Sidecar's Bluetooth and Wi-Fi radios
+# After a wipe on the boot partition, which forgets the Wi-Fi country.
+After=sidecar-boot.service NetworkManager.service systemd-rfkill.service bluetooth.service
+Wants=NetworkManager.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/lib/sidecar/sidecar-radio
+TimeoutStartSec=30
+NoNewPrivileges=yes
+ProtectHome=yes
+PrivateTmp=yes
+
+[Install]
+WantedBy=multi-user.target
