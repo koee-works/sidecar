@@ -1,0 +1,1 @@
+The public half of the release signing key goes here (openssl pkey -pubout).

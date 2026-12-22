@@ -21,7 +21,7 @@ function hideEverything() {
   if (power.expecting) {
     showPoweringDown(power.expecting);
     $("#who").textContent = "";
-    statusBar.disconnected(power.expecting === "restart" ? "Sidecar restarting" : "Sidecar off");
+    statusBar.disconnected(power.expecting === "shutdown" ? "Sidecar off" : "Sidecar restarting");
     return;
   }
   $("#main").replaceChildren(h("div", { class: "gate" }, h("div", { class: "card", role: "alert" },

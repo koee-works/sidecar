@@ -123,6 +123,7 @@ You're in. Next time, plug Sidecar in, wait for the steady green light, and open
 - **Reach your home services:** on **Network**, sign Sidecar in to Tailscale (or another VPN).
 - **Install it as an app:** once Sidecar's certificate is trusted, the browser's **Install**
   button gives Sidecar its own window and taskbar icon.
+- **Stay up to date:** **Settings → Software update** installs new versions. See [Updates](updates.md).
 - **Shut down safely:** **Settings → Power → Shut down**, then unplug when the green light stops.
 
 ## Trust Sidecar's certificate

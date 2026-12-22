@@ -34,6 +34,7 @@ const JS_MODULES: &[(&str, &str)] = js_modules![
     "prefs.js",
     "ui.js",
     "power.js",
+    "update.js",
     "rescue.js",
     "heartbeat.js",
     "statusbar.js",
@@ -137,6 +138,7 @@ pub fn router(state: Arc<AppState>) -> Router {
         .route("/api/tailscale", get(tailscale))
         .route("/api/power", get(crate::power::status))
         .route("/api/power/{action}", post(crate::power::act))
+        .merge(crate::update::routes())
         .merge(crate::rescue::dashboard_routes())
         .merge(crate::net_api::routes())
         .merge(crate::files_api::routes())

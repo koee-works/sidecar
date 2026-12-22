@@ -2079,6 +2079,7 @@ dependencies = [
  "serde_json",
  "sidecar-net",
  "sidecar-proto",
+ "sidecar-update",
  "tempfile",
  "tokio",
  "tracing",
@@ -2144,6 +2145,19 @@ version = "0.1.0"
 dependencies = [
  "serde",
  "serde_json",
+]
+
+[[package]]
+name = "sidecar-update"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "base64 0.23.1",
+ "ring",
+ "serde",
+ "serde_json",
+ "sidecar-proto",
+ "tempfile",
 ]
 
 [[package]]

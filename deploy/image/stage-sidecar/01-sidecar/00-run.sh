@@ -2,7 +2,7 @@
 # Runs on the build host. files/ was filled by deploy/image/build.sh.
 F="$(dirname "$0")/files"
 
-install -m 0755 "$F/bin/sidecar-web" "$F/bin/sidecar-helper" "$F/bin/sidecar-portal" "$F/bin/authelia" "${ROOTFS_DIR}/usr/local/bin/"
+install -m 0755 "$F/bin/sidecar-web" "$F/bin/sidecar-helper" "$F/bin/sidecar-portal" "$F/bin/sidecar-update" "$F/bin/authelia" "${ROOTFS_DIR}/usr/local/bin/"
 install -D -m 0644 "$F/authelia/authelia.service" "${ROOTFS_DIR}/etc/systemd/system/authelia.service"
 install -D -m 0644 "$F/authelia/authelia.sysusers.conf" "${ROOTFS_DIR}/usr/lib/sysusers.d/authelia.conf"
 
@@ -22,6 +22,7 @@ echo "Sidecar image. sidecar-boot keeps Sidecar's own account the only way in." 
 install -D -m 0755 "$F/firstboot.sh" "${ROOTFS_DIR}/usr/local/lib/sidecar/firstboot.sh"
 install -D -m 0755 "$F/firstboot-report.sh" "${ROOTFS_DIR}/usr/local/lib/sidecar/firstboot-report.sh"
 install -D -m 0644 "$F/sidecar-firstboot.service" "${ROOTFS_DIR}/etc/systemd/system/sidecar-firstboot.service"
+install -m 0644 "$F/packages" "${ROOTFS_DIR}/usr/local/share/sidecar/packages"
 install -m 0644 "$F/VERSION" "${ROOTFS_DIR}/usr/local/share/sidecar/VERSION"
 
 # The USB mode switch, on the boot partition so any computer can edit it (sidecar-boot reads it).

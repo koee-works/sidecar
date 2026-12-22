@@ -1,0 +1,74 @@
+# Runs a Sidecar image in an emulated Pi. Sourced by boot-test.sh, and by the update tests and
+# tools in deploy/update. Needs root (loop mounts) and: qemu-system-arm device-tree-compiler
+# mtools xz-utils python3.
+#
+# QEMU has no Pi 4 with an SD card here, so it's a Pi 3 that calls itself a Pi 4. Not covered:
+# the USB link, the green light, Wi-Fi and Bluetooth.
+# shellcheck shell=bash
+
+QEMU=""
+
+# unpack_image IMAGE[.xz] TO
+unpack_image() {
+  case "$1" in
+    *.xz) xz -dc -T0 "$1" > "$2" ;;
+    *) cp --sparse=always "$1" "$2" ;;
+  esac
+}
+
+# partition_offset DISK NUMBER: where a partition starts, in bytes
+partition_offset() {
+  python3 -I - "$1" "$2" <<'PY'
+import struct, sys
+mbr = open(sys.argv[1], "rb").read(512)
+print(struct.unpack_from("<I", mbr, 446 + 16 * (int(sys.argv[2]) - 1) + 8)[0] * 512)
+PY
+}
+
+# prepare_emulator IMAGE[.xz] DIR: a working copy (DIR/disk.img) and what QEMU boots it with
+prepare_emulator() {
+  local d="$2"
+  unpack_image "$1" "$d/disk.img"
+  truncate -s 8G "$d/disk.img"   # the emulated SD card must be a power of two
+  mcopy -i "$d/disk.img@@$(partition_offset "$d/disk.img" 1)" \
+    ::cmdline.txt ::kernel8.img ::initramfs8 ::bcm2710-rpi-3-b.dtb "$d/"
+  zcat < "$d/kernel8.img" > "$d/Image"
+  # The Bluetooth node claims the only serial port QEMU offers.
+  fdtput -r "$d/bcm2710-rpi-3-b.dtb" /soc/serial@7e201000/bluetooth
+  fdtput -t s "$d/bcm2710-rpi-3-b.dtb" / model "Raspberry Pi 4 Model B Rev 1.5"
+}
+
+# mount_root DIR: DIR/disk.img's system partition on DIR/root
+mount_root() {
+  mkdir -p "$1/root"
+  mount -o "loop,offset=$(partition_offset "$1/disk.img" 2)" "$1/disk.img" "$1/root"
+}
+
+# stop_emulator: pulls the plug
+stop_emulator() {
+  [[ -n "$QEMU" ]] || return 0
+  kill "$QEMU" 2>/dev/null || true
+  wait "$QEMU" 2>/dev/null || true
+  QEMU=""
+}
+
+# boot DIR LOG LIMIT PATTERN: runs the Pi until PATTERN shows up on its console, then stops it
+boot() {
+  # Without the blacklist the emulated watchdog resets the Pi in the initramfs. It also means
+  # the Pi can't restart itself, so each boot is started from here.
+  qemu-system-aarch64 -M raspi3b -m 1G -smp 4 -display none -monitor none \
+    -kernel "$1/Image" -initrd "$1/initramfs8" -dtb "$1/bcm2710-rpi-3-b.dtb" \
+    -append "console=ttyAMA1,115200 $(grep -o 'root=[^ ]*' "$1/cmdline.txt") rootfstype=ext4 fsck.repair=yes rootwait loglevel=4 initcall_blacklist=bcm2835_wdt_driver_init" \
+    -drive "file=$1/disk.img,if=sd,format=raw" -serial "file:$2" &
+  QEMU=$!
+  local end=$((SECONDS + $3)) ok=1
+  while (( SECONDS < end )) && kill -0 "$QEMU" 2>/dev/null; do
+    if grep -aqE "$4" "$2" 2>/dev/null; then ok=0; break; fi
+    sleep 1
+  done
+  stop_emulator
+  return $ok
+}
+
+# console_tail LOG: the readable end of a console log
+console_tail() { tr '\r' '\n' < "$1" | grep -av 'Job .*running' | tail -n 60; }

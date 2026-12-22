@@ -1,0 +1,15 @@
+[Unit]
+Description=Put the old Sidecar version back if an update was cut off
+# Written just before an update changes its first file (see docs/updates.md).
+ConditionPathExists=/var/lib/sidecar-update/trial.json
+After=local-fs.target
+Before=sidecar-boot.service sidecar-gadget.service sidecar-firewall.service sidecar-radio.service NetworkManager.service tailscaled.service authelia.service caddy.service guacd.service sidecar-helper.service sidecar-web.service
+
+[Service]
+Type=oneshot
+# A copy of the updater from before the update, outside the folders an update changes.
+ExecStart=/var/lib/sidecar-update/guard recover
+TimeoutStartSec=10min
+
+[Install]
+WantedBy=multi-user.target

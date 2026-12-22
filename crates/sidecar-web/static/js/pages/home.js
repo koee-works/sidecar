@@ -4,6 +4,7 @@ import { $, api, h, icon } from "../core.js";
 import { vault } from "../vault.js";
 import { KIND, setStatus, statusTile, TS_STATE } from "../ui.js";
 import { sleepBanner } from "../power.js";
+import { updateNotice } from "../update.js";
 
 export function renderHome(main) {
   const internet = statusTile("Internet", "globe");
@@ -13,13 +14,14 @@ export function renderHome(main) {
   main.append(h("div", { class: "page" },
     h("div", { class: "page-head" }, h("div", {}, h("h1", {}, "Home"), h("p", { class: "muted" }, "Your Sidecar at a glance."))),
     asleep,
+    updateNotice(),
     h("div", { class: "status-strip" }, internet.el, tailscale.el, vaultTile.el),
     h("h3", {}, "Apps"),
     h("div", { class: "tiles" },
       h("a", { class: "tile", href: "#/notes" }, icon("notebook-pen", "sc-icon--lg"), h("strong", {}, "Notes"), h("span", {}, "Encrypted markdown notes")),
       h("a", { class: "tile", href: "#/files" }, icon("folder", "sc-icon--lg"), h("strong", {}, "Files"), h("span", {}, "Encrypted files, and this computer's")),
       h("a", { class: "tile", href: "#/network" }, icon("network", "sc-icon--lg"), h("strong", {}, "Network"), h("span", {}, "Wi-Fi, USB link and Tailscale")),
-      h("a", { class: "tile", href: "#/settings" }, icon("settings", "sc-icon--lg"), h("strong", {}, "Settings"), h("span", {}, "Vault, account and power")))));
+      h("a", { class: "tile", href: "#/settings" }, icon("settings", "sc-icon--lg"), h("strong", {}, "Settings"), h("span", {}, "Vault, account, updates and power")))));
 
   api("GET", "/api/network").then((n) => {
     if (!n.primary) return setStatus(internet, "Offline", "warn");

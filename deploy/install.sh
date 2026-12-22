@@ -54,7 +54,7 @@ die() { echo "Error: $*" >&2; exit 1; }
 # ---------------------------------------------------------------------------
 step "Installing packages"
 apt-get update -q
-apt-get install -y -q caddy curl ca-certificates build-essential pkg-config network-manager network-manager-openvpn nftables bluez rfkill iw wireless-regdb
+apt-get install -y -q caddy curl ca-certificates build-essential pkg-config network-manager network-manager-openvpn nftables rsync xz-utils bluez rfkill iw wireless-regdb
 
 if [[ $SKIP_GADGET -eq 0 ]]; then
   step "Enabling USB gadget networking (rpi-usb-gadget)"
@@ -98,6 +98,7 @@ sudo -u "$SUDO_USER" bash -lc "source '$BUILD_HOME/.cargo/env' 2>/dev/null || tr
 install -m 0755 "$REPO/target/release/sidecar-helper" /usr/local/bin/sidecar-helper
 install -m 0755 "$REPO/target/release/sidecar-web" /usr/local/bin/sidecar-web
 install -m 0755 "$REPO/target/release/sidecar-portal" /usr/local/bin/sidecar-portal
+install -m 0755 "$REPO/target/release/sidecar-update" /usr/local/bin/sidecar-update
 
 step "Building guacd $GUACD_VERSION (remote desktop for the Remote page; a few minutes)"
 if ! "$DEPLOY/guacd/build-guacd.sh" "$DEPLOY/versions.env" "$DEPLOY"; then

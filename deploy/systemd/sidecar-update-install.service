@@ -1,0 +1,9 @@
+[Unit]
+Description=Download and install the offered Sidecar version, then restart
+
+[Service]
+Type=oneshot
+# Runs as root without a sandbox: it replaces Sidecar's own files and units. It installs only
+# what Sidecar's release key has signed.
+ExecStart=/usr/local/bin/sidecar-update install
+TimeoutStartSec=2h

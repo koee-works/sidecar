@@ -369,6 +369,18 @@ To check that it worked, look for `sidecar-reset-done.txt` on **bootfs**. If you
 there and that one isn't, Sidecar didn't get far enough to read it: see
 [Won't start from the card or SSD](#wont-start-from-the-card-or-ssd).
 
+### An update didn't work
+
+Sidecar goes back to the version it had by itself. That can take ten minutes and two restarts, so
+leave it plugged in. **Settings → Software update** then says what was wrong, and
+`sidecar-update-problem.txt` on the card's **bootfs** drive has the log. You can press **Install**
+again, or wait for the next version.
+
+- **"Couldn't reach GitHub":** updates use Sidecar's own internet connection, not the computer's.
+  Join a Wi-Fi network on **Network** first.
+- **No Software update in Settings:** v0.4.2 and earlier don't have it. Put a newer version on the
+  card once: see [updates.md](updates.md#from-a-computer-without-internet-on-the-sidecar).
+
 ### Before you write the card again
 
 Writing the card erases your notes and files, and Sidecar has no backup feature yet.
@@ -376,6 +388,7 @@ Writing the card erases your notes and files, and Sidecar has no backup feature 
 - **Sidecar still starts:** copy your files off first, from **Files**, and your notes too.
 - **It doesn't start, but the card is readable:** make a full copy of the card with a disk imaging
   tool, or put it aside and write a new one. The copy is still encrypted, so keep your recovery key.
+- **You only want a newer version:** don't write the card. [Update it](updates.md) instead.
 - **You only want to start fresh:** `sidecar-wipe` is quicker than writing the card.
 
 ## Apps

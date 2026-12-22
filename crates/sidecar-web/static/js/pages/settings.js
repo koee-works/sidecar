@@ -1,4 +1,4 @@
-// Settings page: appearance, vault, power, phone rescue and account.
+// Settings page: appearance, vault, updates, power, phone rescue and account.
 
 import { $, api, errorBox, h, icon, skeleton, toast } from "../core.js";
 import { lockVault, recoveryKeyPanel, vault } from "../vault.js";
@@ -6,6 +6,7 @@ import { theme } from "../prefs.js";
 import { fold, sections, subgrid } from "../ui.js";
 import { rescueCard } from "../rescue.js";
 import { powerCard } from "../power.js";
+import { updateCard } from "../update.js";
 
 function appearanceCard() {
   const box = h("div", {}, skeleton(2));
@@ -60,6 +61,7 @@ function appearanceCard() {
 export function renderSettings(main) {
   const pCard = powerCard();
   const rCard = rescueCard();
+  const uCard = updateCard();
   const vaultBox = h("div", {}, skeleton(2));
   const account = h("div", {}, skeleton(2));
   main.append(h("div", { class: "page" },
@@ -69,7 +71,7 @@ export function renderSettings(main) {
         h("div", { class: "card-head" }, h("h2", { id: "v-title" }, "Vault")), vaultBox),
       h("section", { class: "card", "aria-labelledby": "a-title" },
         h("div", { class: "card-head" }, h("h2", { id: "a-title" }, "Account")), account),
-      appearanceCard(), pCard, rCard)));
+      appearanceCard(), uCard, pCard, rCard)));
 
   const drawVault = () => {
     const st = vault.state;
@@ -118,5 +120,5 @@ export function renderSettings(main) {
     if (account.lastChild && me.logout_url) account.lastChild.style.marginTop = "var(--sc-space-4)";
   }).catch((e) => account.replaceChildren(errorBox(e)));
 
-  return () => { vault.listeners.delete(drawVault); pCard.dispose(); rCard.dispose(); };
+  return () => { vault.listeners.delete(drawVault); pCard.dispose(); rCard.dispose(); uCard.dispose(); };
 }

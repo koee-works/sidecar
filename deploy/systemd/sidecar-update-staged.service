@@ -1,0 +1,18 @@
+[Unit]
+Description=Install a Sidecar update that was put on the card (deploy/update/update-card.sh)
+ConditionPathExists=/var/lib/sidecar-update/staged/sidecar-update.json
+ConditionPathExists=!/var/lib/sidecar-update/trial.json
+After=sidecar-update-recover.service NetworkManager.service
+
+[Service]
+Type=exec
+# The updater that came with the update: the installed version may not have one.
+ExecStart=/var/lib/sidecar-update/guard install --staged
+# 75: it needs internet and there isn't any yet.
+Restart=on-failure
+RestartForceExitStatus=75
+RestartPreventExitStatus=1
+RestartSec=60
+
+[Install]
+WantedBy=multi-user.target

@@ -8,6 +8,7 @@ license.workspace = true
 [dependencies]
 sidecar-proto.workspace = true
 sidecar-net.workspace = true
+sidecar-update.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 tokio.workspace = true
