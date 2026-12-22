@@ -114,6 +114,13 @@ while sleep 5; do
   s+=" usb=$(usb 2>&1 | tail -n 1)"
   echo "BOOT-TEST: $s"
   if [[ "$s" == "helper=active web=active caddy=active guacd=active guacd-restarts=0 ping=ok dashboard=302 setup=200 usb=vfat:ok,exfat:ok,ntfs:ok,ext4:ok" ]]; then
+    # Unplug the stick: systemd must close all of it by itself.
+    echo 1 > /sys/block/sda/device/delete
+    for _ in {1..10}; do [[ -z "$(ls -A /run/sidecar-usb)" ]] && break; sleep 1; done
+    if [[ -n "$(ls -A /run/sidecar-usb)" ]] || grep -q /run/sidecar-usb/ /proc/self/mountinfo; then
+      echo "BOOT-TEST: FAIL the USB stick is still open after unplugging it: $(ls -A /run/sidecar-usb | tr '\n' ' ')"
+      exit
+    fi
     echo "BOOT-TEST: PASS"
     exit
   fi
