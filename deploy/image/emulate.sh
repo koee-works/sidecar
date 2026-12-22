@@ -31,7 +31,7 @@ prepare_emulator() {
   unpack_image "$1" "$d/disk.img"
   truncate -s 8G "$d/disk.img"   # the emulated SD card must be a power of two
   mcopy -i "$d/disk.img@@$(partition_offset "$d/disk.img" 1)" \
-    ::cmdline.txt ::kernel8.img ::initramfs8 ::bcm2710-rpi-3-b.dtb "$d/"
+    ::kernel8.img ::initramfs8 ::bcm2710-rpi-3-b.dtb "$d/"
   zcat < "$d/kernel8.img" > "$d/Image"
   # The Bluetooth node claims the only serial port QEMU offers.
   fdtput -r "$d/bcm2710-rpi-3-b.dtb" /soc/serial@7e201000/bluetooth
@@ -54,11 +54,16 @@ stop_emulator() {
 
 # boot DIR LOG LIMIT PATTERN: runs the Pi until PATTERN shows up on its console, then stops it
 boot() {
+  # Read again for every start: the first one grows the system partition to fill the card
+  # ("resize"), gives the card a new ID, and writes both down there.
+  local args
+  args="$(mtype -i "$1/disk.img@@$(partition_offset "$1/disk.img" 1)" ::cmdline.txt \
+    | tr -d '\r\n' | sed 's/console=[^ ]* *//g')"
   # Without the blacklist the emulated watchdog resets the Pi in the initramfs. It also means
   # the Pi can't restart itself, so each boot is started from here.
   qemu-system-aarch64 -M raspi3b -m 1G -smp 4 -display none -monitor none \
     -kernel "$1/Image" -initrd "$1/initramfs8" -dtb "$1/bcm2710-rpi-3-b.dtb" \
-    -append "console=ttyAMA1,115200 $(grep -o 'root=[^ ]*' "$1/cmdline.txt") rootfstype=ext4 fsck.repair=yes rootwait loglevel=4 initcall_blacklist=bcm2835_wdt_driver_init" \
+    -append "console=ttyAMA1,115200 $args loglevel=4 initcall_blacklist=bcm2835_wdt_driver_init" \
     -drive "file=$1/disk.img,if=sd,format=raw" -serial "file:$2" &
   QEMU=$!
   local end=$((SECONDS + $3)) ok=1
