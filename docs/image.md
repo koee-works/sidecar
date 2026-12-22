@@ -38,6 +38,13 @@ browser's time to `POST /api/clock`; the helper (`clock.rs`) moves the clock for
 restarts Caddy, but only while the clock hasn't been set over the network (NTP) and only when it
 is at least two minutes behind. It never moves the clock back.
 
+## Boot test
+
+The Image workflow boots every image it builds in an emulated Pi (`deploy/image/boot-test.sh`)
+and fails if first boot doesn't finish or the setup page doesn't answer. Releases go through the
+same workflow. The USB link, the green light, Wi-Fi and Bluetooth aren't emulated: those still
+need a real Pi.
+
 ## The green light
 
 Sidecar has no screen, so the Pi's green activity LED shows what it's doing
