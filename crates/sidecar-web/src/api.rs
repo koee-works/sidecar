@@ -1457,6 +1457,54 @@ mod tests {
         }
     }
 
+    /// The phone rescue pages bring their own files: they work with no sign-in (rescue
+    /// hotspot) and away from the Sidecar (GitHub Pages), where /assets isn't reachable.
+    #[tokio::test]
+    async fn rescue_pages_are_self_contained() {
+        const PAGES: [&str; 2] = [
+            include_str!("../static/rescue/remote.html"),
+            include_str!("../static/rescue/hotspot.html"),
+        ];
+        const JS: &str = include_str!("../static/rescue/rescue.js");
+        const ICONS: &str = include_str!("../static/rescue/icons.svg");
+        const PUBLISH: &str = include_str!("../../../.github/workflows/remote-page.yml");
+        for src in PAGES {
+            assert!(!src.contains("/assets/"));
+            assert!(src.contains("icons.svg#sidecar"));
+        }
+        assert!(!JS.contains("/assets/"));
+        // Icon names are plain strings in calls like `button("Join", "wifi", …)`, so check
+        // both ways: every name after icon( or card( exists, and every bundled icon is used.
+        for call in ["icon(\"", "card(\"", "step(\"", "fact(\""] {
+            for used in JS.split(call).skip(1) {
+                let name = used.split('"').next().unwrap();
+                assert!(ICONS.contains(&format!("<symbol id=\"{name}\"")), "{name}");
+            }
+        }
+        for symbol in ICONS.split("<symbol id=\"").skip(1) {
+            let name = symbol.split('"').next().unwrap();
+            assert!(
+                name == "sidecar" || JS.contains(&format!("\"{name}\"")),
+                "{name} is bundled but unused (design/icons.json, rescue)"
+            );
+        }
+
+        let (_t, app) = app(true);
+        for file in ["", "rescue.js", "rescue.css", "icons.svg", "favicon.svg"] {
+            let req = axum::http::Request::builder()
+                .uri(format!("/remote/{file}"))
+                .header("Remote-User", "karl")
+                .body(Body::empty())
+                .unwrap();
+            let res = app.clone().oneshot(req).await.unwrap();
+            assert_eq!(res.status(), StatusCode::OK, "/remote/{file}");
+            assert!(
+                PUBLISH.contains(file),
+                "remote-page.yml doesn't copy {file}"
+            );
+        }
+    }
+
     #[tokio::test]
     async fn remote_api() {
         let (_t, app) = app(true);

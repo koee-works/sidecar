@@ -6,7 +6,7 @@ name: Remote page
 on:
   push:
     branches: [main]
-    paths: ["crates/sidecar-web/static/rescue/**", ".github/workflows/remote-page.yml"]
+    paths: ["crates/sidecar-web/static/rescue/**", "crates/sidecar-web/static/icon-small.svg", ".github/workflows/remote-page.yml"]
   workflow_dispatch:
 
 permissions:
@@ -30,7 +30,8 @@ jobs:
         run: |
           mkdir -p site/remote
           cp crates/sidecar-web/static/rescue/remote.html site/remote/index.html
-          cp crates/sidecar-web/static/rescue/rescue.js crates/sidecar-web/static/rescue/rescue.css site/remote/
+          cp crates/sidecar-web/static/rescue/rescue.js crates/sidecar-web/static/rescue/rescue.css crates/sidecar-web/static/rescue/icons.svg site/remote/
+          cp crates/sidecar-web/static/icon-small.svg site/remote/favicon.svg
           printf '<!DOCTYPE html><meta http-equiv="refresh" content="0; url=remote/">\n' > site/index.html
       - uses: actions/configure-pages@v5
       - uses: actions/upload-pages-artifact@v3

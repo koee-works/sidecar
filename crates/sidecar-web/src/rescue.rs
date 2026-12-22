@@ -34,6 +34,9 @@ const REMOTE_HTML: &str = include_str!("../static/rescue/remote.html");
 const HOTSPOT_HTML: &str = include_str!("../static/rescue/hotspot.html");
 const RESCUE_JS: &str = include_str!("../static/rescue/rescue.js");
 const RESCUE_CSS: &str = include_str!("../static/rescue/rescue.css");
+/// The rescue pages' own icons (design/build_icons.py): the dashboard's need a sign-in.
+const RESCUE_ICONS: &str = include_str!("../static/rescue/icons.svg");
+const FAVICON: &str = include_str!("../static/icon-small.svg");
 
 fn js() -> Response {
     (
@@ -50,6 +53,10 @@ fn css() -> Response {
         .into_response()
 }
 
+fn svg(body: &'static str) -> Response {
+    ([(header::CONTENT_TYPE, "image/svg+xml")], body).into_response()
+}
+
 /// Routes for the signed-in dashboard (merged into the protected router).
 pub fn dashboard_routes() -> Router<Arc<AppState>> {
     Router::new()
@@ -61,6 +68,8 @@ pub fn dashboard_routes() -> Router<Arc<AppState>> {
         .route("/remote/", get(|| async { Html(REMOTE_HTML) }))
         .route("/remote/rescue.js", get(|| async { js() }))
         .route("/remote/rescue.css", get(|| async { css() }))
+        .route("/remote/icons.svg", get(|| async { svg(RESCUE_ICONS) }))
+        .route("/remote/favicon.svg", get(|| async { svg(FAVICON) }))
 }
 
 async fn call(state: &AppState, req: HelperRequest) -> Response {
@@ -139,6 +148,8 @@ pub fn hotspot_router(state: Arc<AppState>) -> Router {
         .route("/", get(|| async { Html(HOTSPOT_HTML) }))
         .route("/rescue.js", get(|| async { js() }))
         .route("/rescue.css", get(|| async { css() }))
+        .route("/icons.svg", get(|| async { svg(RESCUE_ICONS) }))
+        .route("/favicon.svg", get(|| async { svg(FAVICON) }))
         .route("/cmd", post(hotspot_command))
         // Phones probing for a captive portal get the rescue page.
         .fallback(get(|| async { Html(HOTSPOT_HTML) }))
