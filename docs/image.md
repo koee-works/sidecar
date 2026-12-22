@@ -68,7 +68,7 @@ computer can open:
 2. Create an empty file named:
    - `sidecar-reset` to remove the account. Your notes and files stay, locked. Set up a new
      account in the browser, then open them with your recovery key and the new password.
-   - `sidecar-wipe` to erase everything you added: account, notes and files, transfers,
+   - `sidecar-wipe` to erase everything you added: account, notes and files, add-ons and their data, transfers,
      Tailscale, NetBird and ZeroTier logins, network settings (including the kill switch),
      and saved Wi-Fi and VPN connections.
 

@@ -24,6 +24,7 @@ use axum::routing::{get, patch, post, put};
 use axum::{Json, Router};
 use serde::Deserialize;
 use serde_json::json;
+use sidecar_hostlink::transfer::{FileEntry, TransferError};
 
 use crate::files::{Change, FilesError};
 use crate::vault::{is_safe_name, VaultError};
@@ -40,7 +41,7 @@ pub fn routes() -> Router<Arc<AppState>> {
         .route("/api/files/{id}/to-transfer", post(to_transfer))
 }
 
-fn error(status: StatusCode, code: &str, message: impl Into<String>) -> Response {
+pub(crate) fn error(status: StatusCode, code: &str, message: impl Into<String>) -> Response {
     (
         status,
         Json(json!({ "error": message.into(), "code": code })),
@@ -180,7 +181,7 @@ async fn upload(
 }
 
 /// RFC 6266 / 5987 `filename*` value.
-fn encode_filename(name: &str) -> String {
+pub fn encode_filename(name: &str) -> String {
     let mut out = String::from("UTF-8''");
     for b in name.bytes() {
         if b.is_ascii_alphanumeric() || b"-._~".contains(&b) {
@@ -210,10 +211,25 @@ async fn content(
         Ok(v) => v,
         Err(e) => return e.into_response(),
     };
-    // Only types that can't run script show in the browser; everything else downloads,
-    // so a file can never act as a page on Sidecar's origin.
-    let inline = matches!(q.inline.as_deref(), Some("1" | "true"))
-        .then(|| sidecar_hostlink::transfer::inline_type(&entry.name))
+    file_response(&entry.name, entry.size, is_inline(&q.inline), stream)
+}
+
+/// `?inline=1` or `?inline=true`.
+pub(crate) fn is_inline(q: &Option<String>) -> bool {
+    matches!(q.as_deref(), Some("1" | "true"))
+}
+
+/// Sends a file. With `inline`, shows it in the browser if it's safe to: only types that can't
+/// run script; everything else downloads, so a file can never act as a page on Sidecar's
+/// origin.
+pub(crate) fn file_response<S>(name: &str, size: u64, inline: bool, content: S) -> Response
+where
+    S: futures_util::TryStream + Send + 'static,
+    S::Ok: Into<axum::body::Bytes>,
+    S::Error: Into<axum::BoxError>,
+{
+    let inline = inline
+        .then(|| sidecar_hostlink::transfer::inline_type(name))
         .flatten();
     let disposition = format!(
         "{}; filename*={}",
@@ -222,9 +238,9 @@ async fn content(
         } else {
             "attachment"
         },
-        encode_filename(&entry.name)
+        encode_filename(name)
     );
-    let mut res = Body::from_stream(stream).into_response();
+    let mut res = Body::from_stream(content).into_response();
     let h = res.headers_mut();
     h.insert(
         header::CONTENT_TYPE,
@@ -233,7 +249,7 @@ async fn content(
     if let Ok(v) = HeaderValue::from_str(&disposition) {
         h.insert(header::CONTENT_DISPOSITION, v);
     }
-    h.insert(header::CONTENT_LENGTH, HeaderValue::from(entry.size));
+    h.insert(header::CONTENT_LENGTH, HeaderValue::from(size));
     res
 }
 
@@ -322,12 +338,20 @@ async fn to_transfer(State(state): State<Arc<AppState>>, Path(id): Path<String>)
         Err(e) => return e.into_response(),
     };
     let stream = Box::pin(stream);
-    match state
+    let saved = state
         .hostlink
         .store
         .put(&entry.name, Some(entry.size), stream)
-        .await
-    {
+        .await;
+    saved_to_transfer(&state, saved)
+}
+
+/// Answers for a copy into the transfer area, and tells open pages about it.
+pub(crate) fn saved_to_transfer(
+    state: &AppState,
+    saved: Result<FileEntry, TransferError>,
+) -> Response {
+    match saved {
         Ok(saved) => {
             state
                 .hostlink
@@ -336,10 +360,9 @@ async fn to_transfer(State(state): State<Arc<AppState>>, Path(id): Path<String>)
             (StatusCode::CREATED, Json(saved)).into_response()
         }
         Err(e) => {
-            use sidecar_hostlink::transfer::TransferError as T;
             let status = match e {
-                T::TooLarge { .. } => StatusCode::PAYLOAD_TOO_LARGE,
-                T::BadName(_) => StatusCode::BAD_REQUEST,
+                TransferError::TooLarge { .. } => StatusCode::PAYLOAD_TOO_LARGE,
+                TransferError::BadName(_) => StatusCode::BAD_REQUEST,
                 _ => StatusCode::INTERNAL_SERVER_ERROR,
             };
             error(status, "transfer", e.to_string())

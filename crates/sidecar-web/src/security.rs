@@ -62,7 +62,30 @@ pub fn is_same_origin(h: &HeaderMap) -> bool {
     }
 }
 
-pub async fn security_headers(req: Request, next: Next) -> Response {
+/// The Content-Security-Policy. No inline scripts or styles, no third-party anything. Images
+/// only from Sidecar itself, so a note can't make the browser call out to a tracking pixel.
+/// `domain`: add-on pages (`<id>.apps.<domain>`) may be shown in a frame, and asked whether
+/// they answer.
+pub fn dashboard_policy(domain: Option<&str>) -> HeaderValue {
+    let addons = domain.map_or(String::new(), |d| format!(" https://*.apps.{d}"));
+    let frames = if addons.is_empty() {
+        String::new()
+    } else {
+        format!("frame-src{addons}; ")
+    };
+    HeaderValue::from_str(&format!(
+        "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data: blob:; \
+         media-src 'self' blob:; connect-src 'self'{addons}; {frames}manifest-src 'self'; \
+         worker-src 'self'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'"
+    ))
+    .expect("the domain is checked at start")
+}
+
+pub async fn security_headers(
+    State(policy): State<HeaderValue>,
+    req: Request,
+    next: Next,
+) -> Response {
     let mut res = next.run(req).await;
     let h = res.headers_mut();
     h.insert(
@@ -74,16 +97,7 @@ pub async fn security_headers(req: Request, next: Next) -> Response {
         HeaderValue::from_static("no-referrer"),
     );
     h.insert(header::X_FRAME_OPTIONS, HeaderValue::from_static("DENY"));
-    // No inline scripts or styles, no third-party anything. Images only from Sidecar itself,
-    // so a note can't make the browser call out to a tracking pixel.
-    h.insert(
-        header::CONTENT_SECURITY_POLICY,
-        HeaderValue::from_static(
-            "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data: blob:; \
-             media-src 'self' blob:; connect-src 'self'; manifest-src 'self'; worker-src 'self'; \
-             form-action 'self'; base-uri 'none'; frame-ancestors 'none'",
-        ),
-    );
+    h.insert(header::CONTENT_SECURITY_POLICY, policy);
     h.insert(
         "permissions-policy",
         HeaderValue::from_static("camera=(), microphone=(), geolocation=(), payment=()"),
