@@ -43,7 +43,7 @@ pub struct AppState {
     pub vault: Vault,
     /// The owner's files, encrypted in the vault.
     pub files: files::Files,
-    /// USB drives plugged into the Pi, read-only.
+    /// USB drives plugged into the Pi.
     pub drives: drives::Drives,
     pub prefs: PrefsStore,
     /// Connection to the host computer: transfer area, clipboard shelf, links to open.

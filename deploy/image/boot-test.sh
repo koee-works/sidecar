@@ -61,7 +61,10 @@ mcopy -i "$W/usb1" "$W/hello.txt" ::hello.txt
 mkfs.exfat -q "$W/usb2" >/dev/null
 mkntfs -Q -q -F "$W/usb3" >/dev/null 2>&1
 ntfscp -q "$W/usb3" "$W/hello.txt" hello.txt
-mke2fs -q -t ext4 -d "$W/ext4" "$W/usb4"
+# As a Linux desktop leaves it: everything belongs to its first user, some of it private.
+chown -R 1000:1000 "$W/ext4"
+chmod 0600 "$W/ext4/hello.txt"
+mke2fs -q -t ext4 -d "$W/ext4" -E root_owner=1000:1000 "$W/usb4"
 for n in 1 2 3 4; do
   dd if="$W/usb$n" of="$W/usb.img" bs=1M seek=$((1 + (n - 1) * 64)) conv=notrunc,sparse status=none
 done
@@ -73,29 +76,49 @@ cat > "$W/root/usr/local/bin/boot-test-probe" <<'PROBE'
 #!/bin/bash
 N=sidecar.10.12.194.1.sslip.io
 code() { curl -sk -m 10 -o /dev/null -w '%{http_code}' --resolve "$N:443:127.0.0.1" "$@"; }
-# usb: asks the helper for the USB stick's partitions, opens each, and reads them the way
-# sidecar-web does: as its user, from inside its sandbox.
+# usb: asks the helper to open the USB stick's partitions, and uses them the way sidecar-web
+# does: as its user, from inside its sandbox. Writes to each, also after sidecar-web restarts
+# with the drives open, then ejects the stick and checks that everything is on it.
 usb() {
   python3 -I - <<'PY'
-import json, socket, subprocess
+import json, os, socket, subprocess, time
 def ask(**req):
     s = socket.socket(socket.AF_UNIX)
     s.connect("/run/sidecar/helper.sock")
     s.sendall(json.dumps(req).encode() + b"\n")
     return json.loads(s.makefile().readline())
-def web(*cmd):
+def web(script, *args):
     pid = subprocess.check_output(["systemctl", "show", "-p", "MainPID", "--value", "sidecar-web"], text=True).strip()
     return subprocess.run(["nsenter", "-t", pid, "-m", "setpriv", "--reuid=sidecar", "--regid=sidecar", "--clear-groups",
-                           "--bounding-set=-all", *cmd], capture_output=True, text=True)
-out = []
-for d in ask(action="usb_drives").get("drives", []):
-    r = ask(action="usb_drive_open", id=d["id"])
-    at = "/run/sidecar-usb/" + d["id"]
-    got = web("ls", at) if d["filesystem"] == "exfat" else web("cat", at + "/hello.txt")
-    ok = r["result"] == "done" and got.returncode == 0 and (d["filesystem"] == "exfat" or got.stdout == "hello from usb\n")
-    ro = web("touch", at + "/x").returncode != 0
-    out.append(d["filesystem"] + (":ok" if ok and ro else ":" + repr((r, got.stderr, ro))))
-print(",".join(out) or "none")
+                           "--bounding-set=-all", "sh", "-c", script, "sh", *args], capture_output=True, text=True)
+drives = ask(action="usb_drives").get("drives", [])
+problems = {d["id"]: [] for d in drives}
+def check(d, what, ok):
+    if not ok:
+        problems[d["id"]].append(what)
+def open_all():
+    for d in drives:
+        r = ask(action="usb_drive_open", id=d["id"])
+        check(d, "open " + str(r), r["result"] == "done")
+def each(what, script, want=""):
+    for d in drives:
+        r = web(script, "/run/sidecar-usb/" + d["id"])
+        check(d, what + " " + repr((r.stdout, r.stderr)), r.returncode == 0 and r.stdout == want)
+open_all()
+each("write", 'echo one > "$1/one.txt"')
+subprocess.run(["systemctl", "restart", "sidecar-web"], check=True)
+time.sleep(2)
+each("write after restart", 'echo two > "$1/two.txt"')
+if drives:
+    r = ask(action="usb_drive_eject", id=drives[0]["id"])
+    check(drives[0], "eject " + str(r), r["result"] == "done" and not os.listdir("/run/sidecar-usb"))
+open_all()
+each("read back", 'cat "$1/one.txt" "$1/two.txt"', "one\ntwo\n")
+for d in drives:
+    if d["filesystem"] != "exfat":
+        r = web('cat "$1/hello.txt"', "/run/sidecar-usb/" + d["id"])
+        check(d, "hello " + repr(r.stderr), r.stdout == "hello from usb\n")
+print(",".join(d["filesystem"] + ":" + ("; ".join(problems[d["id"]]) or "ok") for d in drives) or "none")
 PY
 }
 while sleep 5; do

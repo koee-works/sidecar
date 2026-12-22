@@ -8,8 +8,8 @@ import { fold, sections } from "../ui.js";
 // Two panes side by side, each showing one place:
 // - "Sidecar": the owner's files, encrypted in the vault (/api/files).
 // - "Transfer area": the plain, flat folder the /host/ page and LocalSend use (/api/host/files).
-// - "USB drives": drives plugged into the Pi, read-only (/api/drives). The top level lists the
-//   drives; clicking one opens it.
+// - "USB drives": drives plugged into the Pi (/api/drives). The top level lists the drives;
+//   clicking one opens it, and Eject closes it.
 // - "This computer": a folder on the host, reached only through the browser. Where the
 //   browser has folder access (Chrome, Edge), the pane can browse and save into the folder
 //   the owner picks, after the browser asks them. Elsewhere it shows files they pick, and
@@ -162,9 +162,17 @@ function usbPlace() {
     const [id, path] = split(ref);
     return `/api/drives/${encodeURIComponent(id)}/${what}?${new URLSearchParams({ path, ...extra })}`;
   };
+  const drive = (id, what) => `/api/drives/${encodeURIComponent(id)}/${what}`;
+  const removeItem = (e) => api("DELETE", url(e.ref, "item"));
   const place = {
-    id: "usb", label: "USB drives", icon: "usb", readOnly: true, needsVault: true,
+    id: "usb", label: "USB drives", icon: "usb", needsVault: true,
     root: null,
+    /** Nothing can be written to the list of drives, or to a drive that's write-protected. */
+    setWritable(yes) {
+      place.readOnly = !yes;
+      place.canMkdir = place.canRename = place.canUpload = yes;
+      place.remove = yes ? removeItem : undefined;
+    },
     async drives() {
       const { drives } = await api("GET", "/api/drives");
       return drives.map((d) => {
@@ -175,8 +183,12 @@ function usbPlace() {
       });
     },
     async list(folder) {
-      if (!folder) return { path: [], entries: await place.drives(), footer: "" };
+      if (!folder) {
+        place.setWritable(false);
+        return { path: [], entries: await place.drives(), footer: "" };
+      }
       const r = await api("GET", url(folder, "files"));
+      place.setWritable(r.writable);
       const parts = folder.split("/");
       const left = [
         r.hidden ? `${r.hidden} hidden item${r.hidden === 1 ? "" : "s"} not shown` : null,
@@ -184,23 +196,49 @@ function usbPlace() {
       return {
         path: parts.map((name, i) => ({ ref: parts.slice(0, i + 1).join("/"), name: i ? name : names.get(name) || "USB drive" })),
         entries: r.entries.map((e) => ({ ref: `${folder}/${e.name}`, key: e.name, name: e.name, kind: e.kind, size: e.kind === "file" ? e.size : null, modified: e.modified })),
-        footer: ["Read-only, so you can unplug it any time", ...left].join(" · "),
+        footer: [r.writable ? "Eject before unplugging" : "Read-only: write-protected, or Windows didn't shut it down fully",
+          r.writable && r.free_bytes !== null ? `${fmtSize(r.free_bytes)} free` : null, "not encrypted", ...left].filter(Boolean).join(" · "),
       };
     },
-    async open(e) { await api("POST", `/api/drives/${encodeURIComponent(e.ref)}/open`); },
+    async open(id) { await api("POST", drive(id, "open")); },
+    async eject(id) { await api("POST", drive(id, "eject")); },
+    nameOf(id) { return names.get(id) || "the USB drive"; },
+    async mkdir(folder, name, renameIfTaken) {
+      const [id, path] = split(folder);
+      const r = await api("POST", drive(id, "folders"), { path, name, rename_if_taken: !!renameIfTaken });
+      return `${id}/${r.path}`;
+    },
+    async rename(e, name) {
+      const [id, path] = split(e.ref);
+      await api("PATCH", drive(id, "item"), { path, name });
+    },
+    upload(folder, name, file, onProgress, signal) { return putFile(url(folder, "files", { name }), file, onProgress, signal); },
     up(folder) { const i = folder.lastIndexOf("/"); return i < 0 ? null : folder.slice(0, i); },
     url(e, inline) { return url(e.ref, "content", inline ? { inline: "1" } : {}); },
-    /** Copies a file onto the Sidecar without sending it through the browser. */
-    async copyTo(dst, folder, e, onProgress, signal) {
+    /** Copies a file off the drive, or from one folder on a drive to another. */
+    copyTo(dst, folder, e, onProgress, signal) {
       const [id, path] = split(e.ref);
-      const timer = setInterval(() => {
-        api("GET", "/api/drives/copied").then((r) => { if (e.size) onProgress(Math.min(1, r.bytes / e.size)); }).catch(() => {});
-      }, 1000);
-      try {
-        await api("POST", `/api/drives/${encodeURIComponent(id)}/copy`, { path, to: dst.id, parent: folder }, signal);
-      } finally { clearInterval(timer); }
+      const body = { path, to: dst.id, parent: folder };
+      if (dst.id === "usb") {
+        const [other, parent] = split(folder);
+        Object.assign(body, { to: "drive", drive: other, parent });
+      }
+      return watched(e, onProgress, api("POST", drive(id, "copy"), body, signal));
+    },
+    /** Copies a file from Sidecar or the transfer area onto the drive. */
+    copyFrom(src, folder, e, onProgress, signal) {
+      const [id, path] = split(folder);
+      return watched(e, onProgress, api("POST", drive(id, "copy-in"), { from: src.id, item: e.ref, path }, signal));
     },
   };
+  /** Copies on the Sidecar itself don't go through the browser, so ask how far they are. */
+  async function watched(e, onProgress, copying) {
+    const timer = setInterval(() => {
+      api("GET", "/api/drives/copied").then((r) => { if (e.size) onProgress(Math.min(1, r.bytes / e.size)); }).catch(() => {});
+    }, 1000);
+    try { await copying; } finally { clearInterval(timer); }
+  }
+  place.setWritable(false);
   return place;
 }
 
@@ -320,7 +358,7 @@ export function renderFiles(main) {
     h("dl", { class: "facts" },
       h("dt", {}, "Sidecar"), h("dd", {}, "Encrypted with your vault key, names included. Locking the vault hides them."),
       h("dt", {}, "Transfer area"), h("dd", {}, "A plain drop box shared with the This computer page and LocalSend. Not encrypted, so move files to Sidecar to keep them."),
-      h("dt", {}, "USB drives"), h("dd", {}, "Drives plugged into Sidecar's own USB ports. Sidecar only reads them and never changes what's on them. FAT, exFAT, NTFS and Linux (ext4) drives work."),
+      h("dt", {}, "USB drives"), h("dd", {}, "Drives plugged into Sidecar's own USB ports. Not encrypted by Sidecar. Eject a drive before you unplug it. FAT, exFAT, NTFS and Linux (ext4) drives work."),
       h("dt", {}, "This computer"), h("dd", {},
         hasFolderAccess
           ? "Your browser asks before Sidecar can see a folder here, and Sidecar sees only that folder, only while this page is open."
@@ -355,6 +393,9 @@ export function renderFiles(main) {
   function copy(from, to, items) {
     return run("copy", async (signal) => {
       const src = from.place, dst = to.place;
+      if (src.id === "usb" && dst.id === "usb" && items.some((e) => e.kind === "folder" && `${to.folder}/`.startsWith(`${e.ref}/`))) {
+        throw new ApiError("A folder can't be copied into itself.", 0);
+      }
       let n = 0, skipped = 0;
       const total = items.length;
       async function one(item, folder) {
@@ -374,8 +415,10 @@ export function renderFiles(main) {
           await api("POST", "/api/files/from-transfer", { name: item.name, parent: folder });
         } else if (src.id === "vault" && dst.id === "transfer") {
           await api("POST", `/api/files/${encodeURIComponent(item.ref)}/to-transfer`);
-        } else if (src.id === "usb" && (dst.id === "vault" || dst.id === "transfer")) {
+        } else if (src.id === "usb" && dst.id !== "host") {
           await src.copyTo(dst, folder, item, tick, signal);
+        } else if (dst.id === "usb" && src.id !== "host") {
+          await dst.copyFrom(src, folder, item, tick, signal);
         } else if (dst.id === "host" && !dst.writable) {
           downloadUrl(src.url(item, false));
         } else if (dst.id === "host") {
@@ -512,8 +555,10 @@ export function renderFiles(main) {
         pane.entries = r.entries;
         pane.trail = r.path;
         foot.textContent = r.footer || "";
+        renderTools();
         renderCrumbs(r.path);
         renderList();
+        if (pane.other && pane.other.place) pane.other.renderSel();
       } catch (e) {
         if (pane.place !== p) return;
         if (e.status === 404 && pane.folder !== p.root) { pane.folder = p.root; pane.parents = p.root ? [p.root] : []; return refresh(); }
@@ -521,6 +566,7 @@ export function renderFiles(main) {
       }
     }
     pane.refresh = () => refresh();
+    pane.renderSel = () => renderSel();
 
     function go(ref, parents) {
       pane.folder = ref;
@@ -544,6 +590,7 @@ export function renderFiles(main) {
         items.push(last ? h("span", { "aria-current": "page" }, c.name)
           : h("button", { type: "button", class: "link", onclick: () => go(c.ref, parents) }, c.name));
       });
+      if (p.id === "usb" && pane.folder) items.push(ejectButton(pane.folder.split("/")[0]));
       crumbs.replaceChildren(...items);
     }
 
@@ -608,17 +655,34 @@ export function renderFiles(main) {
           h("button", { type: "button", class: "file-name", title: e.name, disabled: e.state === "encrypted" || e.state === "unsupported", onclick: () => openDrive(e) },
             icon("usb"), h("span", { class: "name" }, e.name)),
           h("span", { class: "meta" }, e.note),
-          h("span", { class: "meta file-size" }, fmtSize(e.size)))))
+          h("span", { class: "meta file-size" }, fmtSize(e.size)),
+          e.state === "open" ? ejectButton(e.ref) : h("span"))))
         : h("div", { class: "file-empty" }, icon("usb", "sc-icon--lg"),
           h("p", {}, "No USB drive found. Plug one into Sidecar's own USB ports and it shows up here.")));
       renderSel();
+    }
+
+    function ejectButton(id) {
+      const p = pane.place;
+      const b = h("button", { type: "button", class: "ghost small", title: `Eject ${p.nameOf(id)}`, onclick: async () => {
+        if (job) { toast("Wait for the copy in progress to finish."); return; }
+        b.disabled = true;
+        b.textContent = "Ejecting…";
+        try {
+          await p.eject(id);
+          toast(`You can unplug ${p.nameOf(id)} now.`);
+          if (pane.place === p && pane.folder) go(null, []); else refresh();
+          if (pane.other.place && pane.other.place.id === "usb") pane.other.refresh();
+        } catch (err) { toast(err.message); refresh(); }
+      } }, "Eject");
+      return b;
     }
 
     async function openDrive(e) {
       const p = pane.place;
       body.replaceChildren(skeleton(4));
       try {
-        await p.open(e);
+        await p.open(e.ref);
         if (pane.place === p) go(e.ref, []);
       } catch (err) {
         toast(err.message);
@@ -776,7 +840,7 @@ export function renderFiles(main) {
       } }, "Delete") : null;
       selbar.replaceChildren(...[h("span", { class: "meta" }, `${n} selected`), target,
         p.id === "host" && op && op.id === "host" ? h("span", { class: "meta" }, "Pick Sidecar on the other side to copy.") : null,
-        op && op.readOnly ? h("span", { class: "meta" }, "USB drives are read-only. Pick another place on the other side to copy.") : null,
+        op && op.readOnly ? h("span", { class: "meta" }, op.id === "usb" && !other.folder ? "Open a drive on the other side to copy to it." : "The drive on the other side is read-only.") : null,
         del, h("button", { type: "button", class: "ghost small", onclick: () => { pane.selected.clear(); renderList(); } }, "Clear")].filter(Boolean));
     }
 

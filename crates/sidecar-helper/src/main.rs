@@ -336,6 +336,7 @@ async fn perform_inner(req: Request, app: &Arc<App>) -> Response {
             .await
             .map(|()| Response::Done),
         Request::UsbDrives => usb::list().map(|drives| Response::UsbDrives { drives }),
+        Request::UsbDriveEject { id } => usb::eject(&id).await.map(|()| Response::Done),
         Request::UsbDriveOpen { id } => usb::open(&id).await.map(|()| Response::Done),
         other => Err(anyhow::anyhow!("unhandled action {other}")),
     };

@@ -103,6 +103,29 @@ pub async fn start_and_wait(name: &str, limit: Duration) -> Result<()> {
     }
 }
 
+/// Stops a unit and waits until its stop command has finished.
+pub async fn stop_and_wait(name: &str, limit: Duration) -> Result<()> {
+    let (conn, m) = manager().await?;
+    let path = m.load_unit(name).await.context("asking systemd")?;
+    m.stop_unit(name, "replace")
+        .await
+        .context("asking systemd")?;
+    let unit = UnitProxy::builder(&conn)
+        .path(path)?
+        .cache_properties(zbus::proxy::CacheProperties::No)
+        .build()
+        .await?;
+    let deadline = tokio::time::Instant::now() + limit;
+    loop {
+        match unit.active_state().await?.as_str() {
+            "inactive" => return Ok(()),
+            "failed" => anyhow::bail!("{name} failed; see its log"),
+            _ if tokio::time::Instant::now() >= deadline => anyhow::bail!("{name} took too long"),
+            _ => tokio::time::sleep(Duration::from_millis(100)).await,
+        }
+    }
+}
+
 pub async fn sleeping() -> Result<bool> {
     let (conn, m) = manager().await?;
     let path = m.load_unit(SLEEP_UNIT).await.context("asking systemd")?;

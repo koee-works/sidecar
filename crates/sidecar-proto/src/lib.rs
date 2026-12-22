@@ -182,12 +182,14 @@ pub enum Request {
     BluetoothForget { address: String },
     /// List file systems on drives plugged into the Pi's USB ports.
     UsbDrives,
-    /// Open (mount) one of them read-only under [`USB_DRIVES_DIR`]. It closes by itself when
-    /// the drive is unplugged.
+    /// Open (mount) one of them under [`USB_DRIVES_DIR`], read-only if it can't be written to.
+    /// It closes by itself when the drive is unplugged.
     UsbDriveOpen {
         /// [`UsbDrive::id`] from the list, such as `sda1`.
         id: String,
     },
+    /// Finish writing to a drive and close every open file system on it, so it can be unplugged.
+    UsbDriveEject { id: String },
 }
 
 /// Commands a phone may send. Nothing here reads or changes the user's data.
@@ -440,7 +442,7 @@ impl Request {
                 }
                 Ok(())
             }
-            Request::UsbDriveOpen { id } => {
+            Request::UsbDriveOpen { id } | Request::UsbDriveEject { id } => {
                 if !is_usb_drive_id(id) {
                     return Err("that isn't a USB drive".into());
                 }
@@ -646,6 +648,7 @@ impl std::fmt::Display for Request {
             Request::BluetoothForget { address } => write!(f, "bluetooth_forget({address})"),
             Request::UsbDrives => write!(f, "usb_drives"),
             Request::UsbDriveOpen { id } => write!(f, "usb_drive_open({id:?})"),
+            Request::UsbDriveEject { id } => write!(f, "usb_drive_eject({id:?})"),
             Request::NetSettingsSet {
                 dashboard_on_networks,
                 kill_switch,
@@ -1043,6 +1046,9 @@ mod tests {
         ] {
             assert!(!is_usb_drive_id(bad), "{bad:?}");
             assert!(Request::UsbDriveOpen { id: bad.into() }.validate().is_err());
+            assert!(Request::UsbDriveEject { id: bad.into() }
+                .validate()
+                .is_err());
         }
     }
 

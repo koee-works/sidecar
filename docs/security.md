@@ -16,7 +16,7 @@ peripheral: it gets a browser view, not access to the Pi.
 | Vault auto-lock | A walked-away session exposing notes | Locks after 30 min idle, on demand, and on restart |
 | Privileged helper with a closed action list | A bug in the web app becoming root | `sidecar-helper`, socket `0660` group `sidecar` |
 | Captive portal pages on their own origin and process | A hotel's sign-in page (untrusted HTML and scripts) reaching the dashboard, its cookie, or the vault | `sidecar-portal`: port 8098 (a different origin), own user, USB link only, destinations on the Pi refused, firewall pins it to the portal network |
-| USB drives mounted only when the owner opens them, read-only, without devices, set-uid files or programs; links refused | A crafted drive running something, or leading the app to Sidecar's own files | `sidecar-usb-drive`, `drives.rs` |
+| USB drives mounted only when the owner opens them, without devices, set-uid files or programs; links refused | A crafted drive running something, or leading the app to Sidecar's own files | `sidecar-usb-drive`, `drives.rs` |
 
 ## Vault
 
@@ -64,7 +64,8 @@ in. `/etc/sidecar/keep-linux-users` opts out.
   the host and the Pi; the Pi then uses HTTPS to the portal when the portal does.
 - USB drives: the kernel reads the partition table and labels of anything plugged into the Pi,
   and its file system driver parses a drive once it's opened. A drive built to exploit a kernel
-  bug there isn't stopped by the read-only mount.
+  bug there isn't stopped by any of this.
+- Files copied to a USB drive leave the vault: they're plain files on the drive.
 - Remote sessions: saved passwords and SSH private keys stay in the vault and never go to
   the browser, but while a session runs, the host's browser sees the remote screen or
   terminal and the host's keyboard types into it. A hostile host could watch or inject

@@ -1,5 +1,5 @@
 [Unit]
-Description=USB drive %i, open read-only for Sidecar's Files page
+Description=USB drive %i, open for Sidecar's Files page
 # Started by sidecar-helper when the owner opens the drive. Unplugging the drive stops it.
 BindsTo=dev-%i.device
 After=dev-%i.device
@@ -12,10 +12,12 @@ RemainAfterExit=yes
 ExecStart=/usr/local/lib/sidecar/sidecar-usb-drive open %i
 ExecStop=/usr/local/lib/sidecar/sidecar-usb-drive close %i
 TimeoutStartSec=30
+TimeoutStopSec=30
 
 # No ProtectSystem=, PrivateTmp= or the like here: they'd give this unit its own view of the
 # file system, and sidecar-web would never see the drive.
 NoNewPrivileges=yes
-CapabilityBoundingSet=CAP_SYS_ADMIN CAP_CHOWN CAP_DAC_OVERRIDE
+# SETUID and SETGID: mount maps the owner of files on a Linux drive to sidecar-web.
+CapabilityBoundingSet=CAP_SYS_ADMIN CAP_CHOWN CAP_DAC_OVERRIDE CAP_SETUID CAP_SETGID
 RestrictAddressFamilies=AF_UNIX
 SystemCallArchitectures=native

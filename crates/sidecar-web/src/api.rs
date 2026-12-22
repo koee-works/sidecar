@@ -1051,6 +1051,51 @@ mod tests {
         let body = json!({"path": "Trip", "to": "vault"});
         let (s, _) = send(&app, "POST", copy, Some(body), true).await;
         assert_eq!(s, StatusCode::NOT_FOUND, "folders are copied file by file");
+
+        // And the other way: onto the drive.
+        let (_, _, made) = raw(
+            &app,
+            "PUT",
+            "/api/drives/sda1/files?path=Trip&name=map.txt",
+            b"north".to_vec(),
+        )
+        .await;
+        assert_eq!(
+            serde_json::from_slice::<serde_json::Value>(&made).unwrap()["path"],
+            "Trip/map.txt"
+        );
+        let (_, vault) = send(&app, "GET", "/api/files", None, false).await;
+        for (from, item) in [
+            ("vault", vault["entries"][0]["id"].clone()),
+            ("transfer", json!("page.html")),
+        ] {
+            let body = json!({"from": from, "item": item, "path": "Trip"});
+            let (s, v) = send(&app, "POST", "/api/drives/sda1/copy-in", Some(body), true).await;
+            assert_eq!(s, StatusCode::CREATED, "{from}: {v}");
+        }
+        let body =
+            json!({"path": "Trip/map.txt", "to": "drive", "drive": "sda1", "parent": "Trip"});
+        let (s, v) = send(&app, "POST", copy, Some(body), true).await;
+        assert_eq!(
+            (s, &v["path"]),
+            (StatusCode::CREATED, &json!("Trip/map (1).txt")),
+            "{v}"
+        );
+        let read = |name: &str| std::fs::read(drive.join("Trip").join(name)).unwrap();
+        assert_eq!(read("map (1).txt"), b"north");
+        assert_eq!(read("plan é (1).txt"), b"pack");
+        assert_eq!(read("page.html"), b"<script>");
+
+        let body = json!({"path": "Trip/map.txt", "name": "plan é.txt"});
+        let item = "/api/drives/sda1/item";
+        let (s, v) = send(&app, "PATCH", item, Some(body), true).await;
+        assert_eq!((s, &v["code"]), (StatusCode::CONFLICT, &json!("exists")));
+        let gone = "/api/drives/sda1/item?path=Trip";
+        let (s, _) = send(&app, "DELETE", gone, None, false).await;
+        assert_eq!(s, StatusCode::FORBIDDEN);
+        let (s, _) = send(&app, "DELETE", gone, None, true).await;
+        assert_eq!(s, StatusCode::OK);
+        assert!(!drive.join("Trip").exists());
     }
 
     #[tokio::test]

@@ -155,7 +155,7 @@ pub fn check_name(name: &str) -> Result<&str> {
 
 /// `report.pdf` -> `report (1).pdf`; folders and names without an extension get the number
 /// at the end.
-fn numbered(name: &str, n: u32, kind: Kind) -> String {
+pub(crate) fn numbered(name: &str, n: u32, kind: Kind) -> String {
     match name.rsplit_once('.') {
         Some((stem, ext)) if kind == Kind::File && !stem.is_empty() => {
             format!("{stem} ({n}).{ext}")

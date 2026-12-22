@@ -35,7 +35,7 @@ pub fn perform(req: Request) -> Response {
                 drive("sdb1", None, 1000, "ntfs", UsbDriveState::Encrypted),
             ],
         },
-        Request::UsbDriveOpen { .. } => Response::Done,
+        Request::UsbDriveOpen { .. } | Request::UsbDriveEject { .. } => Response::Done,
         // Networking actions are simulated by netmock through the controller.
         other => Response::error(format!("{other} is handled by the network controller")),
     }

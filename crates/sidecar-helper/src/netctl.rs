@@ -908,7 +908,8 @@ impl NetCtl {
             | Request::BluetoothPairing { .. }
             | Request::BluetoothForget { .. }
             | Request::UsbDrives
-            | Request::UsbDriveOpen { .. } => return None,
+            | Request::UsbDriveOpen { .. }
+            | Request::UsbDriveEject { .. } => return None,
         };
         Some(result.unwrap_or_else(|e| {
             tracing::warn!("network action failed: {e:#}");

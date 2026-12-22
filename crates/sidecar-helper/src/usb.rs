@@ -2,7 +2,7 @@
 //!
 //! What's plugged in comes from sysfs and udev's database (`/run/udev/data`), which already
 //! holds each file system's type and label. Opening a drive starts
-//! `sidecar-usb-drive@<id>.service`, which mounts it read-only under
+//! `sidecar-usb-drive@<id>.service`, which mounts it under
 //! [`sidecar_proto::USB_DRIVES_DIR`]. A unit rather than a mount from here, because this
 //! service has its own view of the file system: a mount made in it would stay invisible to
 //! sidecar-web. systemd also stops the unit, and so unmounts, when the drive is unplugged.
@@ -34,6 +34,9 @@ const HOUSEKEEPING: &[&str] = &[
 
 /// A hard drive may have to spin up first.
 const OPEN_LIMIT: Duration = Duration::from_secs(30);
+
+/// A slow stick may still have a lot to write. Under the web app's 40 s wait for an answer.
+const EJECT_LIMIT: Duration = Duration::from_secs(35);
 
 /// Where the kernel and udev describe drives. Tests point it at a made-up machine.
 struct System {
@@ -77,6 +80,24 @@ pub async fn open(id: &str) -> Result<()> {
     power::start_and_wait(&format!("sidecar-usb-drive@{id}.service"), OPEN_LIMIT)
         .await
         .context("the drive couldn't be opened. It may be damaged, or was unplugged")
+}
+
+/// Closes the drive `id` is on. All of it: the owner is about to pull out the whole stick, not
+/// one partition.
+pub async fn eject(id: &str) -> Result<()> {
+    for d in list()? {
+        if d.state == UsbDriveState::Open && disk_of(&d.id) == disk_of(id) {
+            power::stop_and_wait(&format!("sidecar-usb-drive@{}.service", d.id), EJECT_LIMIT)
+                .await
+                .context("the drive couldn't be ejected, so leave it plugged in for now")?;
+        }
+    }
+    Ok(())
+}
+
+/// `sda` for `sda1`.
+fn disk_of(id: &str) -> &str {
+    id.trim_end_matches(|c: char| c.is_ascii_digit())
 }
 
 impl System {
@@ -417,6 +438,13 @@ mod tests {
             assert_eq!((last.filesystem.as_str(), last.state), (fs, state));
             assert_eq!(last.id, format!("sda{n}"));
         }
+    }
+
+    #[test]
+    fn partitions_belong_to_their_disk() {
+        assert_eq!(disk_of("sda12"), "sda");
+        assert_eq!(disk_of("sdab"), "sdab");
+        assert_ne!(disk_of("sda1"), disk_of("sdab1"));
     }
 
     #[test]
