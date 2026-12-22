@@ -41,6 +41,7 @@ jobs:
       - name: Boot the image in an emulated Pi
         timeout-minutes: 45
         run: |
+          sudo apt-get update -q
           sudo apt-get install -y -q qemu-system-arm device-tree-compiler mtools
           sudo deploy/image/boot-test.sh "$RUNNER_TEMP"/image-build/pi-gen/deploy/*.img.xz
       - uses: actions/upload-artifact@v4
