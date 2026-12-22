@@ -7,6 +7,7 @@ The Files page (`#/files`) is a simple two-pane file manager. Each pane shows on
 | :-- | :-- | :-- |
 | **Sidecar** | The owner's own files: folders, upload, download, rename, move, delete | Encrypted in the vault, `/var/lib/sidecar/vault/files/` |
 | **Transfer area** | The plain drop box the `/host/` page and LocalSend use | `/var/lib/sidecar/transfer/` (not encrypted) |
+| **USB** | Drives plugged into the Pi's own USB ports: folders, upload, download, rename, delete | On the drive, not encrypted by Sidecar |
 | **This computer** | A folder on the host, through the host's own browser | Never stored on Sidecar unless copied in |
 
 ## Sidecar storage (encrypted)
@@ -31,6 +32,42 @@ The Files page (`#/files`) is a simple two-pane file manager. Each pane shows on
 Copies between the transfer area and Sidecar happen on the Sidecar
 (`POST /api/files/from-transfer`, `POST /api/files/{id}/to-transfer`), so the bytes don't
 go through the browser.
+
+## USB drives
+
+Plug a drive into one of the Pi's USB-A ports and it shows up under **USB** within a few
+seconds. Click it to open it. Files and folders can be copied between it and any other place, and
+it can be uploaded to, tidied up and downloaded from like the Sidecar pane. Copies between the
+drive, Sidecar and the transfer area don't go through the browser.
+
+- **Eject before unplugging.** **Eject** finishes writing and closes every partition of the drive.
+  It refuses while a copy to a drive is running. Pulling a drive out early costs at most the file
+  being copied: files get their name once they're complete, and each change is flushed to the
+  drive before the page says it's done. Windows may still offer to check the drive afterwards.
+- **Nothing is overwritten.** A taken name gets a number. Names Windows can't hold (`a:b.txt`) are
+  refused. Deleting is permanent: there's no trash.
+- **Copies on a drive aren't encrypted**, even when they come from Sidecar's encrypted files.
+- **Sometimes read-only:** a write-protected drive, or an NTFS drive Windows didn't shut down
+  fully (unplugged without ejecting, or Fast Startup). Ejecting it properly in Windows fixes that.
+- **Formats:** FAT, exFAT, NTFS, and Linux ext2/3/4. Encrypted drives (BitLocker, LUKS) and
+  other formats (Apple's APFS and HFS+, Btrfs) are listed but can't be opened. Each partition is
+  listed on its own; EFI and Windows recovery partitions are left out.
+- **Not shown:** names starting with a dot, `System Volume Information`, `$RECYCLE.BIN`, links
+  and devices. The pane says how many. A folder shows its first 5,000 items.
+- **Linux drives keep their owners:** Sidecar acts as whoever owns the drive's top folder, usually
+  the main user of the computer that formatted it, and new files belong to them. Other users'
+  private files can't be opened.
+- **Power:** the Pi and the drive share what the computer's USB port gives. Memory sticks
+  are usually fine. A portable hard drive may draw too much and restart the Pi: use one with its
+  own power supply, or a powered USB hub.
+
+How it works: `sidecar-helper` lists USB file systems from sysfs and udev, leaving out any disk
+the Pi is using (Sidecar may itself run from a USB SSD). Nothing is mounted until the owner opens
+it with the vault unlocked. Then the helper starts `sidecar-usb-drive@sda1.service`, which mounts
+it at `/run/sidecar-usb/sda1` with `nosuid,nodev,noexec`; systemd unmounts it when the drive is
+unplugged. `sidecar-web` reads it with `openat2`, refusing links and anything outside the drive.
+Once opened, a drive stays mounted until it's unplugged or the Pi restarts, but the page needs
+the vault unlocked to read it.
 
 ## This computer
 
@@ -60,8 +97,20 @@ video, plain text), the same list as the transfer area. Everything else download
 | `DELETE /api/files/{id}` | a file, or a folder and everything in it |
 | `POST /api/files/from-transfer` | `{name, parent, remove}` |
 | `POST /api/files/{id}/to-transfer` | copy into the transfer area |
+| `GET /api/drives` | USB drives plugged in, with their state |
+| `POST /api/drives/{id}/{open,eject}` | open one; finish writing and close it |
+| `GET /api/drives/{id}/files?path=A/B` | list a folder |
+| `GET /api/drives/{id}/content?path=A/B.pdf[&inline=1]` | the file |
+| `PUT /api/drives/{id}/files?path=A/B&name=NAME` | body is the file |
+| `POST /api/drives/{id}/folders` | `{path, name, rename_if_taken}` |
+| `PATCH /api/drives/{id}/item` | `{path, name}` rename |
+| `DELETE /api/drives/{id}/item?path=A/B` | a file, or a folder and everything in it |
+| `POST /api/drives/{id}/copy` | `{path, to: "vault", "transfer" or "drive", parent, drive}` copies off the drive |
+| `POST /api/drives/{id}/copy-in` | `{from: "vault" or "transfer", item, path}` copies onto the drive |
+| `GET /api/drives/copied` | bytes read by the copy in progress |
 
 ## Not yet
+
 
 - Seeking inside videos (no range requests on encrypted files yet).
 - Drag and drop between panes, and folder drops from the desktop (use the other pane).

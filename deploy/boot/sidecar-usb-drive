@@ -1,0 +1,77 @@
+#!/bin/sh
+# Opens a USB drive for the Files page, run by sidecar-usb-drive@.service.
+#
+#   sidecar-usb-drive open sda1    mounts it at /run/sidecar-usb/sda1
+#   sidecar-usb-drive close sda1   unmounts it (also when it has been unplugged)
+#
+# Read/write if the drive allows it, else read-only. No programs, devices or set-uid files on it
+# work. The helper picks the drive (never the one Sidecar runs from); this script only takes
+# plain sdXN names.
+set -eu
+BASE=/run/sidecar-usb   # USB_DRIVES_DIR in sidecar-proto
+
+usage() { echo "usage: sidecar-usb-drive open|close sdXN" >&2; exit 2; }
+[ $# -eq 2 ] || usage
+case "$2" in sd[a-z]|sd[a-z][a-z]|sd[a-z][0-9]*|sd[a-z][a-z][0-9]*) ;; *) usage ;; esac
+case "$2" in *[!a-z0-9]*) usage ;; esac
+DEV="/dev/$2"
+DIR="$BASE/$2"
+SAFE=nosuid,nodev,noexec
+
+close_drive() {
+  while mountpoint -q "$DIR"; do
+    # A download may still be reading from it. Give that a few seconds, then write out what's
+    # left and detach it. sidecar-web never ejects while it is writing. If the drive has been
+    # unplugged there's nothing to wait for.
+    tries=0
+    while [ -b "$DEV" ] && [ $tries -lt 5 ]; do
+      umount "$DIR" 2>/dev/null && continue 2
+      tries=$((tries + 1))
+      sleep 1
+    done
+    [ -b "$DEV" ] && sync -f "$DIR"
+    umount -l "$DIR"
+  done
+  if [ -d "$DIR" ]; then rmdir "$DIR"; fi
+}
+
+# try TYPE OPTIONS: read/write, or read-only when the drive is write-protected or Windows left
+# it half shut down (NTFS then refuses writes).
+try() {
+  mount -t "$1" -o "rw,$SAFE,$2" "$DEV" "$DIR" || mount -t "$1" -o "ro,$SAFE,$2" "$DEV" "$DIR"
+}
+
+# Linux drives have owners. Whoever owns the drive's top folder becomes sidecar-web here, and
+# what it writes belongs to them on the drive.
+linux_owner() {
+  mount -t ext4 -o "ro,noload,$SAFE" "$DEV" "$DIR"
+  stat -c 'X-mount.idmap=u:%u:'"$uid"':1 g:%g:'"$gid"':1' "$DIR"
+  umount "$DIR"
+}
+
+open_drive() {
+  close_drive
+  uid="$(id -u sidecar)" gid="$(id -g sidecar)"
+  # These have no owners of their own, so only sidecar-web gets to use them.
+  own="uid=$uid,gid=$gid,fmask=0177,dmask=0077"
+  type="$(blkid -p -o value -s TYPE "$DEV")" || { echo "no file system found on $DEV" >&2; exit 1; }
+  mkdir -p "$BASE"
+  chown "root:$gid" "$BASE"
+  chmod 0750 "$BASE"
+  mkdir "$DIR"
+  ok=0
+  case "$type" in
+    vfat) try vfat "$own,utf8=1" || ok=1 ;;
+    exfat) try exfat "$own,iocharset=utf8" || ok=1 ;;
+    ntfs) try ntfs3 "$own,iocharset=utf8,windows_names" || ok=1 ;;
+    ext2|ext3|ext4) map="$(linux_owner)" && try ext4 "$map" || ok=1 ;;
+    *) echo "can't open a $type file system" >&2; ok=1 ;;
+  esac
+  if [ $ok -ne 0 ]; then rmdir "$DIR"; exit 1; fi
+}
+
+case "$1" in
+  open) open_drive ;;
+  close) close_drive ;;
+  *) usage ;;
+esac

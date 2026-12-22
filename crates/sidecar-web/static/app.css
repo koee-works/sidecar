@@ -204,6 +204,9 @@ details.fold > summary .sc-icon { transition: none; } }
 .file-head .segmented button { gap: var(--sc-space-1); }
 .file-head .segmented .sc-icon { width: var(--sc-size-icon-sm); height: var(--sc-size-icon-sm); }
 .file-tools { gap: var(--sc-space-1); }
+/* Four places don't fit a phone: there, only the current one keeps its name. */
+.file-pane { container-type: inline-size; }
+@container (max-width: 30rem) { .file-head .segmented button[aria-pressed="false"] .place-label { display: none; } }
 
 .crumbs { display: flex; align-items: center; gap: var(--sc-space-1); flex-wrap: wrap; min-height: var(--sc-size-control-md);
           padding: 0 var(--sc-space-3); font-size: var(--sc-type-label-size); line-height: var(--sc-type-label-leading); font-weight: var(--sc-type-label-weight); letter-spacing: var(--sc-type-label-tracking); }
@@ -226,12 +229,17 @@ details.fold > summary .sc-icon { transition: none; } }
 .file-list > li { min-height: var(--sc-size-row); border-radius: var(--sc-radius-2); }
 .file-list > li:hover { background: var(--sc-color-surface-hover); }
 .file-list > li.selected { background: var(--sc-color-surface-selected); }
+.file-list.file-drives > li { grid-template-columns: minmax(0, 1fr) auto 5rem 4.5rem; }
+.file-drives > li > button.small { justify-self: end; }
+.crumbs button.small { margin-left: auto; }
 .file-size { text-align: right; }
 .file-name { all: unset; box-sizing: border-box; display: flex; align-items: center; gap: var(--sc-space-2); min-width: 0; cursor: pointer;
              min-height: var(--sc-size-control-sm); border-radius: var(--sc-radius-2); color: var(--sc-color-text); }
 .file-name:hover .name { text-decoration: underline; }
 .file-name:focus-visible { outline: var(--sc-focus-width) solid var(--sc-color-focus-ring); outline-offset: var(--sc-focus-offset); }
 .file-name > .sc-icon { flex: none; color: var(--sc-color-text-muted); }
+.file-name:disabled { cursor: default; color: var(--sc-color-text-muted); }
+.file-name:disabled:hover .name { text-decoration: none; }
 .file-name.editing { cursor: auto; }
 .file-name.editing input { min-height: var(--sc-size-control-sm); }
 .file-actions { display: flex; justify-content: flex-end; gap: calc(var(--sc-space-1) / 2); }

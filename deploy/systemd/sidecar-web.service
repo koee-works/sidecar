@@ -14,6 +14,8 @@ Environment=SIDECAR_DATA_DIR=/var/lib/sidecar
 StateDirectory=sidecar
 StateDirectoryMode=0700
 UMask=0077
+# Open USB drives. Without this, a drive already open when sidecar-web restarts is read-only.
+ReadWritePaths=-/run/sidecar-usb
 EnvironmentFile=-/etc/sidecar/sidecar.env
 Restart=on-failure
 RestartSec=2

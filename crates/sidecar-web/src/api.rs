@@ -140,6 +140,7 @@ pub fn router(state: Arc<AppState>) -> Router {
         .merge(crate::rescue::dashboard_routes())
         .merge(crate::net_api::routes())
         .merge(crate::files_api::routes())
+        .merge(crate::drives::routes(&state))
         .merge(crate::remote_api::routes())
         .merge(state.hostlink.clone().router())
         .layer(middleware::from_fn_with_state(state.clone(), require_user));
@@ -744,6 +745,7 @@ mod tests {
                 Duration::from_secs(600),
             ),
             files: crate::files::Files::new(&tmp.path().join("vault")),
+            drives: crate::drives::Drives::new(tmp.path().join("usb")),
             prefs: crate::prefs::PrefsStore::new(tmp.path().join("prefs.json")),
             hostlink: sidecar_hostlink::HostLink::new(
                 sidecar_hostlink::TransferStore::new(tmp.path().join("transfer"), 1_000, 10_000),
@@ -1033,6 +1035,132 @@ mod tests {
         let (status, headers) = (res.status(), res.headers().clone());
         let bytes = res.into_body().collect().await.unwrap().to_bytes().to_vec();
         (status, headers, bytes)
+    }
+
+    #[tokio::test]
+    async fn usb_drives_flow() {
+        let (tmp, app) = app(true);
+        let drive = tmp.path().join("usb/sda1");
+        std::fs::create_dir_all(drive.join("Trip")).unwrap();
+        std::fs::write(drive.join("Trip/plan é.txt"), b"pack").unwrap();
+        std::fs::write(drive.join("page.html"), b"<script>").unwrap();
+        let files = "/api/drives/sda1/files";
+        for uri in [
+            files,
+            "/api/drives",
+            "/api/drives/sda1/content?path=page.html",
+        ] {
+            let (s, v) = send(&app, "GET", uri, None, false).await;
+            assert_eq!(
+                (s, &v["code"]),
+                (StatusCode::LOCKED, &json!("vault_locked")),
+                "{uri}"
+            );
+        }
+        send(
+            &app,
+            "POST",
+            "/api/vault/setup",
+            Some(json!({"passphrase": "correct horse battery"})),
+            true,
+        )
+        .await;
+
+        let (s, v) = send(&app, "GET", files, None, false).await;
+        assert_eq!(s, StatusCode::OK, "{v}");
+        assert_eq!(v["entries"][0]["name"], "Trip");
+        assert_eq!(v["entries"][1]["name"], "page.html");
+        let (s, v) = send(&app, "GET", "/api/drives/sdb1/files", None, false).await;
+        assert_eq!(
+            (s, &v["code"]),
+            (StatusCode::NOT_FOUND, &json!("drive_closed"))
+        );
+
+        let plan = "/api/drives/sda1/content?path=Trip%2Fplan%20%C3%A9.txt&inline=1";
+        let (s, h, body) = raw(&app, "GET", plan, vec![]).await;
+        assert_eq!((s, body.as_slice()), (StatusCode::OK, b"pack".as_slice()));
+        assert_eq!(h["content-length"], "4");
+        assert!(h["content-disposition"]
+            .to_str()
+            .unwrap()
+            .starts_with("inline"));
+        let page = "/api/drives/sda1/content?path=page.html&inline=1";
+        let (_, h, _) = raw(&app, "GET", page, vec![]).await;
+        assert!(h["content-disposition"]
+            .to_str()
+            .unwrap()
+            .starts_with("attachment"));
+
+        let copy = "/api/drives/sda1/copy";
+        let body = json!({"path": "Trip/plan é.txt", "to": "vault", "parent": null});
+        let (s, _) = send(&app, "POST", copy, Some(body.clone()), false).await;
+        assert_eq!(s, StatusCode::FORBIDDEN, "another site can't start a copy");
+        let (s, v) = send(&app, "POST", copy, Some(body), true).await;
+        assert_eq!(
+            (s, &v["name"]),
+            (StatusCode::CREATED, &json!("plan é.txt")),
+            "{v}"
+        );
+        let uri = format!("/api/files/{}/content", v["id"].as_str().unwrap());
+        assert_eq!(raw(&app, "GET", &uri, vec![]).await.2, b"pack");
+        let (_, v) = send(&app, "GET", "/api/drives/copied", None, false).await;
+        assert_eq!(v["bytes"], 4);
+
+        let body = json!({"path": "page.html", "to": "transfer"});
+        let (s, v) = send(&app, "POST", copy, Some(body), true).await;
+        assert_eq!(s, StatusCode::CREATED, "{v}");
+        assert_eq!(
+            std::fs::read(tmp.path().join("transfer/page.html")).unwrap(),
+            b"<script>"
+        );
+        let body = json!({"path": "Trip", "to": "vault"});
+        let (s, _) = send(&app, "POST", copy, Some(body), true).await;
+        assert_eq!(s, StatusCode::NOT_FOUND, "folders are copied file by file");
+
+        // And the other way: onto the drive.
+        let (_, _, made) = raw(
+            &app,
+            "PUT",
+            "/api/drives/sda1/files?path=Trip&name=map.txt",
+            b"north".to_vec(),
+        )
+        .await;
+        assert_eq!(
+            serde_json::from_slice::<serde_json::Value>(&made).unwrap()["path"],
+            "Trip/map.txt"
+        );
+        let (_, vault) = send(&app, "GET", "/api/files", None, false).await;
+        for (from, item) in [
+            ("vault", vault["entries"][0]["id"].clone()),
+            ("transfer", json!("page.html")),
+        ] {
+            let body = json!({"from": from, "item": item, "path": "Trip"});
+            let (s, v) = send(&app, "POST", "/api/drives/sda1/copy-in", Some(body), true).await;
+            assert_eq!(s, StatusCode::CREATED, "{from}: {v}");
+        }
+        let body =
+            json!({"path": "Trip/map.txt", "to": "drive", "drive": "sda1", "parent": "Trip"});
+        let (s, v) = send(&app, "POST", copy, Some(body), true).await;
+        assert_eq!(
+            (s, &v["path"]),
+            (StatusCode::CREATED, &json!("Trip/map (1).txt")),
+            "{v}"
+        );
+        let read = |name: &str| std::fs::read(drive.join("Trip").join(name)).unwrap();
+        assert_eq!(read("map (1).txt"), b"north");
+        assert_eq!(read("plan é (1).txt"), b"pack");
+        assert_eq!(read("page.html"), b"<script>");
+
+        let body = json!({"path": "Trip/map.txt", "name": "plan é.txt"});
+        let item = "/api/drives/sda1/item";
+        let (s, v) = send(&app, "PATCH", item, Some(body), true).await;
+        assert_eq!((s, &v["code"]), (StatusCode::CONFLICT, &json!("exists")));
+        let gone = "/api/drives/sda1/item?path=Trip";
+        let (s, _) = send(&app, "DELETE", gone, None, false).await;
+        assert_eq!(s, StatusCode::FORBIDDEN);
+        let (s, _) = send(&app, "DELETE", gone, None, true).await;
+        assert_eq!(s, StatusCode::OK);
+        assert!(!drive.join("Trip").exists());
     }
 
     #[tokio::test]
