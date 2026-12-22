@@ -59,6 +59,7 @@ You don't need to touch it now.
 | :-- | :-- |
 | Slow pulse (1 s on, 1 s off) | Starting up. The very first start takes about two minutes and restarts once along the way. |
 | Double blink, repeating | Ready to set up. Go on to step 4. |
+| Fast, even blink (5 times a second) | The first start failed. See [When something goes wrong](#when-something-goes-wrong). |
 | Steady | Already set up. Go to [Sign in](#6-sign-in). |
 | Red light flashing | Not enough power. See [When something goes wrong](#when-something-goes-wrong). |
 
@@ -177,7 +178,8 @@ Most of this table is also on the SIDECAR drive as **Help.html**, which opens wi
 | :-- | :-- |
 | No lights at all | The cable is in the wrong port or the computer's port gives no power. Use the Pi's USB-C port and another port on the computer. |
 | Red light flashing, or Sidecar keeps restarting | Not enough power. Use a USB-C port on the computer, a shorter cable, or power the Pi from its own supply through a powered hub. |
-| Green light keeps pulsing after five minutes | The card may be badly written. Write it again, and let Imager verify it. |
+| Green light keeps pulsing after five minutes | On v0.3.0 and v0.4.0 this always happens: write v0.4.1 or later. Otherwise the card may be badly written. Write it again, and let Imager verify it. |
+| Green light blinks fast (5 times a second) | The first start failed. Unplug, put the card in a computer, and open `sidecar-problem.txt` on the **bootfs** drive: it says what went wrong. Please report it with that file. |
 | No SIDECAR drive and no new network adapter | The cable only carries power. Try another cable. |
 | SIDECAR drive, but no network adapter, or an adapter with a yellow warning icon | Shut Sidecar down and set `usb=rndis` in `sidecar-usb.txt` ([the USB mode switch](#the-usb-mode-switch)). On a work computer, USB network adapters may be blocked by policy. |
 | http://10.12.194.1/ doesn't load | Pause any VPN on the computer, or allow it to reach local networks. Unplug any other Pi or USB network gadget. |

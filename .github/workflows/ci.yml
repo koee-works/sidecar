@@ -24,7 +24,10 @@ jobs:
         run: python3 design/lint_ui.py
       - name: App icons match design/app-icon.svg
         run: python3 design/build_app_icon.py --check
-      - run: sudo apt-get install -y -q dosfstools mtools
+      # Ubuntu 24.04 packages the same Caddy as the image (2.6.2).
+      - run: sudo apt-get install -y -q dosfstools mtools caddy
+      - name: The image's Caddy accepts the Caddyfile
+        run: deploy/caddy/test-caddyfile.sh
       - run: deploy/gadget/test-gadget.sh
 
   build-arm64:

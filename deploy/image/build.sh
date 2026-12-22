@@ -57,6 +57,7 @@ cp -r "$DEPLOY/caddy" "$DEPLOY/authelia" "$DEPLOY/systemd" "$DEPLOY/boot" "$DEPL
 install -m 0644 "$DEPLOY/versions.env" "$F/deploy/versions.env"
 install -m 0755 "$DEPLOY/sidecar-configure" "$F/deploy/sidecar-configure"
 install -m 0755 "$HERE/firstboot.sh" "$F/firstboot.sh"
+install -m 0755 "$HERE/firstboot-report.sh" "$F/firstboot-report.sh"
 install -m 0644 "$HERE/sidecar-firstboot.service" "$F/sidecar-firstboot.service"
 
 VERSION="${SIDECAR_VERSION:-$(git -C "$DEPLOY/.." describe --tags --always --dirty 2>/dev/null || echo dev)}"

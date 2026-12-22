@@ -15,6 +15,9 @@ systemd-sysusers /usr/lib/sysusers.d/authelia.conf
 /usr/local/share/sidecar/deploy/guacd/build-guacd.sh \
   /usr/local/share/sidecar/deploy/versions.env /usr/local/share/sidecar/deploy
 
+# First boot stops if the image's own Caddy rejects the config, so find out here instead.
+/usr/local/share/sidecar/deploy/caddy/test-caddyfile.sh
+
 # USB networking: the Pi shows up as a network adapter on the host. rpi-usb-gadget sets up the
 # USB controller and the NetworkManager profiles for usb0.
 rpi-usb-gadget on || echo "warning: rpi-usb-gadget on failed in the build chroot; first boot retries"

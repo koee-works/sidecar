@@ -20,6 +20,7 @@ install -d "${ROOTFS_DIR}/etc/sidecar"
 echo "Sidecar image. sidecar-boot keeps Sidecar's own account the only way in." > "${ROOTFS_DIR}/etc/sidecar/image"
 
 install -D -m 0755 "$F/firstboot.sh" "${ROOTFS_DIR}/usr/local/lib/sidecar/firstboot.sh"
+install -D -m 0755 "$F/firstboot-report.sh" "${ROOTFS_DIR}/usr/local/lib/sidecar/firstboot-report.sh"
 install -D -m 0644 "$F/sidecar-firstboot.service" "${ROOTFS_DIR}/etc/systemd/system/sidecar-firstboot.service"
 install -m 0644 "$F/VERSION" "${ROOTFS_DIR}/usr/local/share/sidecar/VERSION"
 

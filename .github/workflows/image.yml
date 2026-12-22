@@ -17,6 +17,11 @@ on:
     paths:
       - "deploy/image/**"
       - "deploy/sidecar-configure"
+      - "deploy/boot/**"
+      - "deploy/caddy/**"
+      - "deploy/gadget/**"
+      - "deploy/guacd/**"
+      - "deploy/systemd/**"
       - ".github/workflows/image.yml"
 
 jobs:
@@ -33,6 +38,12 @@ jobs:
       - run: cargo build --release --locked
       - name: Build image
         run: deploy/image/build.sh target/release "$RUNNER_TEMP/image-build"
+      - name: Boot the image in an emulated Pi
+        timeout-minutes: 45
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -y -q qemu-system-arm device-tree-compiler mtools
+          sudo deploy/image/boot-test.sh "$RUNNER_TEMP"/image-build/pi-gen/deploy/*.img.xz
       - uses: actions/upload-artifact@v4
         with:
           name: sidecar-image

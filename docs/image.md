@@ -38,6 +38,13 @@ browser's time to `POST /api/clock`; the helper (`clock.rs`) moves the clock for
 restarts Caddy, but only while the clock hasn't been set over the network (NTP) and only when it
 is at least two minutes behind. It never moves the clock back.
 
+## Boot test
+
+The Image workflow boots every image it builds in an emulated Pi (`deploy/image/boot-test.sh`)
+and fails if first boot doesn't finish or the setup page doesn't answer. Releases go through the
+same workflow. The USB link, the green light, Wi-Fi and Bluetooth aren't emulated: those still
+need a real Pi.
+
 ## The green light
 
 Sidecar has no screen, so the Pi's green activity LED shows what it's doing
@@ -47,6 +54,7 @@ Sidecar has no screen, so the Pi's green activity LED shows what it's doing
 | --- | --- |
 | Slow pulse (1 s on, 1 s off) | Starting up. The first boot takes about two minutes and restarts once. |
 | Double blink | Ready for setup: open http://10.12.194.1/ on the plugged-in computer. |
+| Fast blink (5 times a second) | First boot failed. `sidecar-problem.txt` on the card's **bootfs** drive has the log. |
 | Steady | Set up. Sign in to use it. |
 | Red flashing | Not enough power (the Pi's firmware does this). Use another port or a powered hub. |
 
