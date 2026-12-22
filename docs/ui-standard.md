@@ -120,3 +120,7 @@ density. Serve the repo (`python3 -m http.server -d . 8000`) and open `/design/p
 Standalone pages that can't load `tokens.css` (the host page, the rescue pages) copy the
 default theme's Radix values into a few custom properties; the lint checks that each hex is
 a Radix palette colour from `tokens.json`.
+
+The rescue pages also have their own icon sprite, `static/rescue/icons.svg`, because the
+dashboard's needs a sign-in. Add an icon to the `rescue` list in `design/icons.json` and run
+`python3 design/build_icons.py`. Their controls are one Radix size up (48px), for thumbs.

@@ -24,6 +24,27 @@ function h(tag, attrs = {}, ...children) {
   return n;
 }
 
+/** An icon from icons.svg beside this page (design/icons.json, "rescue"). */
+function icon(name) {
+  const ns = "http://www.w3.org/2000/svg";
+  const svg = document.createElementNS(ns, "svg");
+  svg.setAttribute("class", "icon");
+  svg.setAttribute("aria-hidden", "true");
+  const use = document.createElementNS(ns, "use");
+  use.setAttribute("href", `icons.svg#${name}`);
+  svg.append(use);
+  return svg;
+}
+
+/** A card with an icon beside its title, and an optional control at the end of that line. */
+function card(iconName, title, ...content) {
+  return h("section", { class: "card" }, h("div", { class: "card-head" }, h("h2", {}, icon(iconName), title)), ...content);
+}
+
+function callout(kind, iconName, role, text) {
+  return h("div", { class: `callout ${kind}`, role }, icon(iconName), h("span", {}, text));
+}
+
 // ------------------------------------------------------------------ transports
 
 /** Commands over HTTP, on the rescue hotspot. */
@@ -85,21 +106,24 @@ const transport = document.body.dataset.transport === "ble" ? bleTransport : htt
 
 let last = null; // last reply
 let busy = false;
+let running = null; // the command being sent, so its button can show a spinner
 let networks = null;
 let confirming = null; // "restart" | "shutdown"
 let errorText = "";
 
 async function run(command) {
   if (busy) return;
-  busy = true; errorText = ""; render();
+  busy = true; running = JSON.stringify(command); errorText = ""; render();
   try {
     last = await transport.send(command);
+    // The Status and Wi-Fi cards already show these answers.
+    if (last.ok && (command.cmd === "status" || command.cmd === "wifi_list")) last.message = "";
     if (command.cmd === "wifi_list") networks = last.networks || [];
     if (command.cmd === "join_wifi") networks = null;
   } catch (e) {
     errorText = e.message || String(e);
   } finally {
-    busy = false; confirming = null; render();
+    busy = false; running = null; confirming = null; render();
   }
 }
 
@@ -109,32 +133,45 @@ function stateCard() {
   const s = last && last.state;
   if (!s) return null;
   const [label, cls] = s.internet ? (CONNECTIVITY[s.connectivity] || CONNECTIVITY.unknown) : ["Offline", "bad"]; // "unknown": the internet check is off
-  return h("section", { class: "card" },
-    h("h2", {}, "Status"),
+  const fact = (iconName, name, value, kind = "") => h("div", {}, h("dt", {}, icon(iconName), name), h("dd", { class: kind }, value));
+  const el = card("activity", "Status",
     h("dl", {},
-      h("dt", {}, "Internet"), h("dd", { class: cls }, s.internet ? `${label} via ${s.internet}` : label),
-      h("dt", {}, "Power"), h("dd", { class: s.sleeping ? "warn" : "ok" }, s.sleeping ? "Asleep" : "Awake"),
-      h("dt", {}, "Rescue hotspot"), h("dd", {}, s.hotspot ? "On" : "Off"),
-      h("dt", {}, "Phone internet"), h("dd", {}, s.phone_internet ? "In use" : "Not used"),
-      s.pending_change ? [h("dt", {}, "Change"), h("dd", { class: "warn" }, "A network change is waiting")] : null));
+      fact("globe", "Internet", s.internet ? `${label} via ${s.internet}` : label, cls),
+      fact(s.sleeping ? "moon" : "sun", "Power", s.sleeping ? "Asleep" : "Awake", s.sleeping ? "warn" : "ok"),
+      fact("radio-tower", "Rescue hotspot", s.hotspot ? "On" : "Off"),
+      fact("smartphone", "Phone internet", s.phone_internet ? "In use" : "Not used"),
+      s.pending_change ? fact("triangle-alert", "Network change", "Not confirmed", "warn") : null));
+  el.querySelector(".card-head").append(button("Refresh", "refresh-cw", { cmd: "status" }, "soft small"));
+  return el;
 }
 
-function button(label, command, cls = "") {
-  return h("button", { type: "button", class: cls, disabled: busy, onclick: () => run(command) }, label);
+function button(label, iconName, command, cls = "soft") {
+  const mine = running === JSON.stringify(command);
+  return h("button", { type: "button", class: cls, disabled: busy, "aria-busy": mine ? "true" : null, onclick: () => run(command) },
+    icon(mine ? "loader-circle" : iconName), label);
 }
 
 function actionsCard() {
   const s = (last && last.state) || {};
-  const grid = h("div", { class: "grid" },
-    button("Refresh network", { cmd: "refresh" }),
-    button("Check status", { cmd: "status" }, "ghost"),
-    s.pending_change ? button("Undo last change", { cmd: "undo" }, "ghost") : null,
-    button("Join Wi-Fi…", { cmd: "wifi_list" }, "ghost"),
-    transport === bleTransport
-      ? button(s.phone_internet ? "Stop using my phone's internet" : "Use my phone's internet", { cmd: "phone_internet", on: !s.phone_internet }, "ghost")
-      : null,
-    button(s.hotspot ? "Turn off rescue hotspot" : "Turn on rescue hotspot", { cmd: "hotspot", on: !s.hotspot }, "ghost"));
-  return h("section", { class: "card" }, h("h2", {}, "Fix the connection"), grid);
+  return card("life-buoy", "Fix the connection",
+    h("div", { class: "actions" },
+      button("Reconnect the network", "rotate-ccw", { cmd: "refresh" }, ""),
+      s.pending_change ? button("Undo last change", "undo-2", { cmd: "undo" }) : null,
+      button("Join Wi-Fi…", "wifi", { cmd: "wifi_list" }),
+      transport === bleTransport
+        ? button(s.phone_internet ? "Stop using my phone's internet" : "Use my phone's internet", "smartphone", { cmd: "phone_internet", on: !s.phone_internet })
+        : null,
+      button(s.hotspot ? "Turn off rescue hotspot" : "Turn on rescue hotspot", "radio-tower", { cmd: "hotspot", on: !s.hotspot })));
+}
+
+function joinForm(n) {
+  const pw = h("input", { id: "wifi-password", type: "password", autocomplete: "off", required: true, minlength: "8", maxlength: "63" });
+  return h("form", { onsubmit: (ev) => { ev.preventDefault(); run({ cmd: "join_wifi", ssid: n.ssid, passphrase: pw.value }); } },
+    h("strong", {}, n.ssid),
+    h("div", { class: "field" }, h("label", { for: "wifi-password" }, "Password"), pw),
+    h("div", { class: "row" },
+      h("button", { type: "submit" }, icon("wifi"), "Join"),
+      h("button", { type: "button", class: "soft", onclick: render }, "Cancel")));
 }
 
 function wifiCard() {
@@ -142,66 +179,74 @@ function wifiCard() {
   const list = h("ul", { class: "nets" });
   if (!networks.length) list.append(h("li", { class: "muted" }, "No networks in range."));
   for (const n of networks) {
-    const join = h("button", { type: "button", class: "ghost", disabled: busy, onclick: () => {
-      const li = join.closest("li");
+    const join = h("button", { type: "button", class: "soft small", disabled: busy, "aria-label": `Join ${n.ssid}`, onclick: () => {
       if (!n.secured) return run({ cmd: "join_wifi", ssid: n.ssid });
-      const pw = h("input", { type: "password", autocomplete: "off", minlength: "8", maxlength: "63", "aria-label": `Password for ${n.ssid}` });
-      li.replaceChildren(h("div", { style: null }, h("strong", {}, n.ssid), h("label", {}, "Password"), pw,
-        h("div", { class: "row" },
-          h("button", { type: "button", onclick: () => run({ cmd: "join_wifi", ssid: n.ssid, passphrase: pw.value }) }, "Join"),
-          h("button", { type: "button", class: "ghost", onclick: render }, "Cancel"))));
-      pw.focus();
+      // One password form at a time: put any other open one back first.
+      const index = networks.indexOf(n);
+      render();
+      const li = document.querySelectorAll("ul.nets > li")[index];
+      li.replaceChildren(joinForm(n));
+      li.querySelector("input").focus();
     } }, "Join");
-    list.append(h("li", {}, h("span", {}, h("strong", {}, n.ssid), h("span", { class: "muted" }, ` ${n.strength}%${n.secured ? " · secured" : " · open"}`)), join));
+    list.append(h("li", {},
+      icon(n.secured ? "lock" : "wifi"),
+      h("div", { class: "net" }, h("strong", {}, n.ssid), h("span", { class: "caption" }, `${n.strength}% signal · ${n.secured ? "secured" : "open"}`)),
+      join));
   }
-  return h("section", { class: "card" }, h("h2", {}, "Wi-Fi in range"),
-    h("p", { class: "muted" }, "The Sidecar keeps the new network only if it reaches the internet; otherwise it goes back. On the rescue hotspot, your phone disconnects while it switches."),
+  return card("wifi", "Wi-Fi in range",
+    h("p", { class: "muted" }, "The Sidecar keeps the new network only if it reaches the internet. Otherwise it goes back. On the rescue hotspot, your phone disconnects while it switches."),
     list);
 }
 
 function powerCard() {
   const s = (last && last.state) || {};
+  const ask = (what) => () => { confirming = what; render(); };
   if (confirming) {
     const restart = confirming === "restart";
-    return h("section", { class: "card" },
-      h("h2", {}, restart ? "Restart the Sidecar?" : "Shut down the Sidecar?"),
+    return card("power", restart ? "Restart the Sidecar?" : "Shut down the Sidecar?",
       h("p", { class: "muted" }, restart ? "It's back in about a minute. The vault stays locked until you unlock it." : "To turn it back on, unplug it and plug it in again."),
       h("div", { class: "row" },
-        button(restart ? "Restart" : "Shut down", { cmd: confirming }, restart ? "" : "danger"),
-        h("button", { type: "button", class: "ghost", onclick: () => { confirming = null; render(); } }, "Cancel")));
+        button(restart ? "Restart" : "Shut down", restart ? "rotate-ccw" : "power", { cmd: confirming }, restart ? "" : "soft danger"),
+        h("button", { type: "button", class: "soft", disabled: busy, onclick: ask(null) }, "Cancel")));
   }
-  return h("section", { class: "card" }, h("h2", {}, "Power"),
-    h("div", { class: "grid" },
-      button(s.sleeping ? "Wake up" : "Sleep", { cmd: s.sleeping ? "wake" : "sleep" }, "ghost"),
-      h("button", { type: "button", class: "ghost", disabled: busy, onclick: () => { confirming = "restart"; render(); } }, "Restart"),
-      h("button", { type: "button", class: "danger", disabled: busy, onclick: () => { confirming = "shutdown"; render(); } }, "Shut down")));
+  return card("power", "Power",
+    h("div", { class: "tiles" },
+      s.sleeping ? button("Wake up", "sun", { cmd: "wake" }) : button("Sleep", "moon", { cmd: "sleep" }),
+      h("button", { type: "button", class: "soft", disabled: busy, onclick: ask("restart") }, icon("rotate-ccw"), "Restart"),
+      h("button", { type: "button", class: "soft danger", disabled: busy, onclick: ask("shutdown") }, icon("power"), "Shut down")));
 }
 
 function connectCard() {
+  const step = (iconName, title, text) => h("li", {}, icon(iconName), h("div", {}, h("strong", {}, title), h("p", { class: "muted" }, text)));
   if (!bleTransport.supported()) {
-    return h("section", { class: "card" }, h("h2", {}, "Bluetooth isn't available here"),
-      h("p", {}, "This page needs Chrome on Android (or another browser with Web Bluetooth), opened over HTTPS. On an iPhone, use the Sidecar's rescue hotspot instead: join its Wi-Fi and open http://10.42.99.1."));
+    return card("bluetooth", "Bluetooth isn't available here",
+      h("p", { class: "muted" }, "This browser can't reach the Sidecar over Bluetooth. Use one of these instead:"),
+      h("ul", { class: "steps" },
+        step("smartphone", "On Android", "Open this page in Chrome, at an address that starts with https."),
+        step("radio-tower", "On an iPhone or anything else", "Join the Sidecar's rescue hotspot in your Wi-Fi settings, then open http://10.42.99.1.")));
   }
-  return h("section", { class: "card" }, h("h2", {}, "Connect"),
-    h("p", { class: "muted" }, "Pick your Sidecar from the list. The first time, Android asks for the passkey shown on the Sidecar dashboard."),
-    h("div", { class: "row" }, h("button", { type: "button", disabled: busy, onclick: async () => {
+  return card("bluetooth", "Connect",
+    h("ul", { class: "steps" },
+      step("plug", "Start pairing on the dashboard", "First time only: go to Settings, Phone rescue, and choose Pair a phone."),
+      step("smartphone", "Pick your Sidecar here", "Choose it from the list. The first time, Android asks for the passkey shown on the dashboard.")),
+    h("div", { class: "actions" }, h("button", { type: "button", disabled: busy, "aria-busy": busy ? "true" : null, onclick: async () => {
       busy = true; errorText = ""; render();
       try { await bleTransport.connect(); busy = false; await run({ cmd: "status" }); return; }
       catch (e) { if (e && e.name !== "NotFoundError") errorText = e.message || String(e); }
       busy = false; render();
-    } }, busy ? "Connecting…" : "Connect to Sidecar")));
+    } }, icon(busy ? "loader-circle" : "bluetooth"), busy ? "Connecting…" : "Connect to Sidecar")));
 }
 
 function render() {
   const app = document.getElementById("app");
   const parts = [];
-  if (errorText) parts.push(h("div", { class: "message bad", role: "alert" }, errorText));
-  if (last && last.message) parts.push(h("div", { class: `message ${last.ok ? "" : "bad"}`, role: "status" }, last.message));
+  if (errorText) parts.push(callout("bad", "circle-x", "alert", errorText));
+  if (last && last.message) parts.push(last.ok ? callout("ok", "circle-check", "status", last.message) : callout("bad", "circle-x", "status", last.message));
   if (!transport.ready) {
     parts.push(connectCard());
   } else {
     parts.push(stateCard(), wifiCard(), actionsCard(), powerCard());
-    if (busy) parts.push(h("p", { class: "muted" }, "Working…"));
+    if (busy) parts.push(h("p", { class: "sr-only" }, "Working…"));
   }
   app.replaceChildren(...parts.filter(Boolean));
 }

@@ -101,5 +101,27 @@
     "arrow-left",
     "clipboard-paste",
     "mouse-pointer-2"
+  ],
+  "$rescue": "Icons for the phone rescue pages, bundled with the Sidecar mark into crates/sidecar-web/static/rescue/icons.svg. Those pages work without the dashboard (rescue hotspot, GitHub Pages), so they can't use the main sprite.",
+  "rescue": [
+    "bluetooth",
+    "circle-check",
+    "circle-x",
+    "globe",
+    "life-buoy",
+    "loader-circle",
+    "lock",
+    "moon",
+    "plug",
+    "power",
+    "radio-tower",
+    "refresh-cw",
+    "rotate-ccw",
+    "activity",
+    "smartphone",
+    "sun",
+    "triangle-alert",
+    "undo-2",
+    "wifi"
   ]
 }

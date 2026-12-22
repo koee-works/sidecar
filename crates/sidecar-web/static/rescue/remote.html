@@ -5,14 +5,18 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Sidecar remote</title>
 <meta name="theme-color" content="#3e63dd">
+<link rel="icon" href="favicon.svg" type="image/svg+xml">
 <link rel="stylesheet" href="rescue.css">
 <script src="rescue.js" defer></script>
 </head>
 <body data-transport="ble">
 <main>
   <header>
-    <h1>Sidecar remote</h1>
-    <p class="muted">Fix your Sidecar's connection from your phone over Bluetooth. Works in Chrome on Android. Pair the phone from the Sidecar dashboard first (Settings, Phone rescue).</p>
+    <span class="mark" aria-hidden="true"><svg class="icon"><use href="icons.svg#sidecar"/></svg></span>
+    <div>
+      <h1>Sidecar remote</h1>
+      <p class="muted">Fix your Sidecar's connection from your phone over Bluetooth.</p>
+    </div>
   </header>
   <section id="app" aria-live="polite"><p class="muted">Loading…</p></section>
 </main>
