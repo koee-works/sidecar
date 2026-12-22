@@ -31,7 +31,8 @@ die() { echo "sidecar-configure: $*" >&2; exit 1; }
 for f in caddy/Caddyfile.tmpl caddy/landing.html.tmpl authelia/configuration.yml.tmpl \
          systemd/sidecar-helper.service systemd/sidecar-web.service systemd/authelia-sidecar.conf \
          systemd/sidecar-boot.service systemd/sidecar-sleep.service boot/sidecar-boot boot/sidecar-led \
-         boot/sidecar-power systemd/sidecar-portal.service systemd/sidecar-portal.path; do
+         boot/sidecar-power systemd/sidecar-portal.service systemd/sidecar-portal.path \
+         boot/sidecar-usb-drive systemd/sidecar-usb-drive@.service; do
   [[ -f "$SHARE/$f" ]] || die "missing $SHARE/$f"
 done
 
@@ -121,6 +122,9 @@ install -m 0755 "$SHARE/boot/sidecar-boot" "$SHARE/boot/sidecar-led" "$SHARE/boo
 install -m 0644 "$SHARE/systemd/sidecar-boot.service" "$SHARE/systemd/sidecar-sleep.service" /etc/systemd/system/
 install -m 0644 "$SHARE/systemd/sidecar-helper.service" /etc/systemd/system/
 install -m 0644 "$SHARE/systemd/sidecar-web.service" /etc/systemd/system/
+# USB drives in Files: the helper starts one of these per drive the owner opens.
+install -m 0755 "$SHARE/boot/sidecar-usb-drive" /usr/local/lib/sidecar/
+install -m 0644 "$SHARE/systemd/sidecar-usb-drive@.service" /etc/systemd/system/
 systemctl daemon-reload
 # Remote desktop engine (Remote page), installed by guacd/build-guacd.sh. Optional: SSH works
 # without it, and the Remote page says when it's missing.

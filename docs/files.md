@@ -7,6 +7,7 @@ The Files page (`#/files`) is a simple two-pane file manager. Each pane shows on
 | :-- | :-- | :-- |
 | **Sidecar** | The owner's own files: folders, upload, download, rename, move, delete | Encrypted in the vault, `/var/lib/sidecar/vault/files/` |
 | **Transfer area** | The plain drop box the `/host/` page and LocalSend use | `/var/lib/sidecar/transfer/` (not encrypted) |
+| **USB** | Drives plugged into the Pi's own USB ports, read-only | On the drive; never stored on Sidecar unless copied in |
 | **This computer** | A folder on the host, through the host's own browser | Never stored on Sidecar unless copied in |
 
 ## Sidecar storage (encrypted)
@@ -31,6 +32,34 @@ The Files page (`#/files`) is a simple two-pane file manager. Each pane shows on
 Copies between the transfer area and Sidecar happen on the Sidecar
 (`POST /api/files/from-transfer`, `POST /api/files/{id}/to-transfer`), so the bytes don't
 go through the browser.
+
+## USB drives
+
+Plug a drive into one of the Pi's USB-A ports and it shows up under **USB** within a few
+seconds. Click it to open it, then open or download files, or copy files and folders to
+Sidecar, the transfer area or this computer. Copies to Sidecar and the transfer area don't go
+through the browser.
+
+- **Read-only.** Sidecar never writes to a drive, not even to replay an ext4 journal, so there's
+  no eject step. A copy in progress stops if the drive is unplugged.
+- **Formats:** FAT, exFAT, NTFS, and Linux ext2/3/4. Encrypted drives (BitLocker, LUKS) and
+  other formats (Apple's APFS and HFS+, Btrfs) are listed but can't be opened. Each partition is
+  listed on its own; EFI and Windows recovery partitions are left out.
+- **Not shown:** names starting with a dot, `System Volume Information`, `$RECYCLE.BIN`, links
+  and devices. The pane says how many. A folder shows its first 5,000 items.
+- **Linux drives keep their permissions:** folders private to a user of the computer that made
+  them can't be read.
+- **Power:** the Pi and the drive share what the computer's USB port gives. Memory sticks
+  are usually fine. A portable hard drive may draw too much and restart the Pi: use one with its
+  own power supply, or a powered USB hub.
+
+How it works: `sidecar-helper` lists USB file systems from sysfs and udev, leaving out any disk
+the Pi is using (Sidecar may itself run from a USB SSD). Nothing is mounted until the owner opens
+it with the vault unlocked. Then the helper starts `sidecar-usb-drive@sda1.service`, which mounts
+it at `/run/sidecar-usb/sda1` with `ro,nosuid,nodev,noexec`; systemd unmounts it when the drive is
+unplugged. `sidecar-web` reads it with `openat2`, refusing links and anything outside the drive.
+Once opened, a drive stays mounted until it's unplugged or the Pi restarts, but the page needs
+the vault unlocked to read it.
 
 ## This computer
 
@@ -60,8 +89,16 @@ video, plain text), the same list as the transfer area. Everything else download
 | `DELETE /api/files/{id}` | a file, or a folder and everything in it |
 | `POST /api/files/from-transfer` | `{name, parent, remove}` |
 | `POST /api/files/{id}/to-transfer` | copy into the transfer area |
+| `GET /api/drives` | USB drives plugged in, with their state |
+| `POST /api/drives/{id}/open` | open one, read-only |
+| `GET /api/drives/{id}/files?path=A/B` | list a folder |
+| `GET /api/drives/{id}/content?path=A/B.pdf[&inline=1]` | the file |
+| `POST /api/drives/{id}/copy` | `{path, to: "vault" or "transfer", parent}` |
+| `GET /api/drives/copied` | bytes read by the copy in progress |
 
 ## Not yet
+
+- Writing to USB drives.
 
 - Seeking inside videos (no range requests on encrypted files yet).
 - Drag and drop between panes, and folder drops from the desktop (use the other pane).

@@ -1,7 +1,8 @@
 //! Sample answers for `--mock`, so the web app can be developed off the Pi.
 
 use sidecar_proto::{
-    Request, Response, TailscaleDevice, TailscaleSummary, WifiNetwork, WifiSecurity,
+    Request, Response, TailscaleDevice, TailscaleSummary, UsbDrive, UsbDriveState, WifiNetwork,
+    WifiSecurity,
 };
 
 pub fn perform(req: Request) -> Response {
@@ -27,6 +28,14 @@ pub fn perform(req: Request) -> Response {
                 dev("desktop", "windows", false, "100.64.0.3"),
             ],
         }),
+        // Development reads them from $SIDECAR_USB_DRIVES_DIR/sda1 and so on.
+        Request::UsbDrives => Response::UsbDrives {
+            drives: vec![
+                drive("sda1", Some("HOLIDAY"), 64, "exfat", UsbDriveState::Ready),
+                drive("sdb1", None, 1000, "ntfs", UsbDriveState::Encrypted),
+            ],
+        },
+        Request::UsbDriveOpen { .. } => Response::Done,
         // Networking actions are simulated by netmock through the controller.
         other => Response::error(format!("{other} is handled by the network controller")),
     }
@@ -40,6 +49,23 @@ fn net(ssid: &str, strength: u8, freq: u32, security: WifiSecurity, in_use: bool
         security,
         in_use,
         interface: "wlan0".into(),
+    }
+}
+
+fn drive(
+    id: &str,
+    label: Option<&str>,
+    gb: u64,
+    filesystem: &str,
+    state: UsbDriveState,
+) -> UsbDrive {
+    UsbDrive {
+        id: id.into(),
+        label: label.map(Into::into),
+        model: Some("SanDisk Ultra".into()),
+        size_bytes: gb * 1_000_000_000,
+        filesystem: filesystem.into(),
+        state,
     }
 }
 

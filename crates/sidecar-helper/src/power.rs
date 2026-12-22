@@ -74,6 +74,35 @@ pub async fn schedule(off: Off) -> Result<()> {
     Ok(())
 }
 
+/// Starts a unit that stays active once its work is done, and waits for that.
+pub async fn start_and_wait(name: &str, limit: Duration) -> Result<()> {
+    let (conn, m) = manager().await?;
+    let path = m.load_unit(name).await.context("asking systemd")?;
+    m.start_unit(name, "replace")
+        .await
+        .context("asking systemd")?;
+    let unit = UnitProxy::builder(&conn)
+        .path(path)?
+        // Always ask: the state changes within milliseconds.
+        .cache_properties(zbus::proxy::CacheProperties::No)
+        .build()
+        .await?;
+    let deadline = tokio::time::Instant::now() + limit;
+    // "inactive" is both "not begun yet" and "stopped right after", so give it a moment.
+    let mut idle = 0;
+    loop {
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        match unit.active_state().await?.as_str() {
+            "active" => return Ok(()),
+            "failed" => anyhow::bail!("{name} failed; see its log"),
+            "inactive" if idle >= 20 => anyhow::bail!("{name} stopped right away"),
+            "inactive" => idle += 1,
+            _ if tokio::time::Instant::now() >= deadline => anyhow::bail!("{name} took too long"),
+            _ => {}
+        }
+    }
+}
+
 pub async fn sleeping() -> Result<bool> {
     let (conn, m) = manager().await?;
     let path = m.load_unit(SLEEP_UNIT).await.context("asking systemd")?;

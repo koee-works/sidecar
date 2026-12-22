@@ -39,8 +39,8 @@ export class ApiError extends Error {
   constructor(message, status, body) { super(message); this.status = status; this.body = body || {}; }
 }
 
-export async function api(method, url, body) {
-  const opts = { method, credentials: "same-origin", headers: {} };
+export async function api(method, url, body, signal) {
+  const opts = { method, credentials: "same-origin", headers: {}, signal };
   if (body !== undefined) {
     opts.headers["Content-Type"] = "application/json";
     opts.body = JSON.stringify(body);
@@ -49,6 +49,7 @@ export async function api(method, url, body) {
   try {
     res = await fetch(url, opts);
   } catch {
+    if (signal && signal.aborted) throw new ApiError("Stopped.", 0, { code: "aborted" });
     throw new ApiError("Can't reach the Sidecar. Check the USB cable.", 0);
   }
   if (res.status === 401) {

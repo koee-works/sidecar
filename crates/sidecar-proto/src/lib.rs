@@ -23,6 +23,23 @@ pub const MAX_OPENVPN_CONFIG_BYTES: usize = 48 * 1024;
 /// Names that belong to built-in VPNs rather than imported profiles.
 pub const BUILTIN_VPN_NAMES: &[&str] = &["tailscale", "netbird"];
 
+/// Open USB drives appear here, one directory per [`UsbDrive::id`].
+pub const USB_DRIVES_DIR: &str = "/run/sidecar-usb";
+
+/// The kernel's name for a USB (SCSI) disk or one of its partitions: `sda`, `sdb1`. The id ends
+/// up in a path and a unit name, so nothing else gets through.
+pub fn is_usb_drive_id(id: &str) -> bool {
+    let Some(rest) = id.strip_prefix("sd") else {
+        return false;
+    };
+    let disk = rest.trim_end_matches(|c: char| c.is_ascii_digit());
+    let partition = &rest[disk.len()..];
+    (1..=2).contains(&disk.len())
+        && disk.bytes().all(|b| b.is_ascii_lowercase())
+        && partition.len() <= 3
+        && !partition.starts_with('0')
+}
+
 /// Every action the helper can perform.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "action", rename_all = "snake_case")]
@@ -163,6 +180,14 @@ pub enum Request {
     BluetoothPairing { open: bool },
     /// Remove a paired phone.
     BluetoothForget { address: String },
+    /// List file systems on drives plugged into the Pi's USB ports.
+    UsbDrives,
+    /// Open (mount) one of them read-only under [`USB_DRIVES_DIR`]. It closes by itself when
+    /// the drive is unplugged.
+    UsbDriveOpen {
+        /// [`UsbDrive::id`] from the list, such as `sda1`.
+        id: String,
+    },
 }
 
 /// Commands a phone may send. Nothing here reads or changes the user's data.
@@ -415,6 +440,12 @@ impl Request {
                 }
                 Ok(())
             }
+            Request::UsbDriveOpen { id } => {
+                if !is_usb_drive_id(id) {
+                    return Err("that isn't a USB drive".into());
+                }
+                Ok(())
+            }
             Request::ConfirmChange { token, .. } => {
                 if token.is_empty() || token.len() > 128 {
                     return Err("invalid confirmation token".into());
@@ -613,6 +644,8 @@ impl std::fmt::Display for Request {
             Request::BluetoothPairing { open } => write!(f, "bluetooth_pairing(open={open})"),
             Request::PortalSignIn { open } => write!(f, "portal_sign_in(open={open})"),
             Request::BluetoothForget { address } => write!(f, "bluetooth_forget({address})"),
+            Request::UsbDrives => write!(f, "usb_drives"),
+            Request::UsbDriveOpen { id } => write!(f, "usb_drive_open({id:?})"),
             Request::NetSettingsSet {
                 dashboard_on_networks,
                 kill_switch,
@@ -671,6 +704,9 @@ pub enum Response {
     RescueStatus(RescueSummary),
     /// A captive portal sign-in session is open.
     PortalSignIn(PortalSignIn),
+    UsbDrives {
+        drives: Vec<UsbDrive>,
+    },
     Error {
         message: String,
     },
@@ -682,6 +718,34 @@ impl Response {
             message: message.into(),
         }
     }
+}
+
+/// One file system on a USB drive (a drive with two partitions is two of these).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct UsbDrive {
+    /// The kernel's name, such as `sda1`. Only good until the drive is unplugged.
+    pub id: String,
+    /// The label its owner gave it, if any.
+    pub label: Option<String>,
+    /// Maker and model, such as "SanDisk Ultra".
+    pub model: Option<String>,
+    pub size_bytes: u64,
+    /// As udev names it: `vfat`, `exfat`, `ntfs`, `ext4`...
+    pub filesystem: String,
+    pub state: UsbDriveState,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum UsbDriveState {
+    /// Plugged in, not opened yet.
+    Ready,
+    /// Readable under [`USB_DRIVES_DIR`].
+    Open,
+    /// Encrypted (BitLocker, LUKS): Sidecar can't open it.
+    Encrypted,
+    /// A format Sidecar doesn't read, such as Apple's.
+    Unsupported,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -954,6 +1018,33 @@ pub struct PendingChange {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn usb_drive_ids() {
+        for good in ["sda", "sda1", "sdb12", "sdaa3"] {
+            assert!(is_usb_drive_id(good), "{good:?}");
+        }
+        for bad in [
+            "",
+            "sd",
+            "sd1",
+            "sda0",
+            "sda1234",
+            "sdabc",
+            "mmcblk0p2",
+            "loop0",
+            "sda1/..",
+            "../sda1",
+            "sdA1",
+            "sda 1",
+            "sda1\n",
+            "nvme0n1",
+            "sda1a",
+        ] {
+            assert!(!is_usb_drive_id(bad), "{bad:?}");
+            assert!(Request::UsbDriveOpen { id: bad.into() }.validate().is_err());
+        }
+    }
 
     #[test]
     fn request_wire_format() {

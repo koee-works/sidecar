@@ -1,0 +1,21 @@
+[Unit]
+Description=USB drive %i, open read-only for Sidecar's Files page
+# Started by sidecar-helper when the owner opens the drive. Unplugging the drive stops it.
+BindsTo=dev-%i.device
+After=dev-%i.device
+# A drive that won't open may be tried again right away.
+StartLimitIntervalSec=0
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/local/lib/sidecar/sidecar-usb-drive open %i
+ExecStop=/usr/local/lib/sidecar/sidecar-usb-drive close %i
+TimeoutStartSec=30
+
+# No ProtectSystem=, PrivateTmp= or the like here: they'd give this unit its own view of the
+# file system, and sidecar-web would never see the drive.
+NoNewPrivileges=yes
+CapabilityBoundingSet=CAP_SYS_ADMIN CAP_CHOWN CAP_DAC_OVERRIDE
+RestrictAddressFamilies=AF_UNIX
+SystemCallArchitectures=native

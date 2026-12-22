@@ -6,6 +6,7 @@
 //! App data (notes, ...) is encrypted in the vault, which the user unlocks separately.
 
 mod api;
+mod drives;
 mod files;
 mod files_api;
 mod guac;
@@ -42,6 +43,8 @@ pub struct AppState {
     pub vault: Vault,
     /// The owner's files, encrypted in the vault.
     pub files: files::Files,
+    /// USB drives plugged into the Pi, read-only.
+    pub drives: drives::Drives,
     pub prefs: PrefsStore,
     /// Connection to the host computer: transfer area, clipboard shelf, links to open.
     pub hostlink: sidecar_hostlink::HostLink,
@@ -92,6 +95,10 @@ async fn main() -> Result<()> {
         setup_any_address: env_or("SIDECAR_SETUP_ANY_ADDRESS", "0") == "1",
         vault,
         files,
+        drives: drives::Drives::new(env_or(
+            "SIDECAR_USB_DRIVES_DIR",
+            sidecar_proto::USB_DRIVES_DIR,
+        )),
         prefs: PrefsStore::new(data_dir.join("prefs.json")),
         hostlink,
         sessions: remote::Sessions::default(),
