@@ -263,7 +263,8 @@ pub fn caddy_site(m: &Manifest, place: &Place, domain: &str) -> String {
 pub struct Rule {
     pub id: String,
     pub uid: u32,
-    pub first_subuid: u32,
+    /// Start of its container's user ids. None: it has no container.
+    pub first_subuid: Option<u32>,
     pub network: Network,
 }
 
@@ -300,11 +301,12 @@ pub fn firewall(rules: &[Rule]) -> String {
     }
     out.push_str("  chain output {\n    type filter hook output priority filter; policy accept;\n");
     for r in rules {
+        let inside = r.first_subuid.map_or(String::new(), |first| {
+            format!(", {first}-{}", first + SUBUIDS - 1)
+        });
         out.push_str(&format!(
-            "    meta skuid {{ {}, {}-{} }} jump addon_{}\n",
+            "    meta skuid {{ {}{inside} }} jump addon_{}\n",
             r.uid,
-            r.first_subuid,
-            r.first_subuid + SUBUIDS - 1,
             r.id.replace('-', "_")
         ));
     }
@@ -396,7 +398,7 @@ mod tests {
         let rule = |id: &str, uid, network| Rule {
             id: id.into(),
             uid,
-            first_subuid: 2_065_536,
+            first_subuid: Some(2_065_536),
             network,
         };
         let text = firewall(&[

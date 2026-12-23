@@ -7,9 +7,10 @@ import { renderNetwork } from "./pages/network.js";
 import { renderSettings } from "./pages/settings.js";
 import { renderFiles } from "./pages/files.js";
 import { renderRemote } from "./pages/remote.js";
+import { renderSync } from "./pages/sync.js";
 import { renderAddon, renderAddons } from "./pages/addons.js";
 
-const routes = { home: renderHome, notes: renderNotes, files: renderFiles, remote: renderRemote, network: renderNetwork, addons: renderAddons, addon: renderAddon, settings: renderSettings };
+const routes = { home: renderHome, notes: renderNotes, files: renderFiles, remote: renderRemote, sync: renderSync, network: renderNetwork, addons: renderAddons, addon: renderAddon, settings: renderSettings };
 let cleanup = null;
 
 function currentRoute() {

@@ -66,6 +66,7 @@ All under the Authelia-protected hostname. Writes need a same-origin request.
 | `/api/files/*` | Files, encrypted in the vault (see [files.md](files.md)) |
 | `/api/drives/*` | USB drives plugged into the Pi (see [files.md](files.md#usb-drives)) |
 | `/api/addons/*` | Add-ons: list, install, remove, options, and the folders the owner fills (see [addons.md](addons.md)) |
+| `/api/sync` | Sync: state, connections, Sync now (see [sync.md](sync.md)) |
 | `/api/remote/*` | Remote: saved SSH/RDP/VNC connections, SSH keys, trusted servers, and the session WebSockets (see [remote.md](remote.md)) |
 | `POST /api/markdown` | Sanitised markdown preview |
 | `GET /api/network`, `GET /api/wifi`, `POST /api/wifi/connect` | Network status, Wi-Fi list, join (answers a pending change) |

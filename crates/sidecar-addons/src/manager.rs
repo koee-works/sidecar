@@ -13,8 +13,10 @@ use sha2::Sha256;
 use sidecar_addons::manifest::{Manifest, Network};
 use sidecar_addons::proto::{AddonInfo, Overview, Request, Response, Review, SettingInfo, State};
 use sidecar_addons::render::{self, Place, Rule};
+use sidecar_addons::sync;
 use zeroize::Zeroizing;
 
+use crate::syncer::Syncer;
 use crate::{fscrypt, system};
 
 const UNIT_DIR: &str = "/run/systemd/system";
@@ -87,6 +89,7 @@ pub struct Manager {
     key: Mutex<Option<MasterKey>>,
     /// One change at a time: installs, starts and stops never overlap.
     turn: tokio::sync::Mutex<()>,
+    sync: Arc<Syncer>,
 }
 
 /// How an add-on looks to the dashboard.
@@ -160,6 +163,55 @@ fn parse_key(hex: &str) -> Option<MasterKey> {
     Some(out)
 }
 
+/// Opens (or creates) a folder encrypted with `key`. `whose` names it in errors.
+pub async fn open_encrypted(
+    dir: &Path,
+    key: &Zeroizing<[u8; fscrypt::KEY_LEN]>,
+    whose: &str,
+) -> Result<()> {
+    if !dir.exists() {
+        std::fs::create_dir(dir)?;
+    }
+    let mut id = fscrypt::add_key(dir, key);
+    if matches!(&id, Err(e) if matches!(e.raw_os_error(), Some(libc::EOPNOTSUPP | libc::ENOTTY))) {
+        enable_encryption(dir).await?;
+        id = fscrypt::add_key(dir, key);
+    }
+    let id = id.context("opening the encrypted folder")?;
+    match fscrypt::key_of(dir)? {
+        Some(k) if k == id => {}
+        Some(_) => bail!("{whose}'s data belongs to a different vault"),
+        None => {
+            if std::fs::read_dir(dir)?.next().is_some() {
+                bail!("{whose}'s folder isn't encrypted");
+            }
+            if !fscrypt::encrypt_empty(dir, id)? {
+                bail!("this Sidecar's card can't hold encrypted folders");
+            }
+        }
+    }
+    Ok(())
+}
+
+/// Switches on ext4's encryption feature. Existing files aren't touched.
+async fn enable_encryption(dir: &Path) -> Result<()> {
+    let dir = dir.to_str().context("odd path")?;
+    let out = system::run(
+        "/usr/bin/findmnt",
+        &["--noheadings", "--output=FSTYPE,SOURCE", "--target", dir],
+    )
+    .await?;
+    let mut words = out.split_whitespace();
+    let (Some("ext4"), Some(device)) = (words.next(), words.next()) else {
+        bail!("encrypted folders need an ext4 card or drive");
+    };
+    tracing::info!(device, "switching on folder encryption");
+    system::run("/usr/sbin/tune2fs", &["-O", "encrypt", device])
+        .await
+        .context("switching on folder encryption")?;
+    Ok(())
+}
+
 impl Manager {
     pub fn load(state_dir: &Path, domain: &str) -> Result<Arc<Self>> {
         std::fs::create_dir_all(state_dir.join("images"))?;
@@ -177,6 +229,7 @@ impl Manager {
             progress: Mutex::default(),
             key: Mutex::default(),
             turn: tokio::sync::Mutex::default(),
+            sync: Syncer::new(state_dir),
         }))
     }
 
@@ -193,6 +246,12 @@ impl Manager {
         if let Err(e) = self.lock().await {
             tracing::error!("could not close add-on folders: {e:#}");
         }
+        tokio::spawn(self.sync.clone().work());
+    }
+
+    fn sync_key(&self) -> Option<Zeroizing<[u8; fscrypt::KEY_LEN]>> {
+        let key = self.key.lock().unwrap();
+        key.as_ref().map(|k| folder_key(k, sync::ID))
     }
 
     pub async fn perform(self: &Arc<Self>, req: Request) -> Response {
@@ -219,6 +278,11 @@ impl Manager {
                 settings,
                 keep_running,
             } => self.set_options(&id, settings, keep_running).await,
+            Request::Sync { sync } => match self.sync.perform(sync, self.sync_key()).await {
+                Ok(Some(r)) => return Response::Sync { sync: Box::new(r) },
+                Ok(None) => Ok(()),
+                Err(e) => Err(e),
+            },
         };
         match result {
             Ok(()) => Response::Done,
@@ -343,6 +407,10 @@ impl Manager {
 
     fn unlock(self: &Arc<Self>, key: MasterKey) {
         *self.key.lock().unwrap() = Some(key);
+        if let Some(key) = self.sync_key() {
+            let sync = self.sync.clone();
+            tokio::spawn(async move { sync.unlock(key).await });
+        }
         let ids: Vec<_> = self
             .saved
             .lock()
@@ -359,9 +427,13 @@ impl Manager {
     async fn lock(&self) -> Result<()> {
         // Forget the key before anything slow, so a start in line behind us gives up.
         *self.key.lock().unwrap() = None;
+        let synced = self.sync.lock().await;
+        if let Err(e) = &synced {
+            tracing::error!("could not lock the Synced folder: {e:#}");
+        }
         let _turn = self.turn.lock().await;
         let all = self.saved.lock().unwrap().installed.clone();
-        let mut problem = None;
+        let mut problem = synced.err();
         for (id, i) in all {
             if i.keep_running {
                 continue;
@@ -506,6 +578,9 @@ impl Manager {
     fn read_file(&self, text: &str) -> Result<Manifest> {
         let m = Manifest::parse(text)
             .map_err(|e| anyhow::anyhow!("this file isn't a valid add-on: {e}"))?;
+        if m.id == sync::ID {
+            bail!("the name \"sync\" belongs to Sidecar's own Synced folder");
+        }
         // A file can't pass for a reviewed add-on, or get at its data.
         if self.in_catalog(&m.id) && !self.is_from_file(&m.id) {
             bail!(
@@ -631,28 +706,7 @@ impl Manager {
         let dir = render::data(&self.state_dir, &m.id);
         let user = render::user(&m.id);
         let key = folder_key(master, &m.id);
-        if !dir.exists() {
-            std::fs::create_dir(&dir)?;
-        }
-        let mut id = fscrypt::add_key(&dir, &key);
-        if matches!(&id, Err(e) if matches!(e.raw_os_error(), Some(libc::EOPNOTSUPP | libc::ENOTTY)))
-        {
-            self.enable_encryption(&dir).await?;
-            id = fscrypt::add_key(&dir, &key);
-        }
-        let id = id.context("opening the add-on's encrypted folder")?;
-        match fscrypt::key_of(&dir)? {
-            Some(k) if k == id => {}
-            Some(_) => bail!("{}'s data belongs to a different vault", m.name),
-            None => {
-                if std::fs::read_dir(&dir)?.next().is_some() {
-                    bail!("{}'s folder isn't encrypted", m.name);
-                }
-                if !fscrypt::encrypt_empty(&dir, id)? {
-                    bail!("this Sidecar's card can't hold encrypted folders");
-                }
-            }
-        }
+        open_encrypted(&dir, &key, &m.name).await?;
         std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o750))?;
         system::chown(&dir, &format!("sidecar:{user}")).await?;
         let folders = dir.join("folders");
@@ -670,25 +724,6 @@ impl Manager {
                 system::chown(&path, &owner).await?;
             }
         }
-        Ok(())
-    }
-
-    /// Switches on ext4's encryption feature. Existing files aren't touched.
-    async fn enable_encryption(&self, dir: &Path) -> Result<()> {
-        let dir = dir.to_str().context("odd path")?;
-        let out = system::run(
-            "/usr/bin/findmnt",
-            &["--noheadings", "--output=FSTYPE,SOURCE", "--target", dir],
-        )
-        .await?;
-        let mut words = out.split_whitespace();
-        let (Some("ext4"), Some(device)) = (words.next(), words.next()) else {
-            bail!("encrypted folders need an ext4 card or drive");
-        };
-        tracing::info!(device, "switching on folder encryption");
-        system::run("/usr/sbin/tune2fs", &["-O", "encrypt", device])
-            .await
-            .context("switching on folder encryption")?;
         Ok(())
     }
 
@@ -1038,8 +1073,17 @@ impl Manager {
             rules.push(Rule {
                 id: m.id.clone(),
                 uid,
-                first_subuid: self.place(m, slot).first_subuid(),
+                first_subuid: Some(self.place(m, slot).first_subuid()),
                 network,
+            });
+        }
+        // The sync engine: the internet and the home network, never this Sidecar's services.
+        if let Some(uid) = system::uid_of(sync::USER) {
+            rules.push(Rule {
+                id: sync::ID.into(),
+                uid,
+                first_subuid: None,
+                network: Network::Home,
             });
         }
         system::run_for(

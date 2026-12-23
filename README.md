@@ -25,6 +25,7 @@ AI will be an optional add-on module, never part of the core.
 - [Security model](docs/security.md)
 - [Architecture](docs/architecture.md)
 - [Host connection](docs/host-connection.md): USB link, trusted HTTPS, files, clipboard, printing, screen capture, links
+- [Sync](docs/sync.md): folders kept the same on a home server or in a cloud, and how it runs
 - [Add-ons](docs/addons.md): optional apps such as Music, how they're kept apart, and how to make and install your own
 - [UI standard](docs/ui-standard.md): the Radix-based design language every screen follows
 

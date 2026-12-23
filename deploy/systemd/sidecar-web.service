@@ -7,6 +7,8 @@ Wants=sidecar-helper.service sidecar-addons.service
 ExecStart=/usr/local/bin/sidecar-web
 User=sidecar
 Group=sidecar
+# To read and fill the Synced folder (docs/sync.md).
+SupplementaryGroups=sidecar-sync
 Environment=SIDECAR_LISTEN=127.0.0.1:8080
 Environment=SIDECAR_HELPER_SOCKET=/run/sidecar/helper.sock
 Environment=SIDECAR_DATA_DIR=/var/lib/sidecar
@@ -29,7 +31,7 @@ ExecStopPost=-+/usr/local/lib/sidecar/sidecar-led booting
 NoNewPrivileges=yes
 CapabilityBoundingSet=
 ProtectSystem=strict
-# Folders the owner fills for add-ons (such as Music).
+# Folders the owner fills for add-ons (such as Music), and the Synced folder.
 ReadWritePaths=-/var/lib/sidecar-addons/data
 ProtectHome=yes
 PrivateTmp=yes

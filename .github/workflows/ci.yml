@@ -44,6 +44,18 @@ jobs:
         run: sed -e 's/__DOMAIN__/10.12.194.1.sslip.io/g' -e 's/__PI_IP__/10.12.194.1/g' deploy/caddy/Caddyfile.tmpl > "$RUNNER_TEMP/Caddyfile"
       - run: sudo ADDONS_TEST=throwaway-machine CADDYFILE="$RUNNER_TEMP/Caddyfile" deploy/addons/test-addons.sh target/debug/sidecar-addons
 
+  sync:
+    # Real sync (rclone) with an SSH server, a Windows share, S3 storage and Syncthing.
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo build -p sidecar-addons --locked
+      - run: sudo apt-get update -q && sudo apt-get install -y -q openssh-server samba syncthing nftables
+      - run: sudo ADDONS_TEST=throwaway-machine deploy/addons/test-sync.sh target/debug/sidecar-addons
+
   build-arm64:
     # Same CPU architecture as the Pi 4's 64-bit OS.
     runs-on: ubuntu-24.04-arm

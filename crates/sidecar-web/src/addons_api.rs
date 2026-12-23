@@ -17,9 +17,11 @@
 //! | `POST .../copy-in` | `{from: "vault"\|"transfer", item, path}` |
 //! | `POST .../copy-out` | `{to: "vault"\|"transfer", path, parent?}` |
 //!
+//! The folders inside Synced (docs/sync.md) are reached the same way, with `sync` as the id.
 //! The two copies keep the bytes on the Sidecar instead of sending them through the browser.
 
 use std::collections::BTreeMap;
+use std::os::fd::{AsRawFd, OwnedFd};
 use std::path::{Path as FsPath, PathBuf};
 use std::sync::Arc;
 use std::time::UNIX_EPOCH;
@@ -30,6 +32,7 @@ use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post, put};
 use axum::{Json, Router};
 use futures_util::{Stream, StreamExt};
+use nix::fcntl::{openat2, OFlag, OpenHow, ResolveFlag};
 use serde::Deserialize;
 use serde_json::json;
 use sidecar_addons::manifest::MAX_FILE_BYTES;
@@ -63,7 +66,7 @@ pub fn routes() -> Router<Arc<AppState>> {
         .route(&format!("{FOLDER}/copy-out"), post(folder_copy_out))
 }
 
-fn error(status: StatusCode, code: &str, message: impl Into<String>) -> Response {
+pub(crate) fn error(status: StatusCode, code: &str, message: impl Into<String>) -> Response {
     (
         status,
         Json(json!({ "error": message.into(), "code": code })),
@@ -75,7 +78,7 @@ fn not_found() -> Response {
     error(StatusCode::NOT_FOUND, "not_found", "That isn't there.")
 }
 
-fn unlocked(state: &AppState) -> Result<(), Response> {
+pub(crate) fn unlocked(state: &AppState) -> Result<(), Response> {
     if state.vault.is_unlocked() {
         state.vault.touch();
         Ok(())
@@ -208,9 +211,45 @@ async fn options(
 
 // ------------------------------------------------------------------------------- folders
 
-/// A folder of an add-on, open and ready, and a checked path below it. Only the web app writes
-/// there (the container sees it read-only), so nobody else can plant a link in it.
-fn locate(state: &AppState, id: &str, name: &str, path: &str) -> Result<PathBuf, Response> {
+/// A place below a folder of an add-on, or below Synced. The kernel resolves the path and
+/// refuses links: the sync engine writes there too, and must not be able to point the web app
+/// at its own files.
+struct Place {
+    /// Goes through the open folder, so it can't be swapped for a link afterwards.
+    path: PathBuf,
+    _dir: OwnedFd,
+    /// For new files and folders. Whoever runs the add-on reads them; the sync engine
+    /// also changes and deletes them.
+    file_mode: u32,
+    folder_mode: u32,
+}
+
+impl Place {
+    fn open(root: &FsPath, below: &str, id: &str) -> std::io::Result<(Self, PathBuf)> {
+        let root = std::fs::File::open(root)?;
+        let how = OpenHow::new()
+            .flags(OFlag::O_PATH | OFlag::O_DIRECTORY | OFlag::O_CLOEXEC)
+            .resolve(ResolveFlag::RESOLVE_BENEATH | ResolveFlag::RESOLVE_NO_SYMLINKS);
+        let below = if below.is_empty() { "." } else { below };
+        let dir = openat2(&root, below, how)?;
+        let path = PathBuf::from(format!("/proc/self/fd/{}", dir.as_raw_fd()));
+        let shared = id == sidecar_addons::sync::ID;
+        let place = Place {
+            path: path.clone(),
+            _dir: dir,
+            file_mode: if shared { 0o660 } else { 0o644 },
+            folder_mode: if shared { 0o2770 } else { 0o755 },
+        };
+        Ok((place, path))
+    }
+}
+
+fn root_and_parts<'a>(
+    state: &AppState,
+    id: &str,
+    name: &str,
+    path: &'a str,
+) -> Result<(PathBuf, Vec<&'a str>), Response> {
     unlocked(state)?;
     let root = state.addons.folder(id, name).ok_or_else(not_found)?;
     if !root.is_dir() {
@@ -220,11 +259,34 @@ fn locate(state: &AppState, id: &str, name: &str, path: &str) -> Result<PathBuf,
             "That add-on isn't ready yet. Try again in a moment.",
         ));
     }
-    let mut full = root;
-    for part in path.split('/').filter(|p| !p.is_empty()) {
-        full.push(check_name(part).map_err(transfer_error)?);
-    }
-    Ok(full)
+    let parts = path
+        .split('/')
+        .filter(|p| !p.is_empty())
+        .map(|p| check_name(p).map_err(transfer_error))
+        .collect::<Result<_, _>>()?;
+    Ok((root, parts))
+}
+
+/// A folder to list or to put something in.
+fn locate_folder(state: &AppState, id: &str, name: &str, path: &str) -> Result<Place, Response> {
+    let (root, parts) = root_and_parts(state, id, name, path)?;
+    Ok(Place::open(&root, &parts.join("/"), id)
+        .map_err(io_error)?
+        .0)
+}
+
+/// A file or folder inside. Not the add-on's folder itself: the add-on needs it.
+fn locate_item(
+    state: &AppState,
+    id: &str,
+    name: &str,
+    path: &str,
+) -> Result<(Place, String), Response> {
+    let (root, parts) = root_and_parts(state, id, name, path)?;
+    let (item, folder) = parts.split_last().ok_or_else(not_found)?;
+    let (mut place, dir) = Place::open(&root, &folder.join("/"), id).map_err(io_error)?;
+    place.path = dir.join(item);
+    Ok((place, item.to_string()))
 }
 
 fn transfer_error(e: TransferError) -> Response {
@@ -274,11 +336,12 @@ async fn folder_list(
     Path((id, name)): Folder,
     Query(q): Query<PathQuery>,
 ) -> Response {
-    let dir = match locate(&state, &id, &name, &q.path) {
+    let dir = match locate_folder(&state, &id, &name, &q.path) {
         Ok(d) => d,
         Err(r) => return r,
     };
-    let listed = tokio::task::spawn_blocking(move || read_folder(&dir).map(|e| (e, free(&dir))));
+    let listed =
+        tokio::task::spawn_blocking(move || read_folder(&dir.path).map(|e| (e, free(&dir.path))));
     match listed.await {
         Ok(Ok((entries, free))) => {
             Json(json!({ "entries": entries, "free_bytes": free })).into_response()
@@ -328,19 +391,15 @@ async fn folder_delete(
     Path((id, name)): Folder,
     Query(q): Query<PathQuery>,
 ) -> Response {
-    // Not the folder itself: the add-on needs it.
-    if q.path.split('/').all(str::is_empty) {
-        return not_found();
-    }
-    let path = match locate(&state, &id, &name, &q.path) {
+    let (item, _) = match locate_item(&state, &id, &name, &q.path) {
         Ok(p) => p,
         Err(r) => return r,
     };
     let removed = async {
-        if tokio::fs::symlink_metadata(&path).await?.is_dir() {
-            tokio::fs::remove_dir_all(&path).await
+        if tokio::fs::symlink_metadata(&item.path).await?.is_dir() {
+            tokio::fs::remove_dir_all(&item.path).await
         } else {
-            tokio::fs::remove_file(&path).await
+            tokio::fs::remove_file(&item.path).await
         }
     }
     .await;
@@ -350,13 +409,23 @@ async fn folder_delete(
     }
 }
 
-/// Opens a regular file for reading, with its size.
+fn never_links() -> i32 {
+    (OFlag::O_NOFOLLOW | OFlag::O_NONBLOCK).bits()
+}
+
+/// Opens a regular file for reading, with its size. Never through a link.
 async fn open(path: &FsPath) -> Result<(tokio::fs::File, u64), Response> {
-    let meta = tokio::fs::symlink_metadata(path).await.map_err(io_error)?;
+    // NONBLOCK: a pipe planted there would otherwise wait for someone to write to it.
+    let file = tokio::fs::OpenOptions::new()
+        .read(true)
+        .custom_flags(never_links())
+        .open(path)
+        .await
+        .map_err(io_error)?;
+    let meta = file.metadata().await.map_err(io_error)?;
     if !meta.is_file() {
         return Err(not_found());
     }
-    let file = tokio::fs::File::open(path).await.map_err(io_error)?;
     Ok((file, meta.len()))
 }
 
@@ -381,17 +450,14 @@ async fn folder_content(
     Query(q): Query<PathQuery>,
     headers: HeaderMap,
 ) -> Response {
-    let path = match locate(&state, &id, &name, &q.path) {
+    let (item, file_name) = match locate_item(&state, &id, &name, &q.path) {
         Ok(p) => p,
         Err(r) => return r,
     };
-    let (file, size) = match open(&path).await {
+    let (file, size) = match open(&item.path).await {
         Ok(f) => f,
         Err(r) => return r,
     };
-    let file_name = path
-        .file_name()
-        .map_or(String::new(), |n| n.to_string_lossy().into_owned());
     let part = match serve::wanted(&headers, size) {
         Wanted::Whole => None,
         Wanted::Part(p) => Some(p),
@@ -408,22 +474,20 @@ async fn folder_content(
 /// Saves a stream as a new file (a taken name gets a number) the add-on can read.
 async fn save<B: AsRef<[u8]>, E: std::fmt::Display>(
     state: &Arc<AppState>,
-    dir: &FsPath,
+    dir: &Place,
     name: &str,
     size: Option<u64>,
     stream: impl Stream<Item = Result<B, E>>,
 ) -> Result<FileEntry, Response> {
-    if !dir.is_dir() {
-        return Err(not_found());
-    }
-    let store = TransferStore::new(dir, free(dir).unwrap_or(u64::MAX), u64::MAX);
+    let room = free(&dir.path).unwrap_or(u64::MAX);
+    let store = TransferStore::new(&dir.path, room, u64::MAX);
     let stream = Box::pin(while_unlocked(state.clone(), stream));
     let entry = store
         .put(name, size, stream)
         .await
         .map_err(transfer_error)?;
     // This service creates private files; the add-on runs as someone else.
-    set_mode(&dir.join(&entry.name), 0o644).map_err(io_error)?;
+    set_mode(&dir.path.join(&entry.name), dir.file_mode).map_err(io_error)?;
     Ok(entry)
 }
 
@@ -445,7 +509,7 @@ async fn folder_upload(
     Query(q): Query<UploadQuery>,
     req: Request,
 ) -> Response {
-    let dir = match locate(&state, &id, &name, &q.path) {
+    let dir = match locate_folder(&state, &id, &name, &q.path) {
         Ok(d) => d,
         Err(r) => return r,
     };
@@ -475,7 +539,7 @@ async fn folder_mkdir(
     Path((id, name)): Folder,
     Json(b): Json<Mkdir>,
 ) -> Response {
-    let dir = match locate(&state, &id, &name, &b.path) {
+    let dir = match locate_folder(&state, &id, &name, &b.path) {
         Ok(d) => d,
         Err(r) => return r,
     };
@@ -484,8 +548,8 @@ async fn folder_mkdir(
         if let Err(e) = check_name(&wanted) {
             return transfer_error(e);
         }
-        let new = dir.join(&wanted);
-        match std::fs::create_dir(&new).and_then(|()| set_mode(&new, 0o755)) {
+        let new = dir.path.join(&wanted);
+        match std::fs::create_dir(&new).and_then(|()| set_mode(&new, dir.folder_mode)) {
             Ok(()) => {
                 return (StatusCode::CREATED, Json(json!({ "name": wanted }))).into_response()
             }
@@ -500,14 +564,14 @@ async fn folder_mkdir(
 
 #[derive(Deserialize, PartialEq, Clone, Copy)]
 #[serde(rename_all = "snake_case")]
-enum Place {
+enum Side {
     Vault,
     Transfer,
 }
 
 #[derive(Deserialize)]
 struct CopyIn {
-    from: Place,
+    from: Side,
     /// A file's id in the vault, or its name in the transfer area.
     item: String,
     #[serde(default)]
@@ -519,12 +583,12 @@ async fn folder_copy_in(
     Path((id, name)): Folder,
     Json(b): Json<CopyIn>,
 ) -> Response {
-    let dir = match locate(&state, &id, &name, &b.path) {
+    let dir = match locate_folder(&state, &id, &name, &b.path) {
         Ok(d) => d,
         Err(r) => return r,
     };
     let saved = match b.from {
-        Place::Vault => {
+        Side::Vault => {
             if !is_safe_name(&b.item) {
                 return not_found();
             }
@@ -534,7 +598,7 @@ async fn folder_copy_in(
             };
             save(&state, &dir, &entry.name, Some(entry.size), stream).await
         }
-        Place::Transfer => {
+        Side::Transfer => {
             let path = match state.hostlink.store.path_of(&b.item).await {
                 Ok(p) => p,
                 Err(e) => return transfer_error(e),
@@ -555,7 +619,7 @@ async fn folder_copy_in(
 
 #[derive(Deserialize)]
 struct CopyOut {
-    to: Place,
+    to: Side,
     path: String,
     /// Folder in the vault; the top level without it.
     parent: Option<String>,
@@ -566,20 +630,18 @@ async fn folder_copy_out(
     Path((id, name)): Folder,
     Json(b): Json<CopyOut>,
 ) -> Response {
-    let path = match locate(&state, &id, &name, &b.path) {
+    let (item, file_name) = match locate_item(&state, &id, &name, &b.path) {
         Ok(p) => p,
         Err(r) => return r,
     };
-    let Some(file_name) = path.file_name().and_then(|n| n.to_str()) else {
-        return not_found();
-    };
-    let (file, size) = match open(&path).await {
+    let file_name = file_name.as_str();
+    let (file, size) = match open(&item.path).await {
         Ok(f) => f,
         Err(r) => return r,
     };
     let stream = Box::pin(while_unlocked(state.clone(), ReaderStream::new(file)));
     match b.to {
-        Place::Vault => {
+        Side::Vault => {
             if b.parent.as_deref().is_some_and(|p| !is_safe_name(p)) {
                 return not_found();
             }
@@ -598,7 +660,7 @@ async fn folder_copy_out(
                 Err(e) => e.into_response(),
             }
         }
-        Place::Transfer => {
+        Side::Transfer => {
             match state
                 .hostlink
                 .store

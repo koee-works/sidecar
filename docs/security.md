@@ -17,6 +17,7 @@ peripheral: it gets a browser view, not access to the Pi.
 | Privileged helper with a closed action list | A bug in the web app becoming root | `sidecar-helper`, socket `0660` group `sidecar` |
 | Signed updates | A tampered download or release page, or a bug in the web app, putting other software on the Sidecar. The updater installs only what the release key signed, and only newer versions | `sidecar-update`, see [updates.md](updates.md) |
 | Add-ons in containers, each with its own account, address, encrypted folder and firewall rules | A bug (or worse) in someone else's program reaching your notes, the sign-in cookie, the network or root | `sidecar-addons`, see [addons.md](addons.md) |
+| Sync runs as its own account in a sandbox that sees only the Synced folder; the web app follows no links there | A bug in the sync program, or a hostile server at the other end, reaching your notes, passwords or root | `sidecar-addons`, see [sync.md](sync.md) |
 | Captive portal pages on their own origin and process | A hotel's sign-in page (untrusted HTML and scripts) reaching the dashboard, its cookie, or the vault | `sidecar-portal`: port 8098 (a different origin), own user, USB link only, destinations on the Pi refused, firewall pins it to the portal network |
 | USB drives mounted only when the owner opens them, without devices, set-uid files or programs; links refused | A crafted drive running something, or leading the app to Sidecar's own files | `sidecar-usb-drive`, `drives.rs` |
 
@@ -64,6 +65,8 @@ in. `/etc/sidecar/keep-linux-users` opts out.
 - `sidecar-addons` runs as root and starts programs, so it is a larger target than the helper.
   Only the web app can talk to it, and only to name an add-on or hand over an add-on file,
   whose every field is checked and which can't ask for commands, paths or container options.
+- Files in Synced leave the Sidecar. Unless a connection is set to encrypt, whoever runs the other
+  end can read them, and whoever can change them there changes them here.
 - Add-ons from a file aren't reviewed. The box holds them to what the page said, but one with
   network access can send away anything its owner puts in it, one without can still use a link
   the owner clicks or another browser trick to call out from the owner's computer, and one can

@@ -14,6 +14,7 @@ use zeroize::Zeroizing;
 pub mod manifest;
 pub mod proto;
 pub mod render;
+pub mod sync;
 
 /// Where everything belonging to add-ons lives.
 pub const STATE_DIR: &str = "/var/lib/sidecar-addons";

@@ -4,6 +4,7 @@ import { $, api, ApiError, errorBox, h, icon, skeleton, toast } from "../core.js
 import { vault, vaultGate } from "../vault.js";
 import { fact, fold, sections } from "../ui.js";
 import { addons, isInstalled } from "../addons.js";
+import { KINDS, sync } from "../sync.js";
 import { fileExt, openViewer, viewable, viewKind } from "../viewer.js";
 
 //
@@ -15,6 +16,9 @@ import { fileExt, openViewer, viewable, viewKind } from "../viewer.js";
 //   clicking one opens it, and Eject closes it.
 // - One place per add-on folder, such as Music (/api/addons/<id>/folders/<name>): encrypted,
 //   and readable by that add-on.
+// - "Synced": folders kept the same on a home server or in a cloud (docs/sync.md). Encrypted
+//   here; the top level lists the connections, which the Sync page makes. The files go through
+//   the same API as add-on folders, with "sync" as the add-on.
 // - "This computer": a folder on the host, reached only through the browser. Where the
 //   browser has folder access (Chrome, Edge), the pane can browse and save into the folder
 //   the owner picks, after the browser asks them. Elsewhere it shows files they pick, and
@@ -32,7 +36,7 @@ const EXT_ICONS = {
   "file-key": ["pem", "key", "crt", "gpg", "asc", "kdbx"],
 };
 function fileIcon(e) {
-  if (e.kind === "folder") return "folder";
+  if (e.kind === "folder") return e.icon || "folder";
   const ext = fileExt(e.name);
   for (const [name, exts] of Object.entries(EXT_ICONS)) if (exts.includes(ext)) return name;
   const t = viewable(e.name) || "";
@@ -250,6 +254,61 @@ function usbPlace() {
   return place;
 }
 
+/** Folders that sync with somewhere else. Refs are paths that start with the connection: "Home/Trip". */
+function syncedPlace() {
+  const split = (ref) => { const i = ref.indexOf("/"); return i < 0 ? [ref, ""] : [ref.slice(0, i), ref.slice(i + 1)]; };
+  const base = (name) => `/api/addons/sync/folders/${encodeURIComponent(name)}`;
+  const url = (ref, what = "", extra = {}) => { const [name, path] = split(ref); return `${base(name)}${what}?${new URLSearchParams({ path, ...extra })}`; };
+  const removeItem = (e) => api("DELETE", url(e.ref));
+  const NOW = { syncing: "syncing now", offline: "can't reach the other end", held: "needs your answer on the Sync page", unsure: "needs your answer on the Sync page", failed: "not syncing, see the Sync page" };
+  const place = {
+    id: "synced", addon: true, needsVault: true, label: "Synced", icon: "folder-sync", root: "",
+    /** The top level only lists the connections. */
+    setWritable(yes) {
+      place.readOnly = !yes;
+      place.canMkdir = place.canUpload = yes;
+      place.remove = yes ? removeItem : undefined;
+    },
+    up(folder) { return folder.split("/").slice(0, -1).join("/"); },
+    async list(folder) {
+      if (!folder) {
+        place.setWritable(false);
+        await sync.refresh();
+        if (sync.error) throw sync.error;
+        const { connections = [], leftovers = [], open } = sync.status || {};
+        return {
+          path: [],
+          entries: [...connections.map((c) => ({ ref: c.name, key: c.name, name: c.name, kind: "folder", icon: KINDS[c.kind].icon, size: null, modified: c.last_ok ? c.last_ok * 1000 : null })),
+            ...leftovers.map((n) => ({ ref: n, key: n, name: n, kind: "folder", size: null, modified: null }))],
+          footer: open ? "Each folder syncs with one place · set them up on the Sync page" : "Opening…",
+        };
+      }
+      const [name] = split(folder);
+      const r = await api("GET", url(folder));
+      place.setWritable(true);
+      const parts = folder.split("/");
+      const c = sync.status && sync.status.connections.find((x) => x.name === name);
+      return {
+        path: parts.map((n, i) => ({ ref: parts.slice(0, i + 1).join("/"), name: n })),
+        entries: r.entries.map((e) => ({ ...e, ref: `${folder}/${e.name}`, key: e.name })),
+        footer: [r.free_bytes !== null ? `${fmtSize(r.free_bytes)} free` : null, "encrypted here",
+          c ? `syncs with ${c.place}${NOW[c.state] ? `, ${NOW[c.state]}` : ""}` : "no longer syncs"].filter(Boolean).join(" · "),
+      };
+    },
+    url(e, inline) { return url(e.ref, "/content", inline ? { inline: "1" } : {}); },
+    async mkdir(folder, name, renameIfTaken) {
+      const [top, path] = split(folder);
+      const e = await api("POST", `${base(top)}/mkdir`, { path, name, rename_if_taken: !!renameIfTaken });
+      return `${folder}/${e.name}`;
+    },
+    upload(folder, name, file, onProgress, signal) { return putFile(url(folder, "/upload", { name }), file, onProgress, signal); },
+    async copyIn(from, item, folder) { const [top, path] = split(folder); await api("POST", `${base(top)}/copy-in`, { from, item, path }); },
+    async copyOut(to, ref, parent) { const [top, path] = split(ref); await api("POST", `${base(top)}/copy-out`, { to, path, parent }); },
+  };
+  place.setWritable(false);
+  return place;
+}
+
 /** A folder the owner fills for an add-on. Folder refs are paths below it, "" for the top. */
 function addonPlace(a, name) {
   const base = `/api/addons/${a.id}/folders/${encodeURIComponent(name)}`;
@@ -392,9 +451,9 @@ function hostNothingPlace() {
 
 export function renderFiles(main, wanted) {
   const status = h("div", { class: "files-progress", hidden: true, role: "status", "aria-live": "polite" });
-  // #/files/music/Music opens the Music add-on's folder on the left.
+  // #/files/music/Music opens the Music add-on's folder on the left, #/files/sync/Home a synced one.
   const [wantedId, wantedFolder] = (wanted || "").split("/").map(decodeURIComponent);
-  const left = filePane(wantedFolder ? `addon:${wantedId}:${wantedFolder}` : "vault");
+  const left = filePane(!wantedFolder ? "vault" : wantedId === "sync" ? "synced" : `addon:${wantedId}:${wantedFolder}`, false, wantedId === "sync" ? wantedFolder : null);
   const middle = filePane("transfer", true);
   const right = filePane("host");
   const panes = [left, middle, right];
@@ -404,6 +463,7 @@ export function renderFiles(main, wanted) {
       fact("hard-drive", "Sidecar", "Encrypted with your vault key, names included. Locking the vault hides them."),
       fact("inbox", "Transfer area", "The middle column: a plain drop box shared with the This computer page and LocalSend. Not encrypted, so move files to Sidecar to keep them."),
       fact("usb", "USB drives", "Drives plugged into Sidecar's own USB ports. Not encrypted by Sidecar. Eject a drive before you unplug it. FAT, exFAT, NTFS and Linux (ext4) drives work."),
+      fact("folder-sync", "Synced", "Folders that are kept the same on your home server or in your cloud, set up on the Sync page. Encrypted on the Sidecar, and not at the other end unless you chose that."),
       fact("blocks", "Add-on folders", "Folders such as Music, shown once that add-on is installed. Encrypted, and the add-on can read what you put there but not change it."),
       fact("laptop", "This computer",
         hasFolderAccess
@@ -445,7 +505,7 @@ export function renderFiles(main, wanted) {
   function copy(from, to, items) {
     return run("copy", async (signal) => {
       const src = from.place, dst = to.place;
-      if (src.id === "usb" && dst.id === "usb" && items.some((e) => e.kind === "folder" && `${to.folder}/`.startsWith(`${e.ref}/`))) {
+      if (src.id === dst.id && (src.id === "usb" || src.id === "synced") && items.some((e) => e.kind === "folder" && `${to.folder}/`.startsWith(`${e.ref}/`))) {
         throw new ApiError("A folder can't be copied into itself.", 0);
       }
       let n = 0, skipped = 0;
@@ -467,7 +527,7 @@ export function renderFiles(main, wanted) {
           await api("POST", "/api/files/from-transfer", { name: item.name, parent: folder });
         } else if (src.id === "vault" && dst.id === "transfer") {
           await api("POST", `/api/files/${encodeURIComponent(item.ref)}/to-transfer`);
-        } else if ((src.id === "usb" && dst.addon) || (src.addon && dst.id === "usb")) {
+        } else if ((src.id === "usb" && dst.addon) || (src.addon && (dst.addon || dst.id === "usb"))) {
           // The Sidecar has no direct copy between these two, so it passes through the browser.
           const res = await fetch(src.url(item, false), { credentials: "same-origin", signal });
           if (!res.ok) throw new ApiError(`Sidecar couldn't read “${item.name}” (${res.status}).`, res.status);
@@ -520,7 +580,7 @@ export function renderFiles(main, wanted) {
   }
 
   /** One column. A `fixed` one stays on the place it starts with, under a heading. */
-  function filePane(start, fixed) {
+  function filePane(start, fixed, folder) {
     const pane = { place: null, folder: null, parents: [], entries: [], selected: new Set() };
     const switcher = fixed ? h("h2", {}, icon("inbox"), "Transfer area")
       : h("div", { class: "segmented", role: "group", "aria-label": "Place" });
@@ -532,7 +592,7 @@ export function renderFiles(main, wanted) {
     const fileInput = h("input", { type: "file", multiple: true, hidden: true, onchange: () => { upload(pane, fileInput.files); fileInput.value = ""; } });
     pane.el = h("div", { class: fixed ? "file-pane file-pane--transfer" : "file-pane", role: "group", "aria-label": fixed ? "Transfer area" : start === "host" ? "Right column" : "Left column" }, h("div", { class: "file-head" }, switcher, tools), crumbs, selbar, body, foot, fileInput);
 
-    const places = () => [["vault", "Sidecar", "hard-drive"],
+    const places = () => [["vault", "Sidecar", "hard-drive"], ...(sync.on ? [["synced", "Synced", "folder-sync"]] : []),
       ...addonFolders().map(([a, name]) => [`addon:${a.id}:${name}`, name, a.icon]), ["usb", "USB drives", "usb"], ["host", "This computer", "laptop"]];
     const addonFolders = () => addons.list.filter(isInstalled).flatMap((a) => a.folders.map((name) => [a, name]));
     const hostState = { place: null };
@@ -545,8 +605,9 @@ export function renderFiles(main, wanted) {
     }
     pane.where = where;
 
-    async function setPlace(id) {
-      if (id === "vault") pane.place = vaultPlace();
+    async function setPlace(id, at) {
+      if (id === "synced") pane.place = syncedPlace();
+      else if (id === "vault") pane.place = vaultPlace();
       else if (id === "transfer") pane.place = transferPlace();
       else if (id === "usb") pane.place = usbPlace();
       else if (id.startsWith("addon:")) {
@@ -554,7 +615,7 @@ export function renderFiles(main, wanted) {
         if (!found) return setPlace("vault");
         pane.place = addonPlace(...found);
       } else pane.place = hostState.place || hostNothingPlace();
-      pane.folder = pane.place.root;
+      pane.folder = at || pane.place.root;
       pane.trail = [];
       pane.parents = pane.place.id === "host" && pane.place.root ? [pane.place.root] : [];
       drawSwitcher();
@@ -723,6 +784,7 @@ export function renderFiles(main, wanted) {
           icon(p.id === "transfer" ? "inbox" : "folder-open", "sc-icon--lg"),
           h("p", {}, p.id === "transfer" ? "Nothing waiting. Drop files here, or select some on either side and copy them in."
             : p.picked ? "Nothing here."
+            : p.id === "synced" && !pane.folder ? "Nothing syncs yet. Add a connection on the Sync page."
             : p.canUpload ? "This folder is empty. Drop files here, or copy them from another column." : "This folder is empty.")));
         renderSel();
         return;
@@ -915,8 +977,9 @@ export function renderFiles(main, wanted) {
         if (pane.folder === to.folder) return {};
         return { button: h("button", { type: "button", class: "small", onclick: () => move(pane, to, items) }, icon("folder-input"), h("span", { class: "name" }, `Move to ${to.where()}`)) };
       }
+      if (op.id === "synced" && op.readOnly) return { hint: "Open a folder in Synced to copy to it." };
       if (op.readOnly) return { hint: op.id === "usb" && !to.folder ? "Open a drive to copy to it." : "The open drive is read-only." };
-      if ((p.id === "host" && op.id === "host") || (p.addon && op.addon)) return {};
+      if ((p.id === "host" && op.id === "host") || (p.addon && op.addon && p.id === op.id && pane.folder === to.folder)) return {};
       // The transfer area is flat, so a folder on its own has nowhere to go.
       if (op.flat && items.every((e) => e.kind === "folder")) return { hint: "The transfer area holds files, not folders." };
       const dest = op.id === "host" && !op.writable ? "Downloads" : to.where();
@@ -977,16 +1040,19 @@ export function renderFiles(main, wanted) {
     const onVault = () => { if (pane.place && pane.place.needsVault) refresh(); else renderSel(); };
     // An add-on was installed or removed.
     const onAddons = () => {
-      if (pane.place && pane.place.addon && !places().some(([pid]) => pid === pane.place.id)) setPlace("vault");
+      if (pane.place && pane.place.addon && pane.place.id !== "synced" && !places().some(([pid]) => pid === pane.place.id)) setPlace("vault");
       else drawSwitcher();
     };
     addons.listeners.add(onAddons);
+    // Sync was turned on or off, or a connection was added.
+    let syncOn = sync.on;
+    const unwatch = fixed ? () => {} : sync.watch(() => { if (sync.on !== syncOn) { syncOn = sync.on; drawSwitcher(); } });
     vault.listeners.add(onVault);
-    pane.dispose = () => { vault.listeners.delete(onVault); addons.listeners.delete(onAddons); clearInterval(driveTimer); };
+    pane.dispose = () => { vault.listeners.delete(onVault); addons.listeners.delete(onAddons); unwatch(); clearInterval(driveTimer); };
 
     // Opened by its address: the add-on list may still be on its way.
     if (start.startsWith("addon:") && addons.available === null) addons.refresh().then(() => setPlace(start));
-    else setPlace(start);
+    else setPlace(start, folder);
     return pane;
   }
 
