@@ -6,7 +6,7 @@
 //! | `GET /api/files?folder=ID` | list a folder (top level without `folder`) |
 //! | `POST /api/files/folders` | `{parent, name, rename_if_taken}` makes a folder |
 //! | `PUT /api/files/upload?parent=ID&name=NAME` | streams the body in as a new file |
-//! | `GET /api/files/{id}/content[?inline=1]` | streams a file out |
+//! | `GET /api/files/{id}/content[?inline=1]` | streams a file out, or the `Range` asked for |
 //! | `PATCH /api/files/{id}` | `{name?, parent?}` renames or moves |
 //! | `DELETE /api/files/{id}` | deletes a file, or a folder and its contents |
 //! | `POST /api/files/from-transfer` | `{name, parent, remove}` encrypts a transfer-area file in |
@@ -16,14 +16,15 @@
 
 use std::sync::Arc;
 
-use axum::body::Body;
 use axum::extract::{Path, Query, Request, State};
-use axum::http::{header, HeaderValue, StatusCode};
+use axum::http::{header, HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, patch, post, put};
 use axum::{Json, Router};
+use futures_util::{Stream, StreamExt};
 use serde::Deserialize;
 use serde_json::json;
+use sidecar_hostlink::serve::{self, file_response, Wanted};
 use sidecar_hostlink::transfer::{FileEntry, TransferError};
 
 use crate::files::{Change, FilesError};
@@ -180,19 +181,6 @@ async fn upload(
     }
 }
 
-/// RFC 6266 / 5987 `filename*` value.
-pub fn encode_filename(name: &str) -> String {
-    let mut out = String::from("UTF-8''");
-    for b in name.bytes() {
-        if b.is_ascii_alphanumeric() || b"-._~".contains(&b) {
-            out.push(b as char);
-        } else {
-            out.push_str(&format!("%{b:02X}"));
-        }
-    }
-    out
-}
-
 #[derive(Deserialize)]
 struct ContentQuery {
     /// `?inline=1` or `?inline=true` asks to show the file in the browser if it's safe to.
@@ -203,15 +191,30 @@ async fn content(
     State(state): State<Arc<AppState>>,
     Path(id): Path<String>,
     Query(q): Query<ContentQuery>,
+    headers: HeaderMap,
 ) -> Response {
     if let Err(r) = check_id(&id) {
         return r;
     }
-    let (entry, stream) = match state.files.open(&state.vault, &id).await {
-        Ok(v) => v,
+    let opened = state.files.open_part(&state.vault, &id, |size| {
+        match serve::wanted(&headers, size) {
+            Wanted::Whole => Ok(None),
+            Wanted::Part(p) => Ok(Some(p)),
+            Wanted::Beyond => Err(size),
+        }
+    });
+    let (entry, part, stream) = match opened.await {
+        Ok(Ok(v)) => v,
+        Ok(Err(size)) => return serve::beyond(size),
         Err(e) => return e.into_response(),
     };
-    file_response(&entry.name, entry.size, is_inline(&q.inline), stream)
+    let inline = is_inline(&q.inline);
+    if inline {
+        let stream = counts_as_use(state, stream);
+        file_response(&entry.name, entry.size, inline, part, stream)
+    } else {
+        file_response(&entry.name, entry.size, inline, part, stream)
+    }
 }
 
 /// `?inline=1` or `?inline=true`.
@@ -219,38 +222,13 @@ pub(crate) fn is_inline(q: &Option<String>) -> bool {
     matches!(q.as_deref(), Some("1" | "true"))
 }
 
-/// Sends a file. With `inline`, shows it in the browser if it's safe to: only types that can't
-/// run script; everything else downloads, so a file can never act as a page on Sidecar's
-/// origin.
-pub(crate) fn file_response<S>(name: &str, size: u64, inline: bool, content: S) -> Response
-where
-    S: futures_util::TryStream + Send + 'static,
-    S::Ok: Into<axum::body::Bytes>,
-    S::Error: Into<axum::BoxError>,
-{
-    let inline = inline
-        .then(|| sidecar_hostlink::transfer::inline_type(name))
-        .flatten();
-    let disposition = format!(
-        "{}; filename*={}",
-        if inline.is_some() {
-            "inline"
-        } else {
-            "attachment"
-        },
-        encode_filename(name)
-    );
-    let mut res = Body::from_stream(content).into_response();
-    let h = res.headers_mut();
-    h.insert(
-        header::CONTENT_TYPE,
-        HeaderValue::from_static(inline.unwrap_or("application/octet-stream")),
-    );
-    if let Ok(v) = HeaderValue::from_str(&disposition) {
-        h.insert(header::CONTENT_DISPOSITION, v);
-    }
-    h.insert(header::CONTENT_LENGTH, HeaderValue::from(size));
-    res
+/// While a file is playing or on show, the browser keeps reading it. That counts as using the
+/// vault, so it doesn't lock in the middle of a film.
+pub(crate) fn counts_as_use<T>(
+    state: Arc<AppState>,
+    stream: impl Stream<Item = T>,
+) -> impl Stream<Item = T> {
+    stream.inspect(move |_| state.vault.touch())
 }
 
 async fn change(

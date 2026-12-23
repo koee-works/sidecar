@@ -21,7 +21,8 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use futures_util::{Stream, StreamExt};
 use serde::{Deserialize, Serialize};
-use tokio::io::{AsyncReadExt, AsyncWriteExt};
+use sidecar_hostlink::serve::Part;
+use tokio::io::{AsyncReadExt, AsyncSeekExt, AsyncWriteExt};
 use zeroize::Zeroizing;
 
 use crate::vault::{
@@ -634,10 +635,36 @@ impl Files {
         Entry,
         impl Stream<Item = io::Result<Vec<u8>>> + Send + 'static,
     )> {
+        let whole = |_| Ok::<_, std::convert::Infallible>(None);
+        let Ok((entry, _, stream)) = self.open_part(vault, id, whole).await?;
+        Ok((entry, stream))
+    }
+
+    /// Opens a file to read the part that `choose` picks once it knows the size (`None`: all
+    /// of it). `choose` can also turn the request down.
+    pub async fn open_part<E>(
+        &self,
+        vault: &Vault,
+        id: &str,
+        choose: impl FnOnce(u64) -> std::result::Result<Option<Part>, E>,
+    ) -> Result<
+        std::result::Result<
+            (
+                Entry,
+                Option<Part>,
+                impl Stream<Item = io::Result<Vec<u8>>> + Send + 'static,
+            ),
+            E,
+        >,
+    > {
         let entry = self.get(vault, id)?;
         if entry.kind != Kind::File {
             return Err(FilesError::NotFound);
         }
+        let part = match choose(entry.size) {
+            Ok(p) => p,
+            Err(e) => return Ok(Err(e)),
+        };
         let (path, mut opener) = vault.blob_opener(APP, id)?;
         let mut file = match tokio::fs::File::open(&path).await {
             Ok(f) => f,
@@ -648,8 +675,24 @@ impl Files {
         file.read_exact(&mut header).await?;
         opener.read_header(&header)?;
 
-        let stream = futures_util::stream::unfold(Some((file, opener)), |state| async move {
-            let (mut file, mut opener) = state?;
+        // A part starts inside some chunk: go to that chunk and drop what comes before.
+        let mut skip = 0;
+        let mut left = None;
+        if let Some(p) = part {
+            let chunk = p.start / STREAM_CHUNK as u64;
+            opener.skip_to(u32::try_from(chunk).map_err(|_| bad_data("the file is too long"))?);
+            let at = STREAM_HEADER_LEN as u64 + chunk * STREAM_SEALED_CHUNK as u64;
+            file.seek(io::SeekFrom::Start(at)).await?;
+            skip = (p.start % STREAM_CHUNK as u64) as usize;
+            left = Some(p.len);
+        }
+
+        let start = Some((file, opener, skip, left));
+        let stream = futures_util::stream::unfold(start, |state| async move {
+            let (mut file, mut opener, skip, left) = state?;
+            if left == Some(0) {
+                return None;
+            }
             if opener.finished() {
                 // Anything after the last chunk means the file was tampered with.
                 let mut extra = [0u8; 1];
@@ -674,11 +717,18 @@ impl Files {
             }
             match opener.open(&sealed) {
                 // Plain Vec: the body type can't zeroize. The buffer is short-lived.
-                Ok(plain) => Some((Ok(plain.to_vec()), Some((file, opener)))),
+                Ok(plain) => {
+                    let mut out = plain.get(skip..).unwrap_or_default().to_vec();
+                    let left = left.map(|n| {
+                        out.truncate(usize::try_from(n).unwrap_or(usize::MAX));
+                        n - out.len() as u64
+                    });
+                    Some((Ok(out), Some((file, opener, 0, left))))
+                }
                 Err(e) => Some((Err(bad_data(&e.to_string())), None)),
             }
         });
-        Ok((entry, stream))
+        Ok(Ok((entry, part, stream)))
     }
 }
 

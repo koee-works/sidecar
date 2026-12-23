@@ -22,6 +22,7 @@
 
 pub mod link;
 pub mod localsend;
+pub mod serve;
 pub mod shelf;
 pub mod transfer;
 
@@ -30,9 +31,8 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
 
-use axum::body::Body;
 use axum::extract::{Path, Query, Request, State};
-use axum::http::{header, HeaderMap, HeaderValue, StatusCode};
+use axum::http::{header, HeaderMap, StatusCode};
 use axum::response::sse::{Event, KeepAlive, Sse};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{delete, get};
@@ -343,6 +343,7 @@ async fn download(
     State(hl): State<HostLink>,
     Path(name): Path<String>,
     Query(q): Query<DownloadQuery>,
+    headers: HeaderMap,
 ) -> Response {
     let path = match hl.store.path_of(&name).await {
         Ok(p) => p,
@@ -352,30 +353,22 @@ async fn download(
         Ok(f) => f,
         Err(e) => return transfer::TransferError::Io(e).into_response(),
     };
-    let len = file.metadata().await.map(|m| m.len()).ok();
-    let inline = q.inline.then(|| transfer::inline_type(&name)).flatten();
-    let disposition = format!(
-        "{}; filename*={}",
-        if inline.is_some() {
-            "inline"
-        } else {
-            "attachment"
-        },
-        encode_filename(&name)
-    );
-    let mut res = Body::from_stream(tokio_util::io::ReaderStream::new(file)).into_response();
-    let h = res.headers_mut();
-    h.insert(
-        header::CONTENT_TYPE,
-        HeaderValue::from_static(inline.unwrap_or("application/octet-stream")),
-    );
-    if let Ok(v) = HeaderValue::from_str(&disposition) {
-        h.insert(header::CONTENT_DISPOSITION, v);
+    let size = match file.metadata().await {
+        Ok(m) => m.len(),
+        Err(e) => return transfer::TransferError::Io(e).into_response(),
+    };
+    let part = match serve::wanted(&headers, size) {
+        serve::Wanted::Whole => None,
+        serve::Wanted::Part(p) => Some(p),
+        serve::Wanted::Beyond => return serve::beyond(size),
+    };
+    match serve::read_part(file, part, size).await {
+        Ok(f) => {
+            let body = tokio_util::io::ReaderStream::new(f);
+            serve::file_response(&name, size, q.inline, part, body)
+        }
+        Err(e) => transfer::TransferError::Io(e).into_response(),
     }
-    if let Some(len) = len {
-        h.insert(header::CONTENT_LENGTH, HeaderValue::from(len));
-    }
-    res
 }
 
 async fn delete_file(State(hl): State<HostLink>, Path(name): Path<String>) -> Response {
@@ -498,6 +491,7 @@ async fn events(State(hl): State<HostLink>) -> Sse<impl Stream<Item = Result<Eve
 #[cfg(test)]
 mod tests {
     use super::*;
+    use axum::body::Body;
     use http_body_util::BodyExt;
     use tower::ServiceExt;
 

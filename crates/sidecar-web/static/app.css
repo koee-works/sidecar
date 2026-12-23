@@ -327,6 +327,28 @@ details.fold > summary .sc-icon:first-child { transition: none; } }
   }
 }
 
+/* ---- file viewer (a Dialog over the Files page) ---- */
+.viewer { padding: 0; overflow: hidden; }
+.viewer[open] { display: flex; flex-direction: column; }
+.viewer:focus { outline: none; }
+.viewer-head { display: flex; align-items: center; gap: var(--sc-space-2); padding: var(--sc-space-2) var(--sc-space-2) var(--sc-space-2) var(--sc-space-4);
+               border-bottom: var(--sc-border-width-thin) solid var(--sc-color-border); }
+.viewer-head h2 { display: block; margin: 0; }
+.viewer-icon { display: flex; color: var(--sc-color-text-muted); }
+.viewer-tools { display: flex; gap: var(--sc-space-1); margin-left: auto; }
+.viewer-stage { flex: 1; min-height: 0; display: flex; flex-direction: column; align-items: center; justify-content: center;
+                gap: var(--sc-space-4); padding: var(--sc-space-4); background: var(--sc-color-surface-sunken); }
+.viewer-stage img, .viewer-stage video { max-width: 100%; max-height: 100%; min-height: 0; object-fit: contain; }
+.viewer-stage audio { width: min(100%, 32rem); }
+.viewer-art { width: var(--sc-space-9); height: var(--sc-space-9); color: var(--sc-color-text-muted); }
+.viewer-stage:is([data-kind="text"], [data-kind="markdown"]) { align-items: stretch; justify-content: flex-start; }
+.viewer-stage > :is(.viewer-text, .prose) { flex: 1; min-height: 0; overflow: auto; max-width: none; border-radius: var(--sc-radius-4);
+                background: var(--sc-color-surface); border: var(--sc-border-width-thin) solid var(--sc-color-border); }
+.viewer-stage > .prose > * { max-width: var(--sc-size-prose-max); }
+.viewer-stage > .sc-callout { margin: 0; }
+.viewer-text { padding: var(--sc-space-4) var(--sc-space-5); white-space: pre-wrap; overflow-wrap: anywhere; tab-size: 4;
+               font-family: var(--sc-font-family-mono); font-size: var(--sc-type-code-size); line-height: var(--sc-font-leading-prose); }
+
 /* Split view needs room for two columns; narrower screens get the editor alone. */
 @media (max-width: 64rem) {
   .segmented .split-only { display: none; }
