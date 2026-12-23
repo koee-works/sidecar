@@ -88,6 +88,16 @@ export function timeAgo(ms) {
   return new Date(ms).toLocaleDateString();
 }
 
+/** A size in bytes as people read it: 1.2 GB. */
+export function fmtSize(n) {
+  if (n === null || n === undefined) return "";
+  if (n < 1000) return `${n} B`;
+  const units = ["KB", "MB", "GB", "TB"];
+  let v = n, i = -1;
+  do { v /= 1000; i++; } while (v >= 1000 && i < units.length - 1);
+  return `${v < 10 ? v.toFixed(1) : Math.round(v)} ${units[i]}`;
+}
+
 export function skeleton(lines = 3) {
   return h("div", { "aria-hidden": "true" }, Array.from({ length: lines }, () => h("div", { class: "skeleton" })));
 }

@@ -90,6 +90,10 @@
   --sc-type-display-leading: var(--sc-font-line-height-7);
   --sc-type-display-weight: var(--sc-font-weight-bold);
   --sc-type-display-tracking: var(--sc-font-letter-spacing-7);
+  --sc-type-clock-size: var(--sc-font-size-8);
+  --sc-type-clock-leading: var(--sc-font-line-height-8);
+  --sc-type-clock-weight: var(--sc-font-weight-bold);
+  --sc-type-clock-tracking: var(--sc-font-letter-spacing-8);
   --sc-type-title-size: var(--sc-font-size-6);
   --sc-type-title-leading: var(--sc-font-line-height-6);
   --sc-type-title-weight: var(--sc-font-weight-bold);

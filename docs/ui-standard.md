@@ -87,7 +87,7 @@ The Gruvbox, Nord and Catppuccin themes set the same tokens from their own palet
 - **Weights**: light 300, regular 400, medium 500 (buttons, badges, labels), bold 700 (headings).
 - **Radius** `--sc-radius-1..6`: 3, 4, 6, 8, 12, 16px, plus `full`.
 - **Shadow** `--sc-shadow-1..6`: Radix's, without the 1px ring (our panels draw a border).
-- **Type roles** (use these, not raw sizes): `display` 7, `title` 6, `heading` 4,
+- **Type roles** (use these, not raw sizes): `clock` 8, `display` 7, `title` 6, `heading` 4,
   `subheading` 3, `stat` 6 (all bold); `body` 2, `label` 2 medium, `caption` 1, `code`.
   `h1` = title, `h2` = subheading, `h3` = label in muted text, `h4` = label.
 
@@ -107,7 +107,8 @@ The Gruvbox, Nord and Catppuccin themes set the same tokens from their own palet
 | Table (ghost) | `.sc-list` rows, `.sc-row-main` | `ul.list` |
 | DataList | `.sc-dl` | `dl.facts` |
 | Kbd / Code | `kbd`, `code` | |
-| Separator / Progress / Skeleton | `.sc-separator`, `.sc-progress`, `.sc-skeleton` | `.files-bar`, `.skeleton` |
+| Table of days (Radix has no calendar) | `.sc-calendar`, `aria-current="date"` on today, `.is-outside` for other months | |
+| Separator / Progress / Skeleton | `.sc-separator`, `.sc-progress` + `--warn`, `.sc-skeleton` | `.files-bar`, `.skeleton` |
 | Popover / Dialog | `.sc-popover`, `.sc-dialog` | `#toast`, `.change-panel` |
 | Tooltip | `.sc-tooltip`, for icon-only controls (`js/sidebar.js` shows it in the sidebar) | |
 

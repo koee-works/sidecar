@@ -42,6 +42,9 @@ const JS_MODULES: &[(&str, &str)] = js_modules![
     "heartbeat.js",
     "statusbar.js",
     "addons.js",
+    "home/clock.js",
+    "home/calendar.js",
+    "home/usage.js",
     "pages/home.js",
     "pages/addons.js",
     "pages/notes.js",
@@ -121,6 +124,7 @@ pub fn router(state: Arc<AppState>) -> Router {
         .route("/assets/theme.js", get(theme_js))
         .route("/api/prefs", get(prefs_get).put(prefs_put))
         .route("/api/traffic", get(traffic))
+        .route("/api/usage", get(usage))
         .route("/api/me", get(me))
         // Cheap liveness check: the dashboard hides vault content when this stops answering.
         .route("/api/alive", get(|| async { StatusCode::NO_CONTENT }))
@@ -530,6 +534,15 @@ async fn traffic(State(state): State<Arc<AppState>>) -> Response {
     }
 }
 
+// ---------------------------------------------------------------------------- usage
+
+async fn usage(State(state): State<Arc<AppState>>) -> Response {
+    match blocking(&state, |s| crate::usage::read(s.files.disk_space())).await {
+        Ok(u) => Json(u).into_response(),
+        Err(r) => r,
+    }
+}
+
 // ---------------------------------------------------------------------------- prefs
 
 async fn prefs_get(State(state): State<Arc<AppState>>) -> Response {
@@ -818,6 +831,7 @@ mod tests {
             "/assets/js/main.js",
             "/assets/tokens.css",
             "/api/notes",
+            "/api/usage",
         ] {
             let req = axum::http::Request::builder()
                 .uri(uri)

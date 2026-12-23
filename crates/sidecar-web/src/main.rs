@@ -25,6 +25,7 @@ mod setup;
 mod ssh;
 mod traffic;
 mod update;
+mod usage;
 mod vault;
 
 use std::net::SocketAddr;
