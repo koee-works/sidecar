@@ -1,7 +1,8 @@
 // Sleep, restart, shut down and wake.
 
-import { $, api, errorBox, h, icon, skeleton, toast } from "./core.js";
+import { $, api, errorBox, h, icon, relabel, skeleton, toast } from "./core.js";
 import { vault } from "./vault.js";
+import { fact } from "./ui.js";
 import { leavePage } from "./router.js";
 
 /**
@@ -59,11 +60,11 @@ function powerControl(action, slot) {
     const go = h("button", { type: "button", class: p.danger ? "danger" : "", onclick: async () => {
       go.disabled = true; cancel.disabled = true;
       go.setAttribute("aria-busy", "true");
-      go.textContent = p.busy;
+      relabel(go, p.icon, p.busy);
       try { await power.run(action); slot.replaceChildren(); } catch (e) {
         slot.replaceChildren(errorBox(e));
       }
-    } }, p.label);
+    } }, icon(p.icon), p.label);
     const cancel = h("button", { type: "button", class: "ghost", onclick: () => slot.replaceChildren() }, "Cancel");
     slot.replaceChildren(h("div", { class: "confirm", role: "group", "aria-label": p.ask },
       h("strong", {}, p.ask), h("p", { class: "muted" }, p.detail), h("div", { class: "row" }, go, cancel)));
@@ -84,8 +85,7 @@ export function powerCard() {
   const draw = () => {
     const slot = h("div", {});
     body.replaceChildren(
-      h("dl", { class: "facts" },
-        h("dt", {}, "State"), h("dd", { class: power.sleeping ? "warn" : "ok" }, power.sleeping ? "Asleep" : "Awake")),
+      h("dl", { class: "facts" }, fact("activity", "State", power.sleeping ? "Asleep" : "Awake", power.sleeping ? "warn" : "ok")),
       h("div", { class: "row power-row" },
         power.sleeping ? wakeButton() : powerControl("sleep", slot),
         powerControl("restart", slot), powerControl("shutdown", slot)),
@@ -94,7 +94,7 @@ export function powerCard() {
   power.refresh().then(draw).catch((e) => body.replaceChildren(errorBox(e)));
   power.listeners.add(draw);
   const card = h("section", { class: "card", "aria-labelledby": "p-title" },
-    h("div", { class: "card-head" }, h("h2", { id: "p-title" }, "Power")), body);
+    h("div", { class: "card-head" }, h("h2", { id: "p-title" }, icon("power"), "Power")), body);
   card.dispose = () => power.listeners.delete(draw);
   return card;
 }
@@ -104,7 +104,7 @@ export function sleepBanner() {
   const el = h("div", { class: "banner sleep-banner", role: "status", hidden: true });
   const draw = () => {
     el.hidden = !power.sleeping;
-    el.replaceChildren(h("strong", {}, "The Sidecar is asleep."),
+    el.replaceChildren(icon("moon"), h("strong", {}, "The Sidecar is asleep."),
       h("span", { class: "muted" }, " Wi-Fi may be off and the vault is locked."), h("div", { class: "row" }, wakeButton()));
   };
   power.refresh().then(draw).catch(() => {});

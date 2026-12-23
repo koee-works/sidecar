@@ -35,6 +35,11 @@ changes, copy values from those packages, never by eye.
    exception is Sidecar's own mark, `#sidecar` in the sprite (sidebar brand). Every app icon
    (favicon, manifest PNGs, apple-touch icon, drive pages) is generated from
    `design/app-icon.svg` by `python3 design/build_app_icon.py`; never edit the outputs by hand.
+   Use icons to tell things apart: page titles, section and part headings, facts (`fact()` in
+   `ui.js`), folds, rows of different kinds, and buttons that do something. A row's icon shows
+   what kind of thing it is (its network type, file type, Wi-Fi strength). Skip an icon that
+   would be the same on every row, and never let one stand in for text except in a control
+   with a tooltip and an accessible name.
 8. **Accessibility beats pixel-matching.** Where a Radix step misses WCAG AA we take the
    nearest step that passes and say so in `tokens.json` (field borders and focus rings
    use step 9, and a few step-11 text colours lean toward 12). `build_tokens.py` fails
@@ -104,6 +109,7 @@ The Gruvbox, Nord and Catppuccin themes set the same tokens from their own palet
 | Kbd / Code | `kbd`, `code` | |
 | Separator / Progress / Skeleton | `.sc-separator`, `.sc-progress`, `.sc-skeleton` | `.files-bar`, `.skeleton` |
 | Popover / Dialog | `.sc-popover`, `.sc-dialog` | `#toast`, `.change-panel` |
+| Tooltip | `.sc-tooltip`, for icon-only controls (`js/sidebar.js` shows it in the sidebar) | |
 
 `design/preview.html` shows every component, variant, size and token in every theme and
 density. Serve the repo (`python3 -m http.server -d . 8000`) and open `/design/preview.html`.

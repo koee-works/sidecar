@@ -28,6 +28,15 @@ pub enum Density {
     Comfy,
 }
 
+/// The dashboard's left column: icons with names, or icons only.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Sidebar {
+    #[default]
+    Expanded,
+    Collapsed,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Prefs {
     /// A theme id from themes.json, e.g. `sidecar` or `gruvbox`.
@@ -36,6 +45,9 @@ pub struct Prefs {
     /// Missing in files saved before density existed.
     #[serde(default)]
     pub density: Density,
+    /// Missing in files saved before the sidebar could collapse.
+    #[serde(default)]
+    pub sidebar: Sidebar,
 }
 
 impl Default for Prefs {
@@ -44,6 +56,7 @@ impl Default for Prefs {
             palette: "sidecar".into(),
             mode: Mode::System,
             density: Density::Standard,
+            sidebar: Sidebar::Expanded,
         }
     }
 }
@@ -112,6 +125,7 @@ mod tests {
             palette: "nord".into(),
             mode: Mode::Dark,
             density: Density::Comfy,
+            sidebar: Sidebar::Collapsed,
         };
         store.set(&p).unwrap();
         assert_eq!(store.get(), p);
@@ -121,5 +135,14 @@ mod tests {
         )
         .unwrap();
         assert_eq!(store.get(), Prefs::default());
+        // Saved by a version that didn't know about density or the sidebar yet.
+        std::fs::write(
+            tmp.path().join("prefs.json"),
+            br#"{"palette":"nord","mode":"dark"}"#,
+        )
+        .unwrap();
+        let old = store.get();
+        assert_eq!(old.palette, "nord");
+        assert_eq!(old.sidebar, Sidebar::Expanded);
     }
 }

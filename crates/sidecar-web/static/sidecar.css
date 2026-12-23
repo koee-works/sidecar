@@ -298,8 +298,9 @@ input.sc-switch:focus-visible { outline: var(--sc-focus-width) solid var(--sc-co
 .sc-dl, dl.facts { display: grid; grid-template-columns: max-content 1fr; gap: var(--sc-space-2) var(--sc-space-4); margin: 0;
   font-size: var(--sc-type-body-size); line-height: var(--sc-type-body-leading); letter-spacing: var(--sc-type-body-tracking); }
 .sc-dl { margin-bottom: var(--sc-space-3); }
-.sc-dl > dt, dl.facts dt { color: var(--sc-color-text-muted); }
+.sc-dl > dt, dl.facts dt { color: var(--sc-color-text-muted); display: flex; align-items: center; gap: var(--sc-space-2); align-self: start; }
 .sc-dl > dd, dl.facts dd { margin: 0; overflow-wrap: anywhere; }
+.sc-dl > dd > .sc-icon, dl.facts dd > .sc-icon { margin-right: var(--sc-space-1); }
 
 /* Status: a coloured dot plus a word. Colour is never the only signal. */
 .sc-status { display: inline-flex; align-items: center; gap: var(--sc-space-2);
@@ -383,6 +384,12 @@ kbd, .sc-kbd {
 .sc-dialog { background: var(--sc-color-surface-raised); color: var(--sc-color-text); border: var(--sc-border-width-thin) solid var(--sc-color-border);
   border-radius: var(--sc-radius-5); box-shadow: var(--sc-shadow-6); padding: var(--sc-space-5); max-width: min(28rem, calc(100% - 2rem)); }
 .sc-dialog::backdrop { background: var(--sc-color-scrim); }
+
+/* Tooltip (Radix Tooltip): high-contrast label for an icon-only control. */
+.sc-tooltip { position: fixed; z-index: var(--sc-z-toast); pointer-events: none; margin: 0 var(--sc-space-1);
+  padding: var(--sc-space-1) var(--sc-space-2); border-radius: var(--sc-radius-2);
+  background: var(--sc-color-text); color: var(--sc-color-surface); white-space: nowrap;
+  font-size: var(--sc-font-size-1); line-height: var(--sc-font-line-height-1); letter-spacing: var(--sc-font-letter-spacing-1); }
 
 /* Text helpers. */
 .sc-muted { color: var(--sc-color-text-muted); }

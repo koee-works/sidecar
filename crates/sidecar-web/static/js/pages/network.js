@@ -1,10 +1,13 @@
 // Network page: uplinks, Wi-Fi, VPN, kill switch and confirm-or-roll-back changes.
 
-import { $, api, ApiError, errorBox, h, icon, skeleton, toast } from "../core.js";
-import { countrySelect, fold, KIND, sections, subgrid, TS_STATE } from "../ui.js";
+import { $, api, ApiError, errorBox, h, icon, relabel, skeleton, toast } from "../core.js";
+import { countrySelect, fact, fold, KIND, KIND_ICON, sections, subgrid, TS_STATE } from "../ui.js";
 
 const SECURITY = { open: "Open", owe: "Enhanced open", wep: "WEP", wpa: "WPA", wpa2: "WPA2", wpa3: "WPA3", enterprise: "Enterprise" };
 const UPLINK = { ethernet: "Ethernet", known_wifi: "Wi-Fi", host_shared: "Shared by this computer", phone_hotspot: "Phone hotspot" };
+const UPLINK_ICON = { ethernet: "cable", known_wifi: "wifi", host_shared: "laptop", phone_hotspot: "smartphone" };
+const OS_ICON = { linux: "server", windows: "monitor", macos: "laptop", ios: "smartphone", android: "smartphone" };
+const strengthIcon = (percent) => (percent >= 70 ? "wifi" : percent >= 45 ? "wifi-high" : percent >= 20 ? "wifi-low" : "wifi-zero");
 const HOST = { windows_ics: "Windows", mac_internet_sharing: "Mac", linux_shared: "Linux", unknown: "this computer" };
 function band(mhz) { return mhz >= 5925 ? "6 GHz" : mhz >= 4900 ? "5 GHz" : mhz ? "2.4 GHz" : ""; }
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -67,7 +70,7 @@ async function runChange(start, { onStatus } = {}) {
 function changePanel(p) {
   const msg = h("div", { class: "change-msg" }, `${p.description}…`);
   const count = h("div", { class: "change-count muted" });
-  const undo = h("button", { type: "button", class: "ghost small" }, "Undo");
+  const undo = h("button", { type: "button", class: "ghost small" }, icon("undo-2"), "Undo");
   const el = h("div", { class: "change-panel", role: "status", "aria-live": "polite" },
     h("div", {}, msg, count), undo);
   document.body.append(el);
@@ -97,11 +100,11 @@ export function renderNetwork(main) {
     h("div", { class: "card-head" }, h("h2", { id: "v-title" }, icon("shield-check"), "VPN profiles")), vpnBox);
 
   main.append(h("div", { class: "page" },
-    h("div", { class: "page-head" }, h("div", {}, h("h1", {}, "Network"),
+    h("div", { class: "page-head" }, h("div", {}, h("h1", {}, icon("network", "sc-icon--md"), "Network"),
       h("p", { class: "muted" }, "How the Sidecar reaches the internet and your home network."))),
     sections(
       h("section", { class: "card", "aria-labelledby": "c-title" },
-        h("div", { class: "card-head" }, h("h2", { id: "c-title" }, icon("network"), "Connections"), reconnectBtn), conns),
+        h("div", { class: "card-head" }, h("h2", { id: "c-title" }, icon("arrow-right-left"), "Connections"), reconnectBtn), conns),
       h("section", { class: "card", "aria-labelledby": "t-title" },
         h("div", { class: "card-head" }, h("h2", { id: "t-title" }, icon("house"), "Tailscale"), tsBtn), ts),
       h("section", { class: "card", "aria-labelledby": "w-title" },
@@ -140,15 +143,15 @@ export function renderNetwork(main) {
     if (p.sign_in) {
       const mins = Math.max(1, Math.ceil(p.sign_in.expires_in_secs / 60));
       return h("div", { class: "banner portal-banner", role: "status" },
-        h("p", {}, h("strong", {}, "Sign-in page open. "),
+        h("p", {}, icon("log-in"), h("strong", {}, "Sign-in page open. "),
           `Finish signing in to ${p.network || "the network"} in the other tab. The Sidecar notices within a few seconds. The page closes in ${mins} min.`),
         vpnNote, fallback,
         h("span", { class: "row" },
           h("button", { type: "button", class: "small", onclick: open }, icon("external-link"), "Open sign-in page again"),
-          h("button", { type: "button", class: "ghost small", onclick: stop }, "Stop")));
+          h("button", { type: "button", class: "ghost small", onclick: stop }, icon("x"), "Stop")));
     }
     return h("div", { class: "banner portal-banner", role: "status" },
-      h("p", {}, h("strong", {}, `${name} wants you to sign in. `),
+      h("p", {}, icon("log-in"), h("strong", {}, `${name} wants you to sign in. `),
         "Hotels and cafes often ask you to accept terms or enter a room number first. The Sidecar won't use this network until then."),
       h("p", { class: "hint" }, "Opens the network's page in a new tab, loaded by the Sidecar over its own connection. This computer's connection isn't used."),
       vpnNote,
@@ -161,17 +164,17 @@ export function renderNetwork(main) {
       const n = await api("GET", "/api/network");
       const parts = [];
       if (n.pending_change) {
-        parts.push(h("p", { class: "banner" },
+        parts.push(h("p", { class: "banner" }, icon("timer"),
           `${n.pending_change.description} is waiting for confirmation. It undoes itself in ${n.pending_change.rollback_in_secs} s.`,
           h("span", { class: "row" }, h("button", { type: "button", class: "ghost small", onclick: async () => {
             try { await api("POST", "/api/net/rollback", { id: n.pending_change.id }); toast("Undone."); } catch (e) { toast(e.message); }
             refreshAll();
-          } }, "Undo now"))));
+          } }, icon("undo-2"), "Undo now"))));
       }
       const ks = n.kill_switch;
       if (ks && ks.blocking) {
         parts.push(h("div", { class: "banner bad-banner", role: "alert" },
-          h("strong", {}, "No internet: the kill switch is on."),
+          icon("shield-off"), h("strong", {}, "No internet: the kill switch is on."),
           ` ${(ks.armed_for || []).join(", ") || "A full-tunnel VPN"} dropped, so the Sidecar blocks all internet traffic instead of sending it unprotected. It comes back when the VPN reconnects. This computer's own internet isn't affected.`,
           h("span", { class: "row" }, (ks.armed_for || []).map((name) =>
             h("button", { type: "button", class: "ghost small", onclick: async (ev) => {
@@ -182,7 +185,7 @@ export function renderNetwork(main) {
             } }, `Turn off ${name}`)))));
       }
       if (n.setup_needed) {
-        parts.push(h("p", { class: "warn" }, "No internet yet. Join a Wi-Fi network below, plug in Ethernet, or turn on internet sharing on this computer."));
+        parts.push(h("p", { class: "warn" }, icon("wifi-off"), " No internet yet. Join a Wi-Fi network below, plug in Ethernet, or turn on internet sharing on this computer."));
       }
       if (n.portal) {
         parts.push(portalBanner(n.portal, ks));
@@ -199,9 +202,9 @@ export function renderNetwork(main) {
 
       if (n.usb) parts.push(usbLine(n.usb));
 
-      const ways = Array.isArray(n.uplinks) && n.uplinks.length ? [h("h3", {}, "Ways to the internet"),
+      const ways = Array.isArray(n.uplinks) && n.uplinks.length ? [h("h3", {}, icon("route"), "Ways to the internet"),
         h("ul", { class: "list" }, n.uplinks.map((u) => {
-          const name = h("span", { class: "name" }, UPLINK[u.kind] || u.kind, u.name ? h("span", { class: "meta" }, `  ${u.name}`) : null);
+          const name = h("span", { class: "name" }, icon(UPLINK_ICON[u.kind] || "globe"), UPLINK[u.kind] || u.kind, u.name ? h("span", { class: "meta" }, `  ${u.name}`) : null);
           if (u.active) name.append(h("span", { class: "tag ok" }, "In use"));
           const state = !u.healthy ? ["No internet", "warn"] : u.connectivity === "portal" ? ["Sign-in page", "warn"] : ["Working", "ok"];
           return h("li", {}, name, h("span", { class: `meta ${state[1]}` }, state[0]));
@@ -209,10 +212,10 @@ export function renderNetwork(main) {
       const safety = n.settings ? settingsToggles(n.settings, ks) : null;
       if (ways || safety) parts.push(subgrid(ways, safety));
 
-      parts.push(fold("net-interfaces", `Interfaces · ${n.interfaces.length}`,
+      parts.push(fold("net-interfaces", "network", `Interfaces · ${n.interfaces.length}`,
         n.interfaces.length ? h("ul", { class: "list" }, n.interfaces.map((i) => {
           const up = i.state === "connected";
-          const name = h("span", { class: "name" }, KIND[i.kind] || i.kind, h("span", { class: "meta" }, `  ${i.name}`));
+          const name = h("span", { class: "name" }, icon(KIND_ICON[i.kind] || "network"), KIND[i.kind] || i.kind, h("span", { class: "meta" }, `  ${i.name}`));
           if (i.name === n.primary) name.append(h("span", { class: "tag ok" }, "Internet"));
           const detail = up ? [i.connection, i.ipv4[0]].filter(Boolean).join(" · ") : i.state;
           return h("li", {}, name, h("span", { class: `meta ${up ? "" : "muted"}` }, detail));
@@ -225,7 +228,7 @@ export function renderNetwork(main) {
 
   // ---- access and safety settings (each change is confirmed or rolled back)
   function settingsToggles(st, ks) {
-    const toggle = (key, id, label, hint, checked) => {
+    const toggle = (key, id, ic, label, hint, checked) => {
       const box = h("input", { type: "checkbox", role: "switch", class: "sc-switch", id, checked: checked ? true : null });
       box.addEventListener("change", async () => {
         const want = box.checked;
@@ -236,18 +239,18 @@ export function renderNetwork(main) {
         refreshAll();
       });
       return h("div", { class: "toggle" },
-        h("label", { class: "inline", for: id }, box, h("span", {}, label, h("span", { class: "hint" }, hint))));
+        h("label", { class: "inline", for: id }, box, h("span", {}, icon(ic), label, h("span", { class: "hint" }, hint))));
     };
     const armed = ks && Array.isArray(ks.armed_for) && ks.armed_for.length && !ks.blocking
       ? ` Watching ${ks.armed_for.join(", ")} now.` : "";
     return [
-      h("h3", {}, "Access and safety"),
-      toggle("dashboard_on_networks", "set-dash", "Also open the dashboard on Wi-Fi and other networks",
+      h("h3", {}, icon("shield-check"), "Access and safety"),
+      toggle("dashboard_on_networks", "set-dash", "layout-dashboard", "Also open the dashboard on Wi-Fi and other networks",
         st.dashboard_on_networks
           ? "On: anyone on the same network can reach your sign-in page. Turn off on public Wi-Fi."
           : "Off: only this computer (over USB) and your Tailscale devices can reach it.",
         st.dashboard_on_networks),
-      toggle("kill_switch", "set-ks", "Block internet if a full-tunnel VPN drops",
+      toggle("kill_switch", "set-ks", "shield-alert", "Block internet if a full-tunnel VPN drops",
         "The Sidecar goes offline rather than send traffic outside the VPN. This computer isn't affected." + armed,
         st.kill_switch),
     ];
@@ -260,9 +263,8 @@ export function renderNetwork(main) {
     else if (m.mode === "client") text = `Using internet shared by ${HOST[m.host] || "this computer"} (${m.lease})`;
     else { text = "USB link is down"; cls = "warn"; }
     return h("dl", { class: "facts" },
-      h("dt", {}, "USB link"), h("dd", { class: cls }, text),
-      usb.dashboard_address ? h("dt", {}, "Dashboard") : null,
-      usb.dashboard_address ? h("dd", {}, usb.dashboard_address) : null);
+      fact("usb", "USB link", text, cls),
+      usb.dashboard_address ? fact("layout-dashboard", "Dashboard", usb.dashboard_address) : null);
   }
 
   // ---- VPN profiles (only shown when the helper reports them)
@@ -270,11 +272,11 @@ export function renderNetwork(main) {
     vpnCard.hidden = false;
     const rows = list.map((v) => {
       const kindLabel = { wireguard: "WireGuard", openvpn: "OpenVPN", netbird: "NetBird", tailscale: "Tailscale", zerotier: "ZeroTier" }[v.kind] || v.kind;
-      const name = h("span", { class: "name" }, v.name, h("span", { class: "meta" }, `  ${kindLabel}`));
+      const name = h("span", { class: "name" }, icon(v.active ? "shield-check" : "shield"), v.name, h("span", { class: "meta" }, `  ${kindLabel}`));
       if (v.detail) name.append(h("div", { class: "meta detail" }, v.detail));
       if (v.active) name.append(h("span", { class: "tag ok" }, v.full_tunnel ? "On · all traffic" : "On"));
       const toggle = h("button", { type: "button", class: "ghost small" },
-        v.kind === "zerotier" ? "Leave" : v.active ? "Turn off" : "Turn on");
+        icon(v.kind === "zerotier" ? "log-out" : "power"), v.kind === "zerotier" ? "Leave" : v.active ? "Turn off" : "Turn on");
       toggle.addEventListener("click", async () => {
         toggle.disabled = true;
         try {
@@ -285,16 +287,16 @@ export function renderNetwork(main) {
       });
       const actions = h("span", { class: "row" }, toggle);
       if (v.kind === "netbird" && !v.active) {
-        const setup = h("button", { type: "button", class: "ghost small" }, "Sign in");
+        const setup = h("button", { type: "button", class: "ghost small" }, icon("log-in"), "Sign in");
         setup.addEventListener("click", () => netbirdSignIn(setup));
         actions.prepend(setup);
       }
       if (v.kind === "wireguard" || v.kind === "openvpn") {
-        const del = h("button", { type: "button", class: "danger small" }, "Remove");
+        const del = h("button", { type: "button", class: "danger small" }, icon("trash-2"), "Remove");
         del.addEventListener("click", async () => {
           if (del.dataset.armed !== "1") {
-            del.dataset.armed = "1"; del.textContent = `Remove “${v.name}”?`;
-            setTimeout(() => { del.dataset.armed = ""; del.textContent = "Remove"; }, 4000);
+            del.dataset.armed = "1"; relabel(del, "trash-2", `Remove “${v.name}”?`);
+            setTimeout(() => { del.dataset.armed = ""; relabel(del, "trash-2", "Remove"); }, 4000);
             return;
           }
           try { await api("DELETE", `/api/net/vpn/${encodeURIComponent(v.name)}`); toast(`Removed ${v.name}.`); }
@@ -311,11 +313,11 @@ export function renderNetwork(main) {
   }
 
   function zerotierForm() {
-    const details = fold("zerotier-join", "Join a ZeroTier network");
+    const details = fold("zerotier-join", "waypoints", "Join a ZeroTier network");
     const id = h("input", { type: "text", id: "zt-id", maxlength: "16", autocomplete: "off", spellcheck: "false", class: "mono" });
     const allowDefault = h("input", { type: "checkbox", id: "zt-default" });
     const err = h("div", { class: "error-text", role: "alert" });
-    const go = h("button", { type: "submit", class: "small" }, "Join");
+    const go = h("button", { type: "submit", class: "small" }, icon("plug"), "Join");
     details.append(h("form", { onsubmit: async (ev) => {
       ev.preventDefault();
       err.textContent = "";
@@ -341,7 +343,7 @@ export function renderNetwork(main) {
     const box = h("div", { class: "join" });
     const key = h("input", { type: "password", id: "nb-key", autocomplete: "off" });
     const err = h("div", { class: "error-text", role: "alert" });
-    const go = h("button", { type: "submit", class: "small" }, "Connect NetBird");
+    const go = h("button", { type: "submit", class: "small" }, icon("plug"), "Connect NetBird");
     box.append(h("form", { onsubmit: async (ev) => {
       ev.preventDefault();
       err.textContent = ""; go.disabled = true;
@@ -367,7 +369,7 @@ export function renderNetwork(main) {
   }
 
   function importForm() {
-    const details = fold("vpn-add", "Add a VPN profile");
+    const details = fold("vpn-add", "plus", "Add a VPN profile");
     const kind = h("select", { id: "vpn-kind" },
       h("option", { value: "wireguard" }, "WireGuard (.conf)"),
       h("option", { value: "openvpn" }, "OpenVPN (.ovpn)"));
@@ -381,7 +383,7 @@ export function renderNetwork(main) {
         h("div", { class: "hint" }, "From your VPN provider, often different from your account password.")));
     kind.addEventListener("change", () => { creds.hidden = kind.value !== "openvpn"; });
     const err = h("div", { class: "error-text", role: "alert" });
-    const save = h("button", { type: "submit", class: "small" }, "Add profile");
+    const save = h("button", { type: "submit", class: "small" }, icon("plus"), "Add profile");
     details.append(h("form", { onsubmit: async (ev) => {
       ev.preventDefault();
       err.textContent = "";
@@ -427,7 +429,7 @@ export function renderNetwork(main) {
       }
       const { networks } = await api("GET", `/api/wifi${rescan ? "?rescan=true" : ""}`);
       openJoin = null;
-      const country = fold("wifi-country", "Wi-Fi country", countryForm(radio, "Save country"));
+      const country = fold("wifi-country", "map-pin", "Wi-Fi country", countryForm(radio, "Save country"));
       if (!networks.length) { wifi.replaceChildren(h("p", { class: "empty" }, "No networks in range. Try scanning again."), country); return; }
       wifi.replaceChildren(h("ul", { class: "list" }, networks.map((n) => wifiRow(n))), country);
     } catch (e) {
@@ -442,7 +444,7 @@ export function renderNetwork(main) {
   function countryForm(radio, label) {
     const select = countrySelect("wifi-country", radio.countries, radio.country);
     const err = h("div", { class: "error-text", role: "alert" });
-    const save = h("button", { type: "submit", class: "small" }, label);
+    const save = h("button", { type: "submit", class: "small" }, icon("check"), label);
     return h("form", { onsubmit: async (ev) => {
       ev.preventDefault();
       err.textContent = "";
@@ -460,12 +462,12 @@ export function renderNetwork(main) {
   }
 
   function wifiRow(n) {
-    const name = h("span", { class: "name" }, n.ssid);
+    const name = h("span", { class: "name" }, icon(strengthIcon(n.strength)), n.ssid);
     if (n.in_use) name.append(h("span", { class: "tag ok" }, "Connected"));
-    const meta = h("span", { class: "meta" }, `${SECURITY[n.security] || n.security} · ${band(n.frequency_mhz)} · ${n.strength}%`);
+    const meta = h("span", { class: "meta" }, icon(n.security === "open" || n.security === "owe" ? "lock-open" : "lock"), `${SECURITY[n.security] || n.security} · ${band(n.frequency_mhz)} · ${n.strength}%`);
     const li = h("li", { class: "has-join" }, name, h("span", { class: "row" }, meta));
     if (!n.in_use && n.security !== "enterprise") {
-      const joinBtn = h("button", { type: "button", class: "ghost small", "aria-expanded": "false" }, "Join");
+      const joinBtn = h("button", { type: "button", class: "ghost small", "aria-expanded": "false" }, icon("plug"), "Join");
       joinBtn.addEventListener("click", () => toggleJoin(li, n, joinBtn));
       li.lastChild.append(joinBtn);
     }
@@ -515,23 +517,23 @@ export function renderNetwork(main) {
     try {
       const s = await api("GET", "/api/tailscale");
       const [label, cls] = TS_STATE[s.backend_state] || [s.backend_state || "Unknown", "warn"];
-      const parts = [h("p", { class: cls }, label)];
+      const parts = [h("p", { class: cls }, icon({ ok: "circle-check", warn: "triangle-alert" }[cls] || "circle-x"), ` ${label}`)];
       // A sign-in link from the status, or from the last "connect" or server switch.
       const authUrl = s.auth_url || (s.backend_state === "NeedsLogin" ? lastAuthUrl : null);
       if (authUrl && /^https:\/\//.test(authUrl)) {
         parts.push(h("p", {}, h("a", { href: authUrl, target: "_blank", rel: "noopener noreferrer" }, "Sign in to finish connecting")));
       }
       const dl = h("dl", { class: "facts" });
-      if (s.tailnet) dl.append(h("dt", {}, "Tailnet"), h("dd", {}, s.tailnet));
+      if (s.tailnet) dl.append(...fact("waypoints", "Tailnet", s.tailnet));
       if (s.this_device) {
-        dl.append(h("dt", {}, "This device"), h("dd", {}, s.this_device.dns_name || s.this_device.hostname));
-        if (s.this_device.ips.length) dl.append(h("dt", {}, "Address"), h("dd", {}, s.this_device.ips[0]));
+        dl.append(...fact("cpu", "This device", s.this_device.dns_name || s.this_device.hostname));
+        if (s.this_device.ips.length) dl.append(...fact("hash", "Address", s.this_device.ips[0]));
       }
       if (dl.childElementCount) parts.push(dl);
       parts.push(tailscaleActions(s));
-      const devices = s.peers.length ? [h("h3", {}, `Devices · ${s.peers.filter((p) => p.online).length} online`),
+      const devices = s.peers.length ? [h("h3", {}, icon("monitor-smartphone"), `Devices · ${s.peers.filter((p) => p.online).length} online`),
         h("ul", { class: "list" }, s.peers.map((p) => h("li", {},
-          h("span", { class: "name" }, p.hostname),
+          h("span", { class: "name" }, icon(OS_ICON[p.os.toLowerCase()] || "monitor-smartphone"), p.hostname),
           h("span", { class: `meta ${p.online ? "ok" : ""}` }, `${p.os} · ${p.ips[0] || ""} · ${p.online ? "online" : "offline"}`))))] : null;
       ts.replaceChildren(devices ? subgrid(parts, devices) : h("div", {}, parts));
     } catch (e) {
@@ -541,7 +543,7 @@ export function renderNetwork(main) {
 
   function tailscaleActions(s) {
     const running = s.backend_state === "Running";
-    const btn = h("button", { type: "button", class: "ghost small" }, running ? "Disconnect" : "Connect");
+    const btn = h("button", { type: "button", class: "ghost small" }, icon(running ? "unplug" : "plug"), running ? "Disconnect" : "Connect");
     btn.addEventListener("click", async () => {
       btn.disabled = true;
       try {
@@ -564,19 +566,19 @@ export function renderNetwork(main) {
 
   // Tailscale's client can sign in to a self-hosted Headscale server instead.
   function headscaleForm() {
-    const details = fold("ts-headscale", "Use your own server (Headscale)");
+    const details = fold("ts-headscale", "server", "Use your own server (Headscale)");
     const server = h("input", { type: "text", id: "hs-url", placeholder: "https://headscale.example.com", autocomplete: "off", spellcheck: "false" });
     const key = h("input", { type: "password", id: "hs-key", autocomplete: "off" });
     const err = h("div", { class: "error-text", role: "alert" });
-    const go = h("button", { type: "submit", class: "small" }, "Switch server");
-    const back = h("button", { type: "button", class: "ghost small" }, "Back to Tailscale's servers");
+    const go = h("button", { type: "submit", class: "small" }, icon("arrow-right-left"), "Switch server");
+    const back = h("button", { type: "button", class: "ghost small" }, icon("arrow-left"), "Back to Tailscale's servers");
     async function switchTo(loginServer, authKey, button) {
       // Switching signs out of the current server; ask once by arming the button.
       if (button.dataset.armed !== "1") {
         button.dataset.armed = "1";
-        const label = button.textContent;
-        button.textContent = "This signs out of the current server. Click again";
-        setTimeout(() => { button.dataset.armed = ""; button.textContent = label; }, 5000);
+        const label = [...button.childNodes];
+        relabel(button, "triangle-alert", "This signs out of the current server. Click again");
+        setTimeout(() => { button.dataset.armed = ""; button.replaceChildren(...label); }, 5000);
         return;
       }
       button.dataset.armed = "";

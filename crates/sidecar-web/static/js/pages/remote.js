@@ -12,7 +12,7 @@ import { openSession } from "../remote/session.js";
 const KINDS = { ssh: "SSH", rdp: "Remote desktop (RDP)", vnc: "Screen sharing (VNC)" };
 const SHORT = { ssh: "SSH", rdp: "RDP", vnc: "VNC" };
 const PORTS = { ssh: 22, rdp: 3389, vnc: 5900 };
-const KIND_ICON = { ssh: "square-terminal", rdp: "monitor", vnc: "monitor" };
+const KIND_ICON = { ssh: "square-terminal", rdp: "monitor", vnc: "screen-share" };
 const AUTH = { key: "SSH key", password: "Saved password", ask: "Ask each time", none: "No password" };
 
 export function renderRemote(main) {
@@ -77,7 +77,7 @@ function remoteApp(page) {
   const quick = h("form", { class: "remote-quick", onsubmit: (e) => { e.preventDefault(); quickConnect(); } }, qKind, qTarget, qBtn);
 
   const listView = h("div", { class: "page-inner" },
-    h("div", { class: "page-head" }, h("div", {}, h("h1", {}, "Remote"),
+    h("div", { class: "page-head" }, h("div", {}, h("h1", {}, icon("monitor", "sc-icon--md"), "Remote"),
       h("p", { class: "muted" }, "Reach your own computers and servers over SSH or remote desktop. Nothing is installed on this computer."))),
     notice,
     sections(
@@ -132,7 +132,7 @@ function remoteApp(page) {
             h("div", { class: "name" }, c.name, h("span", { class: "tag" }, SHORT[c.kind])),
             h("div", { class: "meta" }, where, ` · ${AUTH[c.auth]}`, c.last_used ? ` · used ${timeAgo(c.last_used)}` : ""))),
         h("div", { class: "row" },
-          h("button", { type: "button", class: "small", onclick: () => connect(c) }, "Connect"),
+          h("button", { type: "button", class: "small", onclick: () => connect(c) }, icon("plug"), "Connect"),
           h("button", { type: "button", class: "ghost small", "aria-label": `Edit ${c.name}`, onclick: () => edit(c) }, icon("pencil")),
           del));
     })));
@@ -140,7 +140,7 @@ function remoteApp(page) {
 
   function drawKeys() {
     const keys = data.keys;
-    const importFold = fold("remote-import", "Import a key you already have", importForm());
+    const importFold = fold("remote-import", "upload", "Import a key you already have", importForm());
     if (!keys.length) {
       keysBox.replaceChildren(
         h("p", { class: "empty" }, "No keys yet. A key lets the Sidecar sign in to servers without a password. Make one, then add its public line to ~/.ssh/authorized_keys on each server."),
@@ -251,7 +251,7 @@ function remoteApp(page) {
       } catch (ex) { err.textContent = ex.message; }
       finally { save.disabled = false; }
     } },
-      h("h3", {}, isNew ? "New connection" : `Edit ${c.name}`),
+      h("h3", {}, icon(isNew ? "plus" : "pencil"), isNew ? "New connection" : `Edit ${c.name}`),
       subgrid(
         h("div", {}, field("Type", f.kind), field("Computer", f.host), field("Port", f.port, "Leave empty for the usual one."), field("Name", f.name)),
         h("div", {}, field("User name", f.username), rows.domain, field("Sign in with", f.auth), rows.key, rows.password, rows.security, rows.cert)),
@@ -361,15 +361,15 @@ function helpCard() {
   const li = (strong, ...rest) => h("li", {}, h("strong", {}, strong), " ", ...rest);
   return h("section", { class: "card", "aria-labelledby": "rhelp-title" },
     h("div", { class: "card-head" }, h("h2", { id: "rhelp-title" }, icon("info"), "Help")),
-    fold("remote-help-home", "Reaching computers at home",
+    fold("remote-help-home", "house", "Reaching computers at home",
       h("p", { class: "remote-help-text" }, "Connect the Sidecar's VPN (Network > Tailscale or another VPN), then use the computer's VPN name or address, like ",
         h("code", {}, "nas"), " or ", h("code", {}, "100.101.102.103"), ". On the same Wi-Fi as the computer, its local name or address works too.")),
-    fold("remote-help-setup", "Turning on remote access",
+    fold("remote-help-setup", "power", "Turning on remote access",
       h("ul", { class: "remote-help-list" },
         li("Windows:", "Settings > System > Remote Desktop (Pro, Enterprise and Education editions). Sign in with your Windows account name and password."),
         li("Mac:", "System Settings > General > Sharing > Screen Sharing, then choose Screen sharing (VNC) here and sign in with your Mac account. Turn on Remote Login for SSH."),
         li("Linux:", "SSH needs openssh-server. For a desktop, install xrdp (RDP) or a VNC server such as wayvnc or x11vnc."))),
-    fold("remote-help-keys", "Keyboard, clipboard and full screen",
+    fold("remote-help-keys", "keyboard", "Keyboard, clipboard and full screen",
       h("ul", { class: "remote-help-list" },
         li("Keys:", "Click into the session first. Full screen lets the session have shortcuts like Alt+Tab in Chrome and Edge. Use the Ctrl+Alt+Del button for that one."),
         li("Clipboard:", "Send clipboard types this computer's clipboard into the session. Text copied in a desktop session comes back to this computer's clipboard when the browser allows it."),

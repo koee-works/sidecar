@@ -2,7 +2,7 @@
 
 import { addons, hideFrames, isInstalled, showFrame } from "../addons.js";
 import { $, api, errorBox, h, icon, skeleton, toast } from "../core.js";
-import { sections } from "../ui.js";
+import { fact } from "../ui.js";
 import { vault, vaultGate } from "../vault.js";
 
 const STATE = {
@@ -36,13 +36,13 @@ async function change(button, fn) {
 
 function facts(a) {
   return h("dl", { class: "facts" },
-    h("dt", {}, "Network"), h("dd", {}, NETWORK[a.network]),
-    h("dt", {}, "Your data"), h("dd", {}, "Encrypted with your vault. It sees only what you put in ",
-      a.folders.length ? a.folders.map((f, i) => [i ? ", " : "", isInstalled(a) ? h("a", { href: filesLink(a, f) }, `its ${f} folder`) : `its ${f} folder`]).flat() : "it", "."),
-    h("dt", {}, "Memory"), h("dd", {}, `Up to ${a.memory_mb} MB${addons.memoryLimits ? "" : " (not enforced on this Sidecar)"}`),
-    a.state === "available" ? [h("dt", {}, "Download"), h("dd", {}, `${a.download_mb} MB, needs internet once`)] : null,
-    h("dt", {}, "Version"), h("dd", {}, a.version, a.website ? [" · ", h("a", { href: a.website, target: "_blank", rel: "noopener noreferrer" }, "Website")] : null),
-    a.from_file ? [h("dt", {}, "Program"), h("dd", {}, h("code", { title: a.image }, a.image.split("@")[0]))] : null);
+    fact("globe", "Network", NETWORK[a.network]),
+    fact("lock", "Your data", ["Encrypted with your vault. It sees only what you put in ",
+      a.folders.length ? a.folders.map((f, i) => [i ? ", " : "", isInstalled(a) ? h("a", { href: filesLink(a, f) }, `its ${f} folder`) : `its ${f} folder`]).flat() : "it", "."]),
+    fact("memory-stick", "Memory", `Up to ${a.memory_mb} MB${addons.memoryLimits ? "" : " (not enforced on this Sidecar)"}`),
+    a.state === "available" ? fact("download", "Download", `${a.download_mb} MB, needs internet once`) : null,
+    fact("tag", "Version", [a.version, a.website ? [" · ", h("a", { href: a.website, target: "_blank", rel: "noopener noreferrer" }, "Website")] : null]),
+    a.from_file ? fact("package", "Program", h("code", { title: a.image }, a.image.split("@")[0])) : null);
 }
 
 function options(a) {
@@ -58,7 +58,7 @@ function options(a) {
   const keep = h("input", { type: "checkbox", role: "switch", class: "sc-switch", id, checked: a.keep_running,
     onchange: () => change(keep, () => api("PUT", `/api/addons/${a.id}/options`, { keep_running: keep.checked })) });
   return h("div", { class: "addon-options" }, fields,
-    h("div", { class: "field toggle" }, h("label", { class: "inline", for: id }, keep, "Keep running when the vault locks"),
+    h("div", { class: "field toggle" }, h("label", { class: "inline", for: id }, keep, icon("activity"), "Keep running when the vault locks"),
       h("div", { class: "hint" }, `Off: ${a.name} stops and its data closes with the vault, after ${vault.idleMinutes} minutes without use. On: it stays open until the Sidecar turns off, even unplugged on a battery.`)));
 }
 
@@ -77,7 +77,7 @@ function removal(a, redraw) {
       : `Remove ${a.name}? Its data can stay on the Sidecar, encrypted, for if you install it again. Erasing it also erases ${what}, for good.`),
     h("div", { class: "row" },
       removed ? null : h("button", { type: "button", class: "ghost", onclick: go(false, `${a.name} removed. Its data is still here.`) }, "Remove, keep data"),
-      h("button", { type: "button", class: "danger", onclick: go(true, `${a.name} and its data are gone.`) }, removed ? "Erase data" : "Remove and erase data"),
+      h("button", { type: "button", class: "danger", onclick: go(true, `${a.name} and its data are gone.`) }, icon("trash-2"), removed ? "Erase data" : "Remove and erase data"),
       h("button", { type: "button", class: "ghost", onclick: () => { removing.delete(a.id); redraw(); } }, "Cancel"))));
   return box;
 }
@@ -96,12 +96,12 @@ function card(a, redraw) {
     facts(a),
     inUse && !locked ? options(a) : null,
     removing.has(a.id) ? removal(a, redraw) : h("div", { class: "row addon-actions" },
-      a.state === "running" ? h("a", { class: "button", href: `#/addon/${a.id}` }, `Open ${a.name}`) : null,
+      a.state === "running" ? h("a", { class: "button", href: `#/addon/${a.id}` }, icon(a.icon), `Open ${a.name}`) : null,
       a.state === "available" || a.state === "failed" ? install() : null,
       a.state === "running" ? a.folders.map((f) => h("a", { class: "button ghost", href: filesLink(a, f) }, icon("folder"), addLabel(a, f))) : null,
-      inUse || a.has_kept_data ? h("button", { type: "button", class: "danger", disabled: locked, onclick: () => { removing.add(a.id); redraw(); } }, a.state === "available" ? "Erase its data…" : "Remove…")
+      inUse || a.has_kept_data ? h("button", { type: "button", class: "danger", disabled: locked, onclick: () => { removing.add(a.id); redraw(); } }, icon("trash-2"), a.state === "available" ? "Erase its data…" : "Remove…")
         // From a file, and neither installed nor with data: nothing to ask about.
-        : a.from_file && a.state === "available" ? h("button", { type: "button", class: "danger", disabled: locked, onclick: (ev) => change(ev.currentTarget, () => api("DELETE", `/api/addons/${a.id}`)) }, "Remove") : null));
+        : a.from_file && a.state === "available" ? h("button", { type: "button", class: "danger", disabled: locked, onclick: (ev) => change(ev.currentTarget, () => api("DELETE", `/api/addons/${a.id}`)) }, icon("trash-2"), "Remove") : null));
 }
 
 const MAX_FILE = 16 * 1024; // the server's limit too
@@ -169,7 +169,7 @@ export function renderAddons(main) {
   const pick = h("button", { type: "button", class: "ghost", onclick: () => input.click() }, icon("upload"), "Install from a file");
   const box = h("div", { class: "sections" }, h("section", { class: "card" }, skeleton(4)));
   main.append(h("div", { class: "page" },
-    h("div", { class: "page-head" }, h("div", {}, h("h1", {}, "Add-ons"),
+    h("div", { class: "page-head" }, h("div", {}, h("h1", {}, icon("blocks", "sc-icon--md"), "Add-ons"),
       h("p", { class: "muted" }, "Optional apps that run on your Sidecar, each shut off from your notes, files and passwords.")), pick, input),
     notes, fromFile, box));
 
@@ -201,7 +201,7 @@ export function renderAddon(main, id) {
     hideFrames();
     main.replaceChildren(h("div", { class: "page" }, h("div", { class: "gate" }, h("div", { class: "card", role: "status" }, content))));
   };
-  const back = () => h("a", { class: "button ghost", href: "#/addons" }, "Go to Add-ons");
+  const back = () => h("a", { class: "button ghost", href: "#/addons" }, icon("arrow-left"), "Go to Add-ons");
 
   async function draw() {
     if (closed || addons.available === null) return;

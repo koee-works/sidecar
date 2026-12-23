@@ -23,11 +23,11 @@ export function renderHome(main) {
   drawTiles();
   addons.listeners.add(drawTiles);
   main.append(h("div", { class: "page" },
-    h("div", { class: "page-head" }, h("div", {}, h("h1", {}, "Home"), h("p", { class: "muted" }, "Your Sidecar at a glance."))),
+    h("div", { class: "page-head" }, h("div", {}, h("h1", {}, icon("layout-dashboard", "sc-icon--md"), "Home"), h("p", { class: "muted" }, "Your Sidecar at a glance."))),
     asleep,
     updateNotice(),
     h("div", { class: "status-strip" }, internet.el, tailscale.el, vaultTile.el),
-    h("h3", {}, "Apps"),
+    h("h3", {}, icon("app-window"), "Apps"),
     tiles));
 
   api("GET", "/api/network").then((n) => {

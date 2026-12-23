@@ -187,10 +187,10 @@ function notesApp(root) {
     banner.replaceChildren(h("div", { class: "banner", role: "alert" },
       "This note was changed in another window since you opened it.",
       h("div", { class: "row" },
-        h("button", { type: "button", class: "small", onclick: () => { banner.replaceChildren(); load(latest); setMode(mode); } }, "Load their version"),
+        h("button", { type: "button", class: "small", onclick: () => { banner.replaceChildren(); load(latest); setMode(mode); } }, icon("download"), "Load their version"),
         h("button", { type: "button", class: "ghost small", onclick: () => {
           banner.replaceChildren(); current = latest; dirty = true; save();
-        } }, "Keep mine"))));
+        } }, icon("check"), "Keep mine"))));
   }
 
   function load(n) {

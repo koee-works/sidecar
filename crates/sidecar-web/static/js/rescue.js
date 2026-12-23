@@ -1,6 +1,7 @@
 // Phone rescue card (Settings): Bluetooth remote, rescue hotspot, phone internet.
 
-import { $, api, errorBox, h, icon, skeleton, toast } from "./core.js";
+import { fact } from "./ui.js";
+import { $, api, errorBox, h, icon, relabel, skeleton, toast } from "./core.js";
 
 /**
  * The Bluetooth remote page, published from this repository to GitHub Pages so a phone can
@@ -18,14 +19,14 @@ export function rescueCard() {
   let timer = null;
   let showPassword = false;
 
-  const toggle = (id, label, hint, checked, onchange) => {
+  const toggle = (id, ic, label, hint, checked, onchange) => {
     const box = h("input", { type: "checkbox", role: "switch", class: "sc-switch", id, checked: checked ? true : null });
     box.addEventListener("change", async () => {
       box.disabled = true;
       try { draw(await onchange(box.checked)); } catch (e) { box.checked = !box.checked; toast(e.message); }
       box.disabled = false;
     });
-    return h("div", { class: "toggle" }, h("label", { class: "inline", for: id }, box, h("span", {}, label, h("span", { class: "hint" }, hint))));
+    return h("div", { class: "toggle" }, h("label", { class: "inline", for: id }, box, h("span", {}, icon(ic), label, h("span", { class: "hint" }, hint))));
   };
   const busyButton = (label, ic, cls, fn) => {
     const b = h("button", { type: "button", class: cls, onclick: async () => {
@@ -39,7 +40,7 @@ export function rescueCard() {
 
   function bluetoothPart(bt) {
     if (!bt.available) {
-      return [h("h3", {}, icon("bluetooth"), " Bluetooth remote"),
+      return [h("h3", {}, icon("bluetooth"), "Bluetooth remote"),
         h("p", { class: "muted" }, "No Bluetooth adapter found. The Pi 4's built-in one appears once Bluetooth is running.")];
     }
     const phones = h("ul", { class: "list" });
@@ -55,7 +56,7 @@ export function rescueCard() {
       const forget = busyButton("Forget", "x", "danger small", async () => {
         draw(await api("POST", "/api/rescue/forget", { address: d.address })); toast(`${d.name || d.address} forgotten.`);
       });
-      phones.append(h("li", {}, h("div", { class: "name" }, icon("smartphone"), " ", d.name || d.address, " ", ...tags),
+      phones.append(h("li", {}, h("div", { class: "name" }, icon("smartphone"), d.name || d.address, " ", ...tags),
         h("div", { class: "row" }, share, forget)));
     }
     if (!bt.devices.length) phones.append(h("li", { class: "muted" }, "No phones paired yet."));
@@ -69,15 +70,15 @@ export function rescueCard() {
           : `On your Android phone, open the Sidecar remote in Chrome and tap Connect. ${bt.pairing_secs_left} seconds left.`),
         h("div", { class: "row" },
           h("a", { class: "button ghost", href: REMOTE_URL, target: "_blank", rel: "noopener" }, icon("external-link"), "Open the remote page"),
-          busyButton("Stop pairing", null, "ghost", async () => draw(await api("POST", "/api/rescue/pairing", { open: false })))));
+          busyButton("Stop pairing", "x", "ghost", async () => draw(await api("POST", "/api/rescue/pairing", { open: false })))));
     } else {
       pairing = h("div", { class: "row" },
         busyButton("Pair a phone", "bluetooth", "", async () => draw(await api("POST", "/api/rescue/pairing", { open: true }))),
         h("a", { class: "button ghost", href: REMOTE_URL, target: "_blank", rel: "noopener" }, icon("external-link"), "Remote page"));
     }
     return [
-      h("h3", {}, icon("bluetooth"), " Bluetooth remote"),
-      toggle("rescue-bt", "Let paired phones fix the network over Bluetooth",
+      h("h3", {}, icon("bluetooth"), "Bluetooth remote"),
+      toggle("rescue-bt", "smartphone", "Let paired phones fix the network over Bluetooth",
         "Refresh or undo network changes, join Wi-Fi, use the phone's internet, sleep, restart. Phones can't see your notes or files.",
         bt.enabled, (on) => api("PUT", "/api/rescue/settings", { bluetooth: on })),
       phones, pairing];
@@ -86,14 +87,14 @@ export function rescueCard() {
   function hotspotPart(hs) {
     const pw = h("code", {}, showPassword ? hs.password : "••••••••••••");
     return [
-      h("h3", {}, icon("radio-tower"), " Rescue hotspot"),
+      h("h3", {}, icon("radio-tower"), "Rescue hotspot"),
       h("p", { class: "muted" }, `A Wi-Fi network the Sidecar makes itself. Join it from any phone and open ${hs.url} for the same controls.`),
       h("dl", { class: "facts" },
-        h("dt", {}, "State"), h("dd", { class: hs.active ? "ok" : "" }, hs.active ? "On" : "Off"),
-        h("dt", {}, "Network"), h("dd", {}, hs.ssid),
-        h("dt", {}, "Password"), h("dd", {}, pw, " ",
-          h("button", { type: "button", class: "ghost small", onclick: () => { showPassword = !showPassword; pw.textContent = showPassword ? hs.password : "••••••••••••"; } }, showPassword ? "Hide" : "Show"))),
-      toggle("rescue-auto", "Start it by itself after 2 minutes without internet",
+        fact("activity", "State", hs.active ? "On" : "Off", hs.active ? "ok" : ""),
+        fact("wifi", "Network", hs.ssid),
+        fact("key-round", "Password", [pw, " ",
+          h("button", { type: "button", class: "ghost small", onclick: (ev) => { showPassword = !showPassword; pw.textContent = showPassword ? hs.password : "••••••••••••"; relabel(ev.currentTarget, showPassword ? "eye-off" : "eye", showPassword ? "Hide" : "Show"); } }, icon(showPassword ? "eye-off" : "eye"), showPassword ? "Hide" : "Show")])),
+      toggle("rescue-auto", "timer", "Start it by itself after 2 minutes without internet",
         "It stops again once internet is back, or after 10 minutes nobody uses it. While it's on, Wi-Fi can't be used for internet.",
         hs.auto_start, (on) => api("PUT", "/api/rescue/settings", { auto_hotspot: on })),
       hs.needs_country
