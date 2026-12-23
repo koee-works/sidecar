@@ -3,7 +3,7 @@
 import { $, h, icon, toast } from "./core.js";
 import { theme } from "./prefs.js";
 
-const NARROW = matchMedia("(max-width: 48rem)"); // there the sidebar is a row of icons on top
+const NARROW = matchMedia("(max-width: 48rem)"); // there the navigation is a bar of icons at the bottom
 
 const collapsed = () => theme.prefs.sidebar === "collapsed";
 
@@ -38,7 +38,7 @@ function tooltips(sidebar) {
     const r = el.getBoundingClientRect();
     if (NARROW.matches) {
       tip.style.left = `${Math.max(0, Math.min(r.left, innerWidth - tip.offsetWidth))}px`;
-      tip.style.top = `${r.bottom}px`;
+      tip.style.top = `${r.top - tip.offsetHeight}px`;
     } else {
       tip.style.left = `${sidebar.getBoundingClientRect().right}px`;
       tip.style.top = `${r.top + (r.height - tip.offsetHeight) / 2}px`;
