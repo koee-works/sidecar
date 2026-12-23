@@ -1,12 +1,18 @@
 # Files
 
-The Files page (`#/files`) is a simple two-pane file manager. Each pane shows one place, and
-**Copy to …** sends the selection to the folder open in the other pane.
+The Files page (`#/files`) is a three-column file manager. The left and right columns each show
+a place you pick, for browsing and selecting files and folders. The narrower middle column is
+always the transfer area. **Copy to …** sends the selection to the folder open in another column:
+straight across, into the transfer area, or from the transfer area to either side.
+
+Files that arrive in the transfer area from the `/host/` page or LocalSend show up by themselves.
+It holds files only, so folders are skipped when copied there. In a narrower window the transfer
+area moves below the two columns, and on a phone all three stack.
 
 | Place | What it is | Where it lives |
 | :-- | :-- | :-- |
 | **Sidecar** | The owner's own files: folders, upload, download, rename, move, delete | Encrypted in the vault, `/var/lib/sidecar/vault/files/` |
-| **Transfer area** | The plain drop box the `/host/` page and LocalSend use | `/var/lib/sidecar/transfer/` (not encrypted) |
+| **Transfer area** (middle column) | The plain drop box the `/host/` page and LocalSend use | `/var/lib/sidecar/transfer/` (not encrypted) |
 | **USB** | Drives plugged into the Pi's own USB ports: folders, upload, download, rename, delete | On the drive, not encrypted by Sidecar |
 | **Music** and other add-on folders | What you give an add-on to use, shown while it's installed. The add-on can read it, not change it | Encrypted, `/var/lib/sidecar-addons/data/<id>/folders/` (see [addons.md](addons.md)) |
 | **This computer** | A folder on the host, through the host's own browser | Never stored on Sidecar unless copied in |
@@ -114,6 +120,6 @@ video, plain text), the same list as the transfer area. Everything else download
 
 
 - Seeking inside videos (no range requests on encrypted files yet).
-- Drag and drop between panes, and folder drops from the desktop (use the other pane).
+- Drag and drop between columns, and folder drops from the desktop (open the folder in a column).
 - Search, thumbnails, sharing links.
 - Not yet tried on a Pi: encryption speed on the Pi 4's CPU is the thing to measure.
