@@ -19,7 +19,7 @@ T=/tmp/sync-test   # its servers' settings
 [[ ! -e /srv/sync-test && ! -e /tmp/sync-test ]] || { echo "/srv/sync-test or /tmp/sync-test is left from an earlier run; remove them first." >&2; exit 2; }
 
 step() { echo; echo "== $* ($(date +%T))"; }
-fail() { echo "FAIL: $*" >&2; journalctl --no-pager -n 12 -u sidecar-addons 2>/dev/null || true; exit 1; }
+fail() { echo "FAIL: $*" >&2; journalctl --no-pager -n 12 -u sidecar-addons 2>/dev/null || true; tail -n 12 $T/sshd.log 2>/dev/null || true; exit 1; }
 ask() {
   python3 - "$SOCK" "$1" <<'PY'
 import socket, sys
@@ -74,7 +74,7 @@ ip addr add 10.77.0.1/24 dev sc-test; ip link set sc-test up
 ip -n home addr add $IP/24 dev eth0; ip -n home link set eth0 up; ip -n home link set lo up
 mkdir -p /run/sshd
 ssh_up() { # ssh_up KEY-FILE
-  others /usr/sbin/sshd -f /dev/null -h "$1" -o PidFile=$T/sshd.pid -o PasswordAuthentication=yes \
+  others /usr/sbin/sshd -E $T/sshd.log -o LogLevel=VERBOSE -f /dev/null -h "$1" -o PidFile=$T/sshd.pid -o PasswordAuthentication=yes \
     -o UsePAM=no -o "Subsystem=sftp internal-sftp"
   sleep 0.5
 }
@@ -186,8 +186,12 @@ echo "  $(look "c['Home']['message']")"
 
 step "SSH with the Sidecar's own key, and an encrypted folder"
 print=$(fingerprint)
+# sshd ignores the key when others can write to the home folder, as on some CI machines.
+echo "  home folder: $(stat -c '%A %U' /home/homeuser)"
+chmod 750 /home/homeuser
 install -d -o homeuser -m 700 /home/homeuser/.ssh
 look "s['public_key']" > /home/homeuser/.ssh/authorized_keys; chown homeuser /home/homeuser/.ssh/authorized_keys
+chmod 600 /home/homeuser/.ssh/authorized_keys
 form=$(ssh_form "Sealed box" sealed "\"use_key\":true,\"encrypt\":true,\"fingerprint\":\"$print\"")
 want "{\"do\":\"connect\",\"connection\":$form}" done
 first "Sealed box"
@@ -307,7 +311,9 @@ echo "  $(find $D -name '*conflict*' -printf '%f ')"
 [[ ! -e $D/.stfolder ]] || fail "Syncthing's own marker was copied"
 sleep 3
 now Shared
-! find $W/st1 $W/st2 $D -name '*.partial' -o -name '.syncthing.*' | grep . || fail "unfinished files were left behind"
+! find $W/st1 $W/st2 $D -name '*.partial' | grep . || fail "sync left unfinished files behind"
+# (Syncthing may still have one of its own on the laptop, and clears it up itself.)
+! find $D -name '.syncthing.*' | grep . || fail "Syncthing's unfinished files were copied"
 
 step "Lock: the folder closes, and opens again with the vault"
 [[ "$(ask '{"action":"lock"}')" == *done* ]] || fail "lock"
