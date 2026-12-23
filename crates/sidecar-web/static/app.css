@@ -130,6 +130,31 @@ details.fold > summary .sc-icon:first-child { transition: none; } }
 .status .value.ok::before { background: var(--sc-color-ok); }
 .status .value.warn::before { background: var(--sc-color-warn); }
 .status .value.bad::before { background: var(--sc-color-bad); }
+/* Clock, calendar and usage: three equal columns. With less room, usage takes a row of its
+   own under the other two, so no row has a gap. Measured on the page, not the window,
+   because the sidebar collapses. */
+.home-cards-room { container-type: inline-size; margin: var(--sc-layout-gap) 0 var(--sc-space-2); }
+.home-cards { display: grid; gap: var(--sc-layout-gap); }
+@container (min-width: 35rem) {
+  .home-cards { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .home-cards > :last-child { grid-column: 1 / -1; }
+}
+@container (min-width: 52rem) {
+  .home-cards { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  .home-cards > :last-child { grid-column: auto; }
+}
+.home-cards > .card { display: flex; flex-direction: column; min-width: 0; margin: 0; }
+.home-cards .facts { margin-top: auto; padding-top: var(--sc-space-3); }
+.clock-now { margin: auto 0; }
+.clock-now p { margin: var(--sc-space-1) 0 0; }
+.calendar-nav { display: flex; align-items: center; gap: var(--sc-space-1); }
+.usage { display: grid; gap: var(--sc-space-4) var(--sc-space-6); grid-template-columns: repeat(auto-fit, minmax(min(100%, 16rem), 1fr)); }
+.usage-row { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: var(--sc-space-2); font-size: var(--sc-type-body-size); line-height: var(--sc-type-body-leading); letter-spacing: var(--sc-type-body-tracking); }
+.usage-row .sc-progress { grid-column: 1 / -1; }
+.usage-label { display: flex; align-items: center; gap: var(--sc-space-2); color: var(--sc-color-text-muted); }
+.usage-value { text-align: right; font-variant-numeric: tabular-nums; }
+.usage-value.warn { color: var(--sc-color-warn); }
+.usage-value .sc-icon { margin-right: var(--sc-space-1); }
 /* Same columns as .status-strip: tiles share the row equally, no empty tracks. */
 .tiles { display: grid; gap: var(--sc-layout-gap); grid-template-columns: repeat(auto-fit, minmax(13rem, 1fr)); }
 .tile { display: grid; align-content: start; gap: var(--sc-space-1); color: var(--sc-color-text); }

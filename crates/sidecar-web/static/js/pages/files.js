@@ -1,6 +1,6 @@
 // Files page: encrypted Sidecar files, the transfer area, USB drives and host folders.
 
-import { $, api, ApiError, errorBox, h, icon, skeleton, toast } from "../core.js";
+import { $, api, ApiError, errorBox, fmtSize, h, icon, skeleton, toast } from "../core.js";
 import { vault, vaultGate } from "../vault.js";
 import { fact, fold, sections } from "../ui.js";
 import { addons, isInstalled } from "../addons.js";
@@ -41,14 +41,6 @@ function fileIcon(e) {
   for (const [name, exts] of Object.entries(EXT_ICONS)) if (exts.includes(ext)) return name;
   const t = viewable(e.name) || "";
   return t.startsWith("image/") ? "file-image" : t.startsWith("video/") ? "file-video" : t.startsWith("text/") || t === "application/pdf" ? "file-text" : "file";
-}
-function fmtSize(n) {
-  if (n === null || n === undefined) return "";
-  if (n < 1000) return `${n} B`;
-  const units = ["KB", "MB", "GB", "TB"];
-  let v = n, i = -1;
-  do { v /= 1000; i++; } while (v >= 1000 && i < units.length - 1);
-  return `${v < 10 ? v.toFixed(1) : Math.round(v)} ${units[i]}`;
 }
 function fmtDate(ms) {
   if (!ms) return "";

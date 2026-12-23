@@ -5,7 +5,7 @@
 // data are never stored on the host computer.
 "use strict";
 
-const CACHE = "sidecar-shell-v8";
+const CACHE = "sidecar-shell-v9";
 const SHELL = [
   "/", "/assets/app.css", "/assets/icon.svg", "/assets/icon-small.svg", "/assets/icon-192.png",
   // The dashboard's ES modules (keep in step with JS_MODULES in src/api.rs; a test checks).
@@ -24,6 +24,9 @@ const SHELL = [
   "/assets/js/addons.js",
   "/assets/js/sync.js",
   "/assets/js/viewer.js",
+  "/assets/js/home/clock.js",
+  "/assets/js/home/calendar.js",
+  "/assets/js/home/usage.js",
   "/assets/js/pages/home.js",
   "/assets/js/pages/addons.js",
   "/assets/js/pages/notes.js",
