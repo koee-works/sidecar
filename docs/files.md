@@ -90,8 +90,30 @@ The host installs nothing, so host files are reached only through the page:
   ordinary downloads into the Downloads folder.
 - Files dragged from the desktop onto a Sidecar or transfer pane upload there.
 
-Opening a file in the browser is limited to types that can't run script (PDF, images,
-video, plain text), the same list as the transfer area. Everything else downloads.
+## Viewing files
+
+Clicking a file opens it in the viewer, a dialog over the page with buttons (and arrow keys) for the
+files before and after it. It works the same in every place. The browser does the decoding, so
+nothing is converted on the Pi.
+
+| Kind | Shown as |
+| :-- | :-- |
+| Images: PNG, JPEG, GIF, WebP, AVIF | the picture, fitted to the window |
+| Video: MP4, M4V, WebM | a player, if the browser knows the format inside |
+| Audio: MP3, M4A, AAC, FLAC, Ogg, Opus, WAV | a player |
+| Markdown | formatted, with the same cleaned-up HTML as Notes |
+| Text, logs, CSV, JSON, code | plain text |
+| PDF | opens in a browser tab |
+| Everything else, such as Office files, HEIC, MOV, MKV | downloads |
+
+- **Skipping ahead** works because content requests answer `Range`. An encrypted file is decrypted
+  from the chunk that holds the first byte asked for. Each chunk still proves itself, but only
+  reading a file to its end shows that it wasn't cut short.
+- **Long text files** show their first 500 KB.
+- **The vault:** content being played or shown counts as using it, so it doesn't lock while a film is
+  loading. When it does lock, the viewer closes.
+- **Safety:** only types that can't run script open in the browser (`inline_type()` in
+  `sidecar-hostlink`, mirrored in `static/js/viewer.js`). Text is put on the page as text, never as HTML.
 
 ## API
 
@@ -120,7 +142,7 @@ video, plain text), the same list as the transfer area. Everything else download
 ## Not yet
 
 
-- Seeking inside videos (no range requests on encrypted files yet).
+- PDFs inside the viewer, and converting formats the browser can't play.
 - Drag and drop between columns, and folder drops from the desktop (open the folder in a column).
 - Search, thumbnails, sharing links.
 - Not yet tried on a Pi: encryption speed on the Pi 4's CPU is the thing to measure.

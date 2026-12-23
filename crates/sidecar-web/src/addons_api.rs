@@ -26,9 +26,8 @@ use std::path::{Path as FsPath, PathBuf};
 use std::sync::Arc;
 use std::time::UNIX_EPOCH;
 
-use axum::body::Body;
 use axum::extract::{Path, Query, Request, State};
-use axum::http::{header, HeaderValue, StatusCode};
+use axum::http::{header, HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post, put};
 use axum::{Json, Router};
@@ -38,13 +37,14 @@ use serde::Deserialize;
 use serde_json::json;
 use sidecar_addons::manifest::MAX_FILE_BYTES;
 use sidecar_addons::proto::{Request as ManagerRequest, Response as ManagerResponse};
+use sidecar_hostlink::serve::{self, Wanted};
 use sidecar_hostlink::transfer::{check_name, FileEntry, TransferError};
 use sidecar_hostlink::{HostEvent, TransferStore};
 use tokio_util::io::ReaderStream;
 
 use crate::addons::CallError;
 use crate::files::{disk_free, DISK_RESERVE_BYTES};
-use crate::files_api::encode_filename;
+use crate::files_api::is_inline;
 use crate::vault::is_safe_name;
 use crate::AppState;
 
@@ -448,6 +448,7 @@ async fn folder_content(
     State(state): State<Arc<AppState>>,
     Path((id, name)): Folder,
     Query(q): Query<PathQuery>,
+    headers: HeaderMap,
 ) -> Response {
     let (item, file_name) = match locate_item(&state, &id, &name, &q.path) {
         Ok(p) => p,
@@ -457,30 +458,17 @@ async fn folder_content(
         Ok(f) => f,
         Err(r) => return r,
     };
-    // As in files_api: only types that can't run script show in the browser.
-    let inline = matches!(q.inline.as_deref(), Some("1" | "true"))
-        .then(|| sidecar_hostlink::transfer::inline_type(&file_name))
-        .flatten();
-    let kind = if inline.is_some() {
-        "inline"
-    } else {
-        "attachment"
+    let part = match serve::wanted(&headers, size) {
+        Wanted::Whole => None,
+        Wanted::Part(p) => Some(p),
+        Wanted::Beyond => return serve::beyond(size),
+    };
+    let file = match serve::read_part(file, part, size).await {
+        Ok(f) => f,
+        Err(e) => return io_error(e),
     };
     let stream = while_unlocked(state, ReaderStream::with_capacity(file, 64 * 1024));
-    let mut res = Body::from_stream(stream).into_response();
-    let h = res.headers_mut();
-    h.insert(
-        header::CONTENT_TYPE,
-        HeaderValue::from_static(inline.unwrap_or("application/octet-stream")),
-    );
-    if let Ok(v) = HeaderValue::from_str(&format!(
-        "{kind}; filename*={}",
-        encode_filename(&file_name)
-    )) {
-        h.insert(header::CONTENT_DISPOSITION, v);
-    }
-    h.insert(header::CONTENT_LENGTH, HeaderValue::from(size));
-    res
+    serve::file_response(&file_name, size, is_inline(&q.inline), part, stream)
 }
 
 /// Saves a stream as a new file (a taken name gets a number) the add-on can read.

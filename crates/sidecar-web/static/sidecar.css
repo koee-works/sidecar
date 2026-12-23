@@ -196,6 +196,7 @@ button.icon-only.armed { width: auto; padding: 0 var(--sc-space-2); }
   color: var(--sc-color-text-disabled); background: var(--sc-color-surface-hover); box-shadow: none; filter: none; cursor: not-allowed;
 }
 .sc-btn--ghost:disabled, .sc-btn--icon:disabled, button.danger:disabled, button.icon-only:disabled, .sc-btn--outline:disabled { background: transparent; }
+.sc-btn--icon:disabled, button.icon-only:disabled { color: var(--sc-color-text-disabled); }
 :where(.sc-btn, button, .button)[aria-busy="true"] { cursor: progress; }
 :where(.sc-btn, button, .button)[aria-busy="true"] .sc-icon { animation: sc-spin 0.8s linear infinite; }
 @keyframes sc-spin { to { transform: rotate(360deg); } }
@@ -383,6 +384,8 @@ kbd, .sc-kbd {
   border-radius: var(--sc-radius-4); box-shadow: var(--sc-shadow-5); padding: var(--sc-space-3); }
 .sc-dialog { background: var(--sc-color-surface-raised); color: var(--sc-color-text); border: var(--sc-border-width-thin) solid var(--sc-color-border);
   border-radius: var(--sc-radius-5); box-shadow: var(--sc-shadow-6); padding: var(--sc-space-5); max-width: min(28rem, calc(100% - 2rem)); }
+/* A dialog for content that wants all the room there is (Radix: width and height set on Dialog.Content). */
+.sc-dialog--full { width: calc(100% - 2 * var(--sc-space-5)); height: calc(100% - 2 * var(--sc-space-5)); max-width: none; max-height: none; }
 .sc-dialog::backdrop { background: var(--sc-color-scrim); }
 
 /* Tooltip (Radix Tooltip): high-contrast label for an icon-only control. */

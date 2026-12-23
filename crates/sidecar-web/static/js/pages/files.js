@@ -5,6 +5,7 @@ import { vault, vaultGate } from "../vault.js";
 import { fact, fold, sections } from "../ui.js";
 import { addons, isInstalled } from "../addons.js";
 import { KINDS, sync } from "../sync.js";
+import { fileExt, openViewer, viewable, viewKind } from "../viewer.js";
 
 //
 // Three columns. The left and right ones each show one place; the middle one is always the
@@ -24,15 +25,6 @@ import { KINDS, sync } from "../sync.js";
 //   files copied to it are downloaded. Nothing is installed on the host either way.
 // Copy sends the selection to the folder open in another column.
 
-const FILE_TYPES = {
-  // Only these open in the browser; everything else downloads. Mirrors inline_type() on
-  // the server, so a file can never run as a page on Sidecar's address.
-  pdf: "application/pdf", png: "image/png", jpg: "image/jpeg", jpeg: "image/jpeg", gif: "image/gif",
-  webp: "image/webp", webm: "video/webm", mp4: "video/mp4",
-  txt: "text/plain", md: "text/plain", markdown: "text/plain", log: "text/plain", csv: "text/plain",
-};
-function fileExt(name) { const i = name.lastIndexOf("."); return i > 0 ? name.slice(i + 1).toLowerCase() : ""; }
-function viewable(name) { return FILE_TYPES[fileExt(name)] || null; }
 const EXT_ICONS = {
   "file-music": ["mp3", "m4a", "aac", "flac", "ogg", "opus", "wav"],
   "file-video": ["mov", "mkv", "avi", "m4v"],
@@ -484,6 +476,12 @@ export function renderFiles(main, wanted) {
       h("p", { class: "muted" }, "Pick files on the left or right. Copy them straight across, or leave them in the transfer area in between."))),
     sections(card)));
 
+  // The open viewer, if any. It goes when the vault locks, along with what it shows.
+  let closeViewer = () => {};
+  let viewerNeedsVault = false;
+  const onLock = () => { if (viewerNeedsVault && vault.state !== "unlocked") closeViewer(); };
+  vault.listeners.add(onLock);
+
   // One copy at a time; the progress strip below the columns shows it.
   let job = null;
   function progress(text, frac) {
@@ -894,6 +892,12 @@ export function renderFiles(main, wanted) {
         else go(e.ref, []);
         return;
       }
+      if (viewKind(e.name)) {
+        const files = pane.entries.filter((x) => x.kind === "file" && viewKind(x.name));
+        closeViewer = openViewer(files, files.indexOf(e), p, fileIcon);
+        viewerNeedsVault = !!p.needsVault;
+        return;
+      }
       if (!viewable(e.name)) {
         if (p.url) downloadUrl(p.url(e, false));
         else toast(`Sidecar can't show “${e.name}”. Open it from this computer's own file explorer.`);
@@ -1060,5 +1064,5 @@ export function renderFiles(main, wanted) {
     if (ev.type === "files_changed" && !job) middle.reload();
   };
 
-  return () => { if (job) job.abort(); events.close(); panes.forEach((p) => p.dispose()); };
+  return () => { if (job) job.abort(); events.close(); closeViewer(); vault.listeners.delete(onLock); panes.forEach((p) => p.dispose()); };
 }
