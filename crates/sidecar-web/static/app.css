@@ -436,6 +436,20 @@ input.mono { font-family: var(--sc-font-family-mono); letter-spacing: .02em; }
   .no-print { display: none !important; }
 }
 
+/* ---- sync ---- */
+.sync-form, .sync-steps { max-width: 34rem; }
+.sync-kinds h2 { margin-bottom: var(--sc-space-3); }
+.sync-steps { margin: 0; padding-left: var(--sc-space-5); }
+.sync-steps li + li { margin-top: var(--sc-layout-stack); }
+.sync-steps p { margin: 0 0 var(--sc-space-2); }
+.sync-copy { display: flex; align-items: flex-start; gap: var(--sc-space-2); margin: var(--sc-space-2) 0; }
+.sync-copy code { min-width: 0; overflow-wrap: anywhere; user-select: all; }
+.sync-copy .ghost { flex: none; }
+.sync-place { overflow-wrap: anywhere; }
+.sync-progress { display: grid; gap: var(--sc-space-1); margin-bottom: var(--sc-layout-stack); }
+.sync-form .sc-callout { margin-bottom: var(--sc-layout-stack); }
+.card > .sc-callout + dl.facts, .card > dl.facts + .sc-callout { margin-top: var(--sc-layout-stack); }
+
 /* ---- network access and safety toggles ---- */
 .toggle { margin: 0 0 var(--sc-space-3); }
 .toggle label.inline { display: flex; gap: var(--sc-space-2); align-items: flex-start; }

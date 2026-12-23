@@ -10,6 +10,7 @@ use std::collections::BTreeMap;
 use serde::{Deserialize, Serialize};
 
 use crate::manifest::{Choice, Network, MAX_FILE_BYTES};
+use crate::sync::{SyncRequest, SyncResponse};
 
 pub const DEFAULT_SOCKET_PATH: &str = "/run/sidecar-addons/addons.sock";
 /// An add-on file as a JSON string, with room for escapes.
@@ -46,6 +47,8 @@ pub enum Request {
         #[serde(default)]
         keep_running: Option<bool>,
     },
+    /// The Synced folder (docs/sync.md).
+    Sync { sync: SyncRequest },
 }
 
 /// For logs: never prints the key.
@@ -62,6 +65,7 @@ impl std::fmt::Display for Request {
                 write!(f, "remove {id:?} (delete data: {delete_data})")
             }
             Request::SetOptions { id, .. } => write!(f, "set options of {id:?}"),
+            Request::Sync { sync } => write!(f, "sync: {sync}"),
         }
     }
 }
@@ -71,6 +75,7 @@ impl std::fmt::Display for Request {
 pub enum Response {
     Addons(Overview),
     Review(Box<Review>),
+    Sync { sync: Box<SyncResponse> },
     Done,
     Error { message: String },
 }

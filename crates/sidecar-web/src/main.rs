@@ -23,6 +23,7 @@ mod rescue;
 mod security;
 mod setup;
 mod ssh;
+mod sync_api;
 mod traffic;
 mod update;
 mod vault;

@@ -136,7 +136,15 @@
     "file-archive",
     "file-spreadsheet",
     "file-code",
-    "file-key"
+    "file-key",
+    "folder-sync",
+    "files",
+    "cloud",
+    "cloudy",
+    "cloud-off",
+    "box",
+    "triangle",
+    "database"
   ],
   "$rescue": "Icons for the phone rescue pages, bundled with the Sidecar mark into crates/sidecar-web/static/rescue/icons.svg. Those pages work without the dashboard (rescue hotspot, GitHub Pages), so they can't use the main sprite.",
   "rescue": [

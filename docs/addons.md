@@ -101,7 +101,7 @@ An add-on is any web app in a container image. To run in Sidecar's box, the imag
 Then write `addon.toml`:
 
 ```toml
-id = "recipes"                  # 2 to 16 of a-z, 0-9 and single dashes. Never changes
+id = "recipes"                  # 2 to 16 of a-z, 0-9 and single dashes. Never changes; `sync` is taken
 name = "Recipes"
 summary = "Keep recipes and shopping lists"
 icon = "notebook-pen"           # from design/icons.json; anything else shows a default

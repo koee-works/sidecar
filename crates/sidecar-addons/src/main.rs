@@ -8,6 +8,7 @@
 mod fscrypt;
 mod manager;
 mod mock;
+mod syncer;
 mod system;
 
 use std::os::unix::fs::PermissionsExt;
@@ -17,13 +18,14 @@ use std::time::Duration;
 
 use anyhow::{bail, Context, Result};
 use sidecar_addons::proto::{Request, Response, DEFAULT_SOCKET_PATH, MAX_REQUEST_BYTES};
+use sidecar_addons::sync::SyncRequest;
 use sidecar_addons::STATE_DIR;
 use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
 use tokio::net::{UnixListener, UnixStream};
 
 enum Backend {
     Real(Arc<manager::Manager>),
-    Mock(mock::Mock),
+    Mock(Box<mock::Mock>),
 }
 
 #[tokio::main]
@@ -57,7 +59,7 @@ async fn main() -> Result<()> {
     }
 
     let backend = Arc::new(if mock {
-        Backend::Mock(mock::Mock::default())
+        Backend::Mock(Box::default())
     } else {
         if domain.is_empty()
             || !domain
@@ -120,7 +122,13 @@ async fn handle(stream: UnixStream, backend: &Backend) -> Result<()> {
         .context("client sent nothing")??;
     let response = match serde_json::from_str::<Request>(line.trim()) {
         Ok(req) => {
-            if !matches!(req, Request::List) {
+            if !matches!(
+                req,
+                Request::List
+                    | Request::Sync {
+                        sync: SyncRequest::Status
+                    }
+            ) {
                 tracing::info!(action = %req, "request");
             }
             match backend {

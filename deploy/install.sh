@@ -54,7 +54,7 @@ die() { echo "Error: $*" >&2; exit 1; }
 # ---------------------------------------------------------------------------
 step "Installing packages"
 apt-get update -q
-apt-get install -y -q caddy curl ca-certificates build-essential pkg-config network-manager network-manager-openvpn nftables rsync xz-utils bluez rfkill iw wireless-regdb podman passt uidmap netavark
+apt-get install -y -q caddy curl ca-certificates openssh-client build-essential pkg-config network-manager network-manager-openvpn nftables rsync xz-utils bluez rfkill iw wireless-regdb podman passt uidmap netavark
 
 if [[ $SKIP_GADGET -eq 0 ]]; then
   step "Enabling USB gadget networking (rpi-usb-gadget)"

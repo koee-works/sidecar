@@ -42,6 +42,9 @@ getent group sidecar >/dev/null || groupadd --system sidecar
 id sidecar >/dev/null 2>&1 || useradd --system --gid sidecar --home-dir /nonexistent --shell /usr/sbin/nologin sidecar
 # The captive portal sign-in proxy runs as its own user, outside group sidecar.
 id sidecar-portal >/dev/null 2>&1 || useradd --system --user-group --home-dir /nonexistent --shell /usr/sbin/nologin sidecar-portal
+# The sync engine (docs/sync.md) has its own user too. The web app is in its group, to put
+# files in the Synced folder; the engine isn't in the web app's.
+id sidecar-sync >/dev/null 2>&1 || useradd --system --user-group --home-dir /nonexistent --shell /usr/sbin/nologin sidecar-sync
 
 install -d -m 0755 /etc/sidecar
 if [[ ! -f /etc/sidecar/sidecar.env ]]; then

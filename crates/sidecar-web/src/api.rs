@@ -42,10 +42,12 @@ const JS_MODULES: &[(&str, &str)] = js_modules![
     "heartbeat.js",
     "statusbar.js",
     "addons.js",
+    "sync.js",
     "pages/home.js",
     "pages/addons.js",
     "pages/notes.js",
     "pages/files.js",
+    "pages/sync.js",
     "pages/network.js",
     "pages/settings.js",
     "pages/remote.js",
@@ -149,6 +151,7 @@ pub fn router(state: Arc<AppState>) -> Router {
         .merge(crate::files_api::routes())
         .merge(crate::drives::routes(&state))
         .merge(crate::addons_api::routes())
+        .merge(crate::sync_api::routes())
         .merge(crate::remote_api::routes())
         .merge(state.hostlink.clone().router())
         .layer(middleware::from_fn_with_state(state.clone(), require_user));
@@ -1827,6 +1830,118 @@ mod tests {
         let (_, _) = send(&app, "POST", "/api/vault/lock", None, true).await;
         let (s, _) = send(&app, "GET", base, None, false).await;
         assert_eq!(s, StatusCode::LOCKED);
+    }
+
+    /// The sync engine writes there under its own account: what the web app saves must be open
+    /// to its group, and a link it leaves must lead nowhere.
+    #[tokio::test]
+    async fn synced_folders() {
+        use std::os::unix::fs::{symlink, PermissionsExt};
+        let (tmp, app) = app(true);
+        let body = json!({ "passphrase": "correct horse battery" });
+        send(&app, "POST", "/api/vault/setup", Some(body), true).await;
+        let root = tmp.path().join("addons/sync/folders/My server");
+        std::fs::create_dir_all(root.join("Trip")).unwrap();
+        std::fs::write(root.join(".sidecar-sync"), "x").unwrap();
+        let base = "/api/addons/sync/folders/My%20server";
+
+        let dir = json!({ "path": "Trip", "name": "Photos" });
+        let (s, _) = send(&app, "POST", &format!("{base}/mkdir"), Some(dir), true).await;
+        assert_eq!(s, StatusCode::CREATED);
+        let up = format!("{base}/upload?path=Trip/Photos&name=1.txt");
+        let (s, v) = send(&app, "PUT", &up, Some(json!("hi")), true).await;
+        assert_eq!(s, StatusCode::CREATED, "{v}");
+        let mode = |p: &str| {
+            let meta = std::fs::metadata(root.join(p)).unwrap();
+            meta.permissions().mode() & 0o7777
+        };
+        assert_eq!(
+            (mode("Trip/Photos"), mode("Trip/Photos/1.txt")),
+            (0o2770, 0o660)
+        );
+        let (_, v) = send(&app, "GET", base, None, false).await;
+        assert_eq!(v["entries"].as_array().unwrap().len(), 1, "no marker: {v}");
+        let marker = format!("{base}?path=.sidecar-sync");
+        let (s, _) = send(&app, "DELETE", &marker, None, true).await;
+        assert_eq!(s, StatusCode::BAD_REQUEST);
+
+        let secret = tmp.path().join("secret");
+        std::fs::create_dir(&secret).unwrap();
+        std::fs::write(secret.join("key.txt"), "secret").unwrap();
+        symlink(&secret, root.join("way-out")).unwrap();
+        symlink(secret.join("key.txt"), root.join("key.txt")).unwrap();
+        for uri in [
+            format!("{base}?path=way-out"),
+            format!("{base}/content?path=way-out/key.txt"),
+            format!("{base}/content?path=key.txt"),
+        ] {
+            let (s, _) = send(&app, "GET", &uri, None, false).await;
+            assert!(!s.is_success(), "{uri}: {s}");
+        }
+        let up = format!("{base}/upload?path=way-out&name=new.txt");
+        let (s, _) = send(&app, "PUT", &up, Some(json!("x")), true).await;
+        assert!(!s.is_success());
+        let (s, _) = send(&app, "DELETE", &format!("{base}?path=way-out"), None, true).await;
+        assert_eq!(s, StatusCode::OK, "the link itself can go");
+        assert_eq!(std::fs::read_dir(&secret).unwrap().count(), 1);
+    }
+
+    #[tokio::test]
+    async fn sync_needs_the_vault() {
+        use sidecar_addons::proto::{Request, Response};
+        use sidecar_addons::sync::{SyncRequest, SyncResponse};
+        use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
+        let (tmp, app) = app(true);
+        let turn_on = || Some(json!({ "do": "turn_on" }));
+        let (s, _) = send(&app, "GET", "/api/sync", None, false).await;
+        assert_eq!(s, StatusCode::LOCKED);
+        let (s, _) = send(&app, "POST", "/api/sync", turn_on(), false).await;
+        assert_eq!(s, StatusCode::FORBIDDEN, "only from Sidecar's own pages");
+        let (s, _) = send(&app, "POST", "/api/sync", turn_on(), true).await;
+        assert_eq!(s, StatusCode::LOCKED);
+        let body = json!({ "passphrase": "correct horse battery" });
+        send(&app, "POST", "/api/vault/setup", Some(body), true).await;
+        let (s, _) = send(&app, "GET", "/api/sync", None, false).await;
+        assert_eq!(s, StatusCode::SERVICE_UNAVAILABLE, "no manager");
+
+        let listener = tokio::net::UnixListener::bind(tmp.path().join("addons.sock")).unwrap();
+        tokio::spawn(async move {
+            loop {
+                let (stream, _) = listener.accept().await.unwrap();
+                let (r, mut w) = stream.into_split();
+                let mut line = String::new();
+                BufReader::new(r).read_line(&mut line).await.unwrap();
+                let answer = match serde_json::from_str(&line).unwrap() {
+                    Request::Sync {
+                        sync: SyncRequest::Status,
+                    } => Response::Sync {
+                        sync: Box::new(SyncResponse::Status(Default::default())),
+                    },
+                    Request::Sync {
+                        sync: SyncRequest::TurnOn,
+                    } => Response::Done,
+                    _ => Response::Error {
+                        message: "no such connection".into(),
+                    },
+                };
+                w.write_all((serde_json::to_string(&answer).unwrap() + "\n").as_bytes())
+                    .await
+                    .unwrap();
+            }
+        });
+        let (_, v) = send(&app, "GET", "/api/sync", None, false).await;
+        assert_eq!(
+            (&v["is"], &v["engine"]["state"]),
+            (&json!("status"), &json!("off"))
+        );
+        let (_, v) = send(&app, "POST", "/api/sync", turn_on(), true).await;
+        assert_eq!(v, json!({ "is": "done" }));
+        let gone = json!({ "do": "sync_now", "id": "c9" });
+        let (s, v) = send(&app, "POST", "/api/sync", Some(gone), true).await;
+        assert_eq!(
+            (s, &v["error"]),
+            (StatusCode::BAD_REQUEST, &json!("No such connection."))
+        );
     }
 
     #[tokio::test]
