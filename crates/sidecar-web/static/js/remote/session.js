@@ -3,6 +3,7 @@
 // the page while a session is running.
 
 import { api, h, icon, toast } from "../core.js";
+import { fact } from "../ui.js";
 
 const SHORT = { ssh: "SSH", rdp: "RDP", vnc: "VNC" };
 
@@ -62,10 +63,10 @@ export function openSession(page, request, info, onClose) {
         showOverlay(h("div", { class: "card remote-ask" },
           h("h2", { class: "bad" }, icon("triangle-alert"), "This server's identity changed"),
           h("p", {}, `${m.host} answered with a different key than last time. That happens after reinstalling a server, but it is also what someone intercepting the connection would look like, so Sidecar didn't connect.`),
-          h("dl", { class: "facts" }, h("dt", {}, "Now"), h("dd", { class: "remote-fp" }, m.fingerprint),
-            h("dt", {}, "Before"), h("dd", { class: "remote-fp" }, m.previous)),
+          h("dl", { class: "facts" }, fact("fingerprint-pattern", "Now", m.fingerprint, "remote-fp"),
+            fact("history", "Before", m.previous, "remote-fp")),
           h("p", { class: "muted" }, "If you know why it changed, remove the old key under Trusted servers and connect again."),
-          h("div", { class: "row" }, h("button", { type: "button", onclick: () => close() }, "Back to connections"))));
+          h("div", { class: "row" }, h("button", { type: "button", onclick: () => close() }, icon("arrow-left"), "Back to connections"))));
         ended = true;
         return Promise.resolve(false);
       }
@@ -74,8 +75,8 @@ export function openSession(page, request, info, onClose) {
         showOverlay(h("div", { class: "card remote-ask" },
           h("h2", {}, icon("fingerprint-pattern"), "First time connecting to this server"),
           h("p", {}, `Check that this fingerprint matches ${m.host}. On the server, `, h("code", {}, "ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub"), " shows it."),
-          h("dl", { class: "facts" }, h("dt", {}, "Server"), h("dd", {}, `${m.host}:${m.port}`),
-            h("dt", {}, "Key"), h("dd", {}, m.algorithm), h("dt", {}, "Fingerprint"), h("dd", { class: "remote-fp" }, m.fingerprint)),
+          h("dl", { class: "facts" }, fact("server", "Server", `${m.host}:${m.port}`),
+            fact("key-round", "Key", m.algorithm), fact("fingerprint-pattern", "Fingerprint", m.fingerprint, "remote-fp")),
           h("div", { class: "row" }, h("button", { type: "button", onclick: () => done(true) }, icon("check"), "Trust and connect"),
             h("button", { type: "button", class: "ghost", onclick: () => done(false) }, "Cancel"))));
       });
@@ -90,7 +91,7 @@ export function openSession(page, request, info, onClose) {
         h("h2", { class: bad ? "bad" : "" }, icon(bad ? "circle-x" : "unplug"), bad ? "Couldn't connect" : "Session ended"),
         text ? h("p", {}, text) : null,
         h("div", { class: "row" },
-          h("button", { type: "button", onclick: () => close() }, "Back to connections"),
+          h("button", { type: "button", onclick: () => close() }, icon("arrow-left"), "Back to connections"),
           h("button", { type: "button", class: "ghost", onclick: () => close(true) }, icon("refresh-cw"), "Connect again"))));
     },
   };

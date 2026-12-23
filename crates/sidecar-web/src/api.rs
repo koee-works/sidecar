@@ -34,6 +34,7 @@ const JS_MODULES: &[(&str, &str)] = js_modules![
     "vault.js",
     "router.js",
     "prefs.js",
+    "sidebar.js",
     "ui.js",
     "power.js",
     "update.js",
@@ -1661,12 +1662,19 @@ mod tests {
                     "{name} uses undefined token --sc-{token}"
                 );
             }
-            // `icons.svg#name` in markup, `icon("name"` and `icon: "name"` in the JS modules.
+            // `icons.svg#name` in markup; `icon("name"`, `icon: "name"`, `fact("name"` and
+            // `fold("key", "name"` in the JS modules.
             let refs = src
                 .split("icons.svg#")
                 .skip(1)
                 .chain(src.split("icon(\"").skip(1))
-                .chain(src.split("icon: \"").skip(1));
+                .chain(src.split("icon: \"").skip(1))
+                .chain(src.split("fact(\"").skip(1))
+                .chain(
+                    src.split("fold(\"")
+                        .skip(1)
+                        .map(|call| call.split('"').nth(2).expect("fold(key, icon, title)")),
+                );
             for used in refs {
                 let icon: String = used
                     .chars()
@@ -2048,9 +2056,9 @@ mod tests {
         assert_eq!(s, StatusCode::OK);
         assert_eq!(
             v,
-            json!({ "palette": "sidecar", "mode": "system", "density": "standard" })
+            json!({ "palette": "sidecar", "mode": "system", "density": "standard", "sidebar": "expanded" })
         );
-        let want = json!({ "palette": "gruvbox", "mode": "dark", "density": "dense" });
+        let want = json!({ "palette": "gruvbox", "mode": "dark", "density": "dense", "sidebar": "collapsed" });
         let (s, _) = send(&app, "PUT", "/api/prefs", Some(want.clone()), true).await;
         assert_eq!(s, StatusCode::OK);
         let (_, v) = send(&app, "GET", "/api/prefs", None, false).await;

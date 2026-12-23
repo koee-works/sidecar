@@ -1,6 +1,6 @@
 // Hides the page when the Sidecar stops answering.
 
-import { $, h } from "./core.js";
+import { $, h, icon } from "./core.js";
 import { vault } from "./vault.js";
 import { dropPage } from "./router.js";
 import { dropFrames } from "./addons.js";
@@ -27,7 +27,7 @@ function hideEverything() {
     return;
   }
   $("#main").replaceChildren(h("div", { class: "gate" }, h("div", { class: "card", role: "alert" },
-    h("h1", {}, "Sidecar disconnected"),
+    h("h1", {}, icon("unplug", "sc-icon--md"), "Sidecar disconnected"),
     h("p", { class: "muted" }, "Your notes and files are hidden because the Sidecar stopped answering. Plug it back in and this page signs you in again."))));
   $("#lock-btn").hidden = true;
   $("#who").textContent = "";

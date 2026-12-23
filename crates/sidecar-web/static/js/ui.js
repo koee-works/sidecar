@@ -8,6 +8,13 @@ export const TS_STATE = {
   Starting: ["Starting", "warn"], NoState: ["Not set up", "bad"],
 };
 export const KIND = { wifi: "Wi-Fi", ethernet: "Ethernet", usb_host: "Computer (USB)", vpn: "VPN", other: "Other" };
+export const KIND_ICON = { wifi: "wifi", ethernet: "cable", usb_host: "usb", vpn: "shield", other: "network" };
+const STATE_ICON = { ok: "circle-check", warn: "triangle-alert", bad: "circle-x" };
+
+/** One line of a dl.facts: icon, label, value. `state` is a class for the value; ok, warn and bad also give it an icon. */
+export function fact(iconName, label, value, state = "") {
+  return [h("dt", {}, icon(iconName), label), h("dd", { class: state }, STATE_ICON[state] ? icon(STATE_ICON[state]) : null, value)];
+}
 
 export function statusTile(label, iconName) {
   const value = h("div", { class: "value muted" }, "…");
@@ -35,8 +42,8 @@ export function countrySelect(id, codes, current) {
 // A part of a section that opens to show more. Remembers being open across
 // refreshes, which redraw the section.
 const openFolds = new Set();
-export function fold(key, title, ...content) {
-  const d = h("details", { class: "fold", open: openFolds.has(key) }, h("summary", {}, icon("chevron-right"), title), content);
+export function fold(key, iconName, title, ...content) {
+  const d = h("details", { class: "fold", open: openFolds.has(key) }, h("summary", {}, icon("chevron-right"), icon(iconName), title), content);
   d.addEventListener("toggle", () => { if (d.open) openFolds.add(key); else openFolds.delete(key); });
   return d;
 }

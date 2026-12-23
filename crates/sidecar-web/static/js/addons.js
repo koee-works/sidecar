@@ -53,7 +53,7 @@ vault.listeners.add(() => {
 /** Links to installed add-ons, below "Add-ons" in the sidebar. */
 export function renderAddonLinks() {
   $("#addon-links").replaceChildren(...addons.list.filter(isInstalled).map((a) =>
-    h("a", { href: `#/addon/${a.id}`, "data-route": `addon/${a.id}` }, icon(a.icon, "sc-icon--md"), h("span", {}, a.name))));
+    h("a", { href: `#/addon/${a.id}`, "data-route": `addon/${a.id}` }, icon(a.icon, "sc-icon--md"), h("span", { class: "sidebar-label" }, a.name))));
 }
 
 // ---- frames

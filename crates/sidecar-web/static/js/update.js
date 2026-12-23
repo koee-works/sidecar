@@ -1,6 +1,7 @@
 // Software updates: the Settings card and the notice on Home.
 
 import { api, errorBox, h, icon, skeleton, timeAgo, toast } from "./core.js";
+import { fact } from "./ui.js";
 import { power } from "./power.js";
 import { vault } from "./vault.js";
 
@@ -75,7 +76,7 @@ export function updateCard() {
           vault.set("locked");
           slot.replaceChildren();
         } catch (e) { slot.replaceChildren(errorBox(e)); }
-      } }, "Install and restart");
+      } }, icon("download"), "Install and restart");
       const cancel = h("button", { type: "button", class: "ghost", onclick: () => slot.replaceChildren() }, "Cancel");
       slot.replaceChildren(h("div", { class: "confirm", role: "group", "aria-label": `Install ${offer.version}?` },
         h("strong", {}, `Install ${offer.version}?`),
@@ -97,7 +98,7 @@ export function updateCard() {
   function outcome(last) {
     if (!last) return null;
     if (last.ok) {
-      return [h("dt", {}, "Last update"), h("dd", {}, `${last.from} to ${last.to}, ${seconds(last.at)}`)];
+      return fact("history", "Last update", `${last.from} to ${last.to}, ${seconds(last.at)}`);
     }
     return null;
   }
@@ -111,7 +112,7 @@ export function updateCard() {
       }
     });
     return h("div", { class: "toggle" }, h("label", { class: "inline", for: "update-auto" }, box,
-      h("span", {}, "Check once a day", h("span", { class: "hint" },
+      h("span", {}, icon("calendar-clock"), "Check once a day", h("span", { class: "hint" },
         "Asks GitHub whether there's a newer version. Nothing is installed until you say so."))));
   }
 
@@ -119,7 +120,7 @@ export function updateCard() {
     if (waiting) return;
     if (!s.supported) {
       body.replaceChildren(
-        h("dl", { class: "facts" }, h("dt", {}, "Installed"), h("dd", {}, s.current || "Built from source")),
+        h("dl", { class: "facts" }, fact("tag", "Installed", s.current || "Built from source")),
         h("p", { class: "muted" }, "This Sidecar was installed from source. To update it, run deploy/install.sh again on a newer checkout."));
       return;
     }
@@ -130,10 +131,10 @@ export function updateCard() {
       failed ? h("div", { class: "sc-callout sc-callout--warn", role: "status" }, icon("triangle-alert"),
         h("span", {}, `${failed.to} didn't work, so the Sidecar went back to ${failed.from}: ${failed.reason}. Nothing of yours was changed.`)) : null,
       h("dl", { class: "facts" },
-        h("dt", {}, "Installed"), h("dd", {}, s.current || "Unknown"),
-        h("dt", {}, "Newest"), h("dd", { class: s.available ? "warn" : s.checked_at ? "ok" : "" },
-          s.available ? s.available.version : s.checked_at ? "You have it" : "Not checked yet"),
-        s.checked_at ? [h("dt", {}, "Checked"), h("dd", {}, seconds(s.checked_at))] : null,
+        fact("tag", "Installed", s.current || "Unknown"),
+        fact("package", "Newest", s.available ? [icon("download"), s.available.version] : s.checked_at ? "You have it" : "Not checked yet",
+          s.available ? "sc-info" : s.checked_at ? "ok" : ""),
+        s.checked_at ? fact("clock", "Checked", seconds(s.checked_at)) : null,
         outcome(s.last)),
       idle && s.error ? h("div", { class: "update-state" }, h("p", { class: "error", role: "alert" }, `${s.error.charAt(0).toUpperCase()}${s.error.slice(1)}.`)) : null,
       idle

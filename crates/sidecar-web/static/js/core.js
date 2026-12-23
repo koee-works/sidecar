@@ -19,7 +19,7 @@ export function h(tag, attrs = {}, ...children) {
     else if (v === true) n.setAttribute(k, "");
     else n.setAttribute(k, v);
   }
-  for (const c of children.flat()) if (c !== null && c !== undefined && c !== false) n.append(c);
+  for (const c of children.flat(Infinity)) if (c !== null && c !== undefined && c !== false) n.append(c);
   return n;
 }
 
@@ -34,6 +34,9 @@ export function icon(name, cls = "") {
   svg.append(use);
   return svg;
 }
+
+/** Changes a button's icon and text together (setting textContent would drop the icon). */
+export function relabel(button, iconName, text) { button.replaceChildren(icon(iconName), text); }
 
 export class ApiError extends Error {
   constructor(message, status, body) { super(message); this.status = status; this.body = body || {}; }

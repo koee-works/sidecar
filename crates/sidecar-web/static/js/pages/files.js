@@ -2,7 +2,7 @@
 
 import { $, api, ApiError, errorBox, h, icon, skeleton, toast } from "../core.js";
 import { vault, vaultGate } from "../vault.js";
-import { fold, sections } from "../ui.js";
+import { fact, fold, sections } from "../ui.js";
 import { addons, isInstalled } from "../addons.js";
 
 //
@@ -28,8 +28,20 @@ const FILE_TYPES = {
 };
 function fileExt(name) { const i = name.lastIndexOf("."); return i > 0 ? name.slice(i + 1).toLowerCase() : ""; }
 function viewable(name) { return FILE_TYPES[fileExt(name)] || null; }
+const EXT_ICONS = {
+  "file-music": ["mp3", "m4a", "aac", "flac", "ogg", "opus", "wav"],
+  "file-video": ["mov", "mkv", "avi", "m4v"],
+  "file-image": ["svg", "heic", "avif", "bmp", "tif", "tiff"],
+  "file-archive": ["zip", "tar", "gz", "tgz", "xz", "bz2", "zst", "7z", "rar"],
+  "file-spreadsheet": ["csv", "tsv", "xlsx", "xls", "ods"],
+  "file-code": ["js", "ts", "py", "rs", "go", "c", "h", "cpp", "java", "sh", "html", "css", "json", "xml", "yaml", "yml", "toml"],
+  "file-text": ["doc", "docx", "odt", "rtf"],
+  "file-key": ["pem", "key", "crt", "gpg", "asc", "kdbx"],
+};
 function fileIcon(e) {
   if (e.kind === "folder") return "folder";
+  const ext = fileExt(e.name);
+  for (const [name, exts] of Object.entries(EXT_ICONS)) if (exts.includes(ext)) return name;
   const t = viewable(e.name) || "";
   return t.startsWith("image/") ? "file-image" : t.startsWith("video/") ? "file-video" : t.startsWith("text/") || t === "application/pdf" ? "file-text" : "file";
 }
@@ -392,20 +404,20 @@ export function renderFiles(main, wanted) {
   const left = filePane(wantedFolder ? `addon:${wantedId}:${wantedFolder}` : "vault");
   const right = filePane("host");
   left.other = right; right.other = left;
-  const info = fold("files-about", "How Sidecar keeps your files",
+  const info = fold("files-about", "shield-check", "How Sidecar keeps your files",
     h("dl", { class: "facts" },
-      h("dt", {}, "Sidecar"), h("dd", {}, "Encrypted with your vault key, names included. Locking the vault hides them."),
-      h("dt", {}, "Transfer area"), h("dd", {}, "A plain drop box shared with the This computer page and LocalSend. Not encrypted, so move files to Sidecar to keep them."),
-      h("dt", {}, "USB drives"), h("dd", {}, "Drives plugged into Sidecar's own USB ports. Not encrypted by Sidecar. Eject a drive before you unplug it. FAT, exFAT, NTFS and Linux (ext4) drives work."),
-      h("dt", {}, "Add-on folders"), h("dd", {}, "Folders such as Music, shown once that add-on is installed. Encrypted, and the add-on can read what you put there but not change it."),
-      h("dt", {}, "This computer"), h("dd", {},
+      fact("hard-drive", "Sidecar", "Encrypted with your vault key, names included. Locking the vault hides them."),
+      fact("inbox", "Transfer area", "A plain drop box shared with the This computer page and LocalSend. Not encrypted, so move files to Sidecar to keep them."),
+      fact("usb", "USB drives", "Drives plugged into Sidecar's own USB ports. Not encrypted by Sidecar. Eject a drive before you unplug it. FAT, exFAT, NTFS and Linux (ext4) drives work."),
+      fact("blocks", "Add-on folders", "Folders such as Music, shown once that add-on is installed. Encrypted, and the add-on can read what you put there but not change it."),
+      fact("laptop", "This computer",
         hasFolderAccess
           ? "Your browser asks before Sidecar can see a folder here, and Sidecar sees only that folder, only while this page is open."
           : "This browser can't open folders for Sidecar. Pick files or a folder to copy them in; copies to this computer go to your Downloads folder. Chrome and Edge can open folders.")));
   const card = h("section", { class: "card files-card", "aria-label": "Files" },
     h("div", { class: "file-panes" }, left.el, right.el), status, info);
   main.append(h("div", { class: "page" },
-    h("div", { class: "page-head" }, h("div", {}, h("h1", {}, "Files"),
+    h("div", { class: "page-head" }, h("div", {}, h("h1", {}, icon("folder", "sc-icon--md"), "Files"),
       h("p", { class: "muted" }, "Your files on Sidecar, on USB drives plugged into it, and on this computer when the browser allows it."))),
     sections(card)));
 
@@ -416,7 +428,7 @@ export function renderFiles(main, wanted) {
     const bar = h("div", { class: "files-bar" }, h("span", { style: undefined }));
     bar.firstChild.style.width = `${Math.round((frac || 0) * 100)}%`;
     status.replaceChildren(h("span", { class: "files-progress-text" }, text), bar,
-      h("button", { type: "button", class: "ghost small", onclick: () => job && job.abort() }, "Stop"));
+      h("button", { type: "button", class: "ghost small", onclick: () => job && job.abort() }, icon("x"), "Stop"));
   }
   function done(msg) { status.hidden = true; status.replaceChildren(); if (msg) toast(msg); }
 
@@ -578,9 +590,9 @@ export function renderFiles(main, wanted) {
       const remembered = hasFolderAccess ? await hostMemory.get() : null;
       const actions = hasFolderAccess
         ? [h("button", { type: "button", onclick: () => openHostFolder(null) }, icon("folder-open"), "Open a folder"),
-          remembered ? h("button", { type: "button", class: "ghost", onclick: () => openHostFolder(remembered) }, `Reopen “${remembered.name}”`) : null]
+          remembered ? h("button", { type: "button", class: "ghost", onclick: () => openHostFolder(remembered) }, icon("history"), `Reopen “${remembered.name}”`) : null]
         : [h("button", { type: "button", onclick: () => pickFolder.click() }, icon("folder-open"), "Choose a folder"),
-          h("button", { type: "button", class: "ghost", onclick: () => pickFiles.click() }, "Choose files")];
+          h("button", { type: "button", class: "ghost", onclick: () => pickFiles.click() }, icon("file"), "Choose files")];
       body.replaceChildren(h("div", { class: "file-empty" },
         icon("laptop", "sc-icon--lg"),
         h("p", {}, hasFolderAccess

@@ -93,7 +93,8 @@ Two independent choices, both set on `<html>`:
 Users pick both in **Settings → Appearance**. The choice is saved on the Sidecar
 (`/api/prefs`, `prefs.json` in the data directory, outside the vault so it works while
 locked), so it follows them to the next computer. `theme.js` applies the cached copy before
-first paint so there is no flash.
+first paint so there is no flash. Density and the collapsed or expanded sidebar are saved the
+same way.
 
 To add a palette, add an entry under `themes` in `tokens.json` that sets **every** semantic
 colour for light and dark, then run the build. It must pass the same contrast checks as the
