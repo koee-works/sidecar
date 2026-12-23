@@ -1,12 +1,18 @@
 # Files
 
-The Files page (`#/files`) is a simple two-pane file manager. Each pane shows one place, and
-**Copy to …** sends the selection to the folder open in the other pane.
+The Files page (`#/files`) is a three-column file manager. The left and right columns each show
+a place you pick, for browsing and selecting files and folders. The narrower middle column is
+always the transfer area. **Copy to …** sends the selection to the folder open in another column:
+straight across, into the transfer area, or from the transfer area to either side.
+
+Files that arrive in the transfer area from the `/host/` page or LocalSend show up by themselves.
+It holds files only, so folders are skipped when copied there. In a narrower window the transfer
+area moves below the two columns, and on a phone all three stack.
 
 | Place | What it is | Where it lives |
 | :-- | :-- | :-- |
 | **Sidecar** | The owner's own files: folders, upload, download, rename, move, delete | Encrypted in the vault, `/var/lib/sidecar/vault/files/` |
-| **Transfer area** | The plain drop box the `/host/` page and LocalSend use | `/var/lib/sidecar/transfer/` (not encrypted) |
+| **Transfer area** (middle column) | The plain drop box the `/host/` page and LocalSend use | `/var/lib/sidecar/transfer/` (not encrypted) |
 | **USB** | Drives plugged into the Pi's own USB ports: folders, upload, download, rename, delete | On the drive, not encrypted by Sidecar |
 | **Music** and other add-on folders | What you give an add-on to use, shown while it's installed. The add-on can read it, not change it | Encrypted, `/var/lib/sidecar-addons/data/<id>/folders/` (see [addons.md](addons.md)) |
 | **This computer** | A folder on the host, through the host's own browser | Never stored on Sidecar unless copied in |
@@ -83,8 +89,30 @@ The host installs nothing, so host files are reached only through the page:
   ordinary downloads into the Downloads folder.
 - Files dragged from the desktop onto a Sidecar or transfer pane upload there.
 
-Opening a file in the browser is limited to types that can't run script (PDF, images,
-video, plain text), the same list as the transfer area. Everything else downloads.
+## Viewing files
+
+Clicking a file opens it in the viewer, a dialog over the page with buttons (and arrow keys) for the
+files before and after it. It works the same in every place. The browser does the decoding, so
+nothing is converted on the Pi.
+
+| Kind | Shown as |
+| :-- | :-- |
+| Images: PNG, JPEG, GIF, WebP, AVIF | the picture, fitted to the window |
+| Video: MP4, M4V, WebM | a player, if the browser knows the format inside |
+| Audio: MP3, M4A, AAC, FLAC, Ogg, Opus, WAV | a player |
+| Markdown | formatted, with the same cleaned-up HTML as Notes |
+| Text, logs, CSV, JSON, code | plain text |
+| PDF | opens in a browser tab |
+| Everything else, such as Office files, HEIC, MOV, MKV | downloads |
+
+- **Skipping ahead** works because content requests answer `Range`. An encrypted file is decrypted
+  from the chunk that holds the first byte asked for. Each chunk still proves itself, but only
+  reading a file to its end shows that it wasn't cut short.
+- **Long text files** show their first 500 KB.
+- **The vault:** content being played or shown counts as using it, so it doesn't lock while a film is
+  loading. When it does lock, the viewer closes.
+- **Safety:** only types that can't run script open in the browser (`inline_type()` in
+  `sidecar-hostlink`, mirrored in `static/js/viewer.js`). Text is put on the page as text, never as HTML.
 
 ## API
 
@@ -113,7 +141,7 @@ video, plain text), the same list as the transfer area. Everything else download
 ## Not yet
 
 
-- Seeking inside videos (no range requests on encrypted files yet).
-- Drag and drop between panes, and folder drops from the desktop (use the other pane).
+- PDFs inside the viewer, and converting formats the browser can't play.
+- Drag and drop between columns, and folder drops from the desktop (open the folder in a column).
 - Search, thumbnails, sharing links.
 - Not yet tried on a Pi: encryption speed on the Pi 4's CPU is the thing to measure.

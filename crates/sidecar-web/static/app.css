@@ -225,11 +225,26 @@ details.fold > summary .sc-icon:first-child { transition: none; } }
 }
 
 /* ---- files ---- */
-/* One section holding two panes. They sit side by side when there's room (they are
-   parts of the same section) and stack when narrow. */
-.file-panes { display: grid; gap: var(--sc-layout-gap); grid-template-columns: repeat(auto-fit, minmax(min(100%, 26rem), 1fr)); }
+/* One section holding three columns: two places with the narrower transfer area between them.
+   With less room the transfer area moves below the two; narrower still, all three stack.
+   Side by side they fill the window and scroll on their own, so the middle stays in reach. */
+.page.page--wide { max-width: calc(var(--sc-size-content-max) * 1.25); }
+.files-card { container: files / inline-size; }
+.file-panes { display: grid; gap: var(--sc-layout-gap); grid-template-columns: minmax(0, 1fr); }
+@container files (min-width: 40rem) {
+  .file-panes { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
+  .file-pane--transfer { grid-column: 1 / -1; grid-row: 2; }
+}
+@container files (min-width: 56rem) {
+  .file-panes { grid-template-columns: minmax(0, 1fr) minmax(15rem, 0.6fr) minmax(0, 1fr); grid-template-rows: minmax(0, 1fr);
+                height: calc(100vh - 14rem); min-height: 28rem; }
+  .file-pane--transfer { grid-column: auto; grid-row: auto; }
+}
 .file-pane { display: flex; flex-direction: column; min-width: 0; min-height: 24rem; border: var(--sc-border-width-thin) solid var(--sc-color-border);
              border-radius: var(--sc-radius-4); background: var(--sc-color-surface); }
+.file-pane--transfer { background: var(--sc-color-surface-sunken); min-height: 0; }
+.file-pane--transfer .file-list-head { background: var(--sc-color-surface-sunken); }
+.file-pane--transfer .file-head h2 { margin: 0; padding-left: var(--sc-space-1); }
 .file-pane.drop { border-color: var(--sc-color-accent); box-shadow: 0 0 0 1px var(--sc-color-accent); }
 .file-head { display: flex; align-items: center; justify-content: space-between; gap: var(--sc-space-2); flex-wrap: wrap;
              padding: var(--sc-space-2); border-bottom: var(--sc-border-width-thin) solid var(--sc-color-border); }
@@ -243,6 +258,7 @@ details.fold > summary .sc-icon:first-child { transition: none; } }
 .crumbs { display: flex; align-items: center; gap: var(--sc-space-1); flex-wrap: wrap; min-height: var(--sc-size-control-md);
           padding: 0 var(--sc-space-3); font-size: var(--sc-type-label-size); line-height: var(--sc-type-label-leading); font-weight: var(--sc-type-label-weight); letter-spacing: var(--sc-type-label-tracking); }
 .crumbs:empty { display: none; }
+.crumbs .tag { margin: 0; }
 .crumbs button.link { font-weight: var(--sc-type-label-weight); text-decoration: none; }
 .crumbs button.link:hover { text-decoration: underline; }
 .crumbs [aria-current] { color: var(--sc-color-text); font-weight: var(--sc-font-weight-medium); overflow-wrap: anywhere; }
@@ -251,6 +267,8 @@ details.fold > summary .sc-icon:first-child { transition: none; } }
                background: var(--sc-color-surface-selected); border-top: var(--sc-border-width-thin) solid var(--sc-color-border-subtle);
                border-bottom: var(--sc-border-width-thin) solid var(--sc-color-border-subtle); }
 .file-selbar[hidden] { display: none; }
+.file-selbar button { max-width: 100%; }
+.file-hint { white-space: normal; }
 .file-body { flex: 1; min-height: 0; overflow: auto; padding: 0 var(--sc-space-1) var(--sc-space-1); }
 .file-body .gate { margin: var(--sc-space-5) auto; padding: 0 var(--sc-space-2); }
 .file-list-head, .file-list > li { display: grid; grid-template-columns: var(--sc-size-icon-sm) minmax(0, 1fr) 5rem 7.5rem 5.5rem;
@@ -288,10 +306,48 @@ details.fold > summary .sc-icon:first-child { transition: none; } }
 .files-progress[hidden] { display: none; }
 .files-progress-text { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
-@media (max-width: 40rem) {
-  .file-list-head, .file-list > li { grid-template-columns: var(--sc-size-icon-sm) minmax(0, 1fr) 4.5rem 5.5rem; }
-  .file-date { display: none; }
+/* A narrow column puts the size and date under the name, so names keep the width. */
+@container (max-width: 36rem) {
+  .file-list-head { grid-template-columns: var(--sc-size-icon-sm) minmax(0, 1fr); }
+  .file-list-head > :nth-child(n + 3) { display: none; }
+  .file-list:not(.file-drives) > li { grid-template-columns: var(--sc-size-icon-sm) auto minmax(0, 1fr) auto; row-gap: 0;
+                                      padding-top: var(--sc-space-1); padding-bottom: var(--sc-space-1); }
+  .file-list:not(.file-drives) > li > .file-name { grid-column: 2 / 4; }
+  .file-list:not(.file-drives) > li > .file-size { grid-column: 2; grid-row: 2; padding-left: calc(var(--sc-size-icon-sm) + var(--sc-space-2)); text-align: left; }
+  .file-list:not(.file-drives) > li > .file-size:empty { padding-left: var(--sc-size-icon-sm); }
+  .file-list:not(.file-drives) > li > .file-date { grid-column: 3; grid-row: 2; }
+  .file-list:not(.file-drives) > li > .file-actions { grid-column: 4; grid-row: 1 / 3; }
+  /* With a mouse, the row's buttons lie over the end of the name instead of keeping room free. */
+  @media (hover: hover) {
+    .file-list:not(.file-drives) > li { position: relative; }
+    .file-list:not(.file-drives) > li > .file-name { grid-column: 2 / 5; }
+    .file-list:not(.file-drives) > li > .file-actions { position: absolute; top: var(--sc-space-1); right: var(--sc-space-1); }
+    .file-list:not(.file-drives) > li:is(:hover, :focus-within) > .file-actions { background: var(--sc-color-surface-hover); border-radius: var(--sc-radius-2); }
+    .file-list:not(.file-drives) > li.selected:is(:hover, :focus-within) > .file-actions { background: var(--sc-color-surface-selected); }
+  }
 }
+
+/* ---- file viewer (a Dialog over the Files page) ---- */
+.viewer { padding: 0; overflow: hidden; }
+.viewer[open] { display: flex; flex-direction: column; }
+.viewer:focus { outline: none; }
+.viewer-head { display: flex; align-items: center; gap: var(--sc-space-2); padding: var(--sc-space-2) var(--sc-space-2) var(--sc-space-2) var(--sc-space-4);
+               border-bottom: var(--sc-border-width-thin) solid var(--sc-color-border); }
+.viewer-head h2 { display: block; margin: 0; }
+.viewer-icon { display: flex; color: var(--sc-color-text-muted); }
+.viewer-tools { display: flex; gap: var(--sc-space-1); margin-left: auto; }
+.viewer-stage { flex: 1; min-height: 0; display: flex; flex-direction: column; align-items: center; justify-content: center;
+                gap: var(--sc-space-4); padding: var(--sc-space-4); background: var(--sc-color-surface-sunken); }
+.viewer-stage img, .viewer-stage video { max-width: 100%; max-height: 100%; min-height: 0; object-fit: contain; }
+.viewer-stage audio { width: min(100%, 32rem); }
+.viewer-art { width: var(--sc-space-9); height: var(--sc-space-9); color: var(--sc-color-text-muted); }
+.viewer-stage:is([data-kind="text"], [data-kind="markdown"]) { align-items: stretch; justify-content: flex-start; }
+.viewer-stage > :is(.viewer-text, .prose) { flex: 1; min-height: 0; overflow: auto; max-width: none; border-radius: var(--sc-radius-4);
+                background: var(--sc-color-surface); border: var(--sc-border-width-thin) solid var(--sc-color-border); }
+.viewer-stage > .prose > * { max-width: var(--sc-size-prose-max); }
+.viewer-stage > .sc-callout { margin: 0; }
+.viewer-text { padding: var(--sc-space-4) var(--sc-space-5); white-space: pre-wrap; overflow-wrap: anywhere; tab-size: 4;
+               font-family: var(--sc-font-family-mono); font-size: var(--sc-type-code-size); line-height: var(--sc-font-leading-prose); }
 
 /* Split view needs room for two columns; narrower screens get the editor alone. */
 @media (max-width: 64rem) {

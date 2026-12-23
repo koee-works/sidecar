@@ -34,7 +34,7 @@ use std::sync::Arc;
 use std::time::UNIX_EPOCH;
 
 use axum::extract::{Path, Query, Request, State};
-use axum::http::{header, StatusCode};
+use axum::http::{header, HeaderMap, StatusCode};
 use axum::middleware::{self, Next};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, patch, post};
@@ -47,13 +47,14 @@ use nix::sys::statvfs::{fstatvfs, FsFlags};
 use nix::unistd::{syncfs, unlinkat, UnlinkatFlags};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
+use sidecar_hostlink::serve::{self, file_response, Wanted};
 use sidecar_proto::{is_usb_drive_id, Request as HelperRequest};
-use tokio::io::{AsyncReadExt, AsyncWriteExt};
+use tokio::io::AsyncWriteExt;
 use tokio::sync::{RwLock, RwLockReadGuard};
 use tokio_util::io::ReaderStream;
 
 use crate::files::{check_name, numbered, FilesError, Kind};
-use crate::files_api::{error, file_response, is_inline, saved_to_transfer};
+use crate::files_api::{counts_as_use, error, is_inline, saved_to_transfer};
 use crate::vault::{is_safe_name, new_id, VaultError};
 use crate::{helper, AppState};
 
@@ -708,12 +709,26 @@ async fn content(
     State(state): State<Arc<AppState>>,
     Path(id): Path<String>,
     Query(q): Query<ContentQuery>,
+    headers: HeaderMap,
 ) -> Response {
     match blocking(&state, move |d| d.open_file(&id, &q.path)).await {
         Ok((file, name, size)) => {
-            let body = tokio::fs::File::from_std(file).take(size);
-            let body = ReaderStream::with_capacity(body, READ_CHUNK);
-            file_response(&name, size, is_inline(&q.inline), body)
+            let part = match serve::wanted(&headers, size) {
+                Wanted::Whole => None,
+                Wanted::Part(p) => Some(p),
+                Wanted::Beyond => return serve::beyond(size),
+            };
+            let file = tokio::fs::File::from_std(file);
+            let body = match serve::read_part(file, part, size).await {
+                Ok(f) => ReaderStream::with_capacity(f, READ_CHUNK),
+                Err(e) => return FilesError::Io(e).into_response(),
+            };
+            let inline = is_inline(&q.inline);
+            if inline {
+                file_response(&name, size, inline, part, counts_as_use(state, body))
+            } else {
+                file_response(&name, size, inline, part, body)
+            }
         }
         Err(e) => e.into_response(),
     }

@@ -4,9 +4,11 @@ import { $, api, ApiError, errorBox, h, icon, skeleton, toast } from "../core.js
 import { vault, vaultGate } from "../vault.js";
 import { fact, fold, sections } from "../ui.js";
 import { addons, isInstalled } from "../addons.js";
+import { fileExt, openViewer, viewable, viewKind } from "../viewer.js";
 
 //
-// Two panes side by side, each showing one place:
+// Three columns. The left and right ones each show one place; the middle one is always the
+// transfer area, so files can wait there on their way between any two places. The places:
 // - "Sidecar": the owner's files, encrypted in the vault (/api/files).
 // - "Transfer area": the plain, flat folder the /host/ page and LocalSend use (/api/host/files).
 // - "USB drives": drives plugged into the Pi (/api/drives). The top level lists the drives;
@@ -17,17 +19,8 @@ import { addons, isInstalled } from "../addons.js";
 //   browser has folder access (Chrome, Edge), the pane can browse and save into the folder
 //   the owner picks, after the browser asks them. Elsewhere it shows files they pick, and
 //   files copied to it are downloaded. Nothing is installed on the host either way.
-// Copy sends the selection to the folder open in the other pane.
+// Copy sends the selection to the folder open in another column.
 
-const FILE_TYPES = {
-  // Only these open in the browser; everything else downloads. Mirrors inline_type() on
-  // the server, so a file can never run as a page on Sidecar's address.
-  pdf: "application/pdf", png: "image/png", jpg: "image/jpeg", jpeg: "image/jpeg", gif: "image/gif",
-  webp: "image/webp", webm: "video/webm", mp4: "video/mp4",
-  txt: "text/plain", md: "text/plain", markdown: "text/plain", log: "text/plain", csv: "text/plain",
-};
-function fileExt(name) { const i = name.lastIndexOf("."); return i > 0 ? name.slice(i + 1).toLowerCase() : ""; }
-function viewable(name) { return FILE_TYPES[fileExt(name)] || null; }
 const EXT_ICONS = {
   "file-music": ["mp3", "m4a", "aac", "flac", "ogg", "opus", "wav"],
   "file-video": ["mov", "mkv", "avi", "m4v"],
@@ -160,7 +153,7 @@ function transferPlace() {
       return {
         path: [],
         entries: r.files.map((f) => ({ ref: f.name, key: f.name, name: f.name, kind: "file", size: f.size, modified: f.modified_unix * 1000 })),
-        footer: `${fmtSize(r.used_bytes)} of ${fmtSize(r.max_total_bytes)} used · not encrypted · shared with the This computer page`,
+        footer: `${fmtSize(r.used_bytes)} of ${fmtSize(r.max_total_bytes)} used`,
       };
     },
     url(e, inline) { return url(e.name) + (inline ? "?inline=true" : ""); },
@@ -402,12 +395,14 @@ export function renderFiles(main, wanted) {
   // #/files/music/Music opens the Music add-on's folder on the left.
   const [wantedId, wantedFolder] = (wanted || "").split("/").map(decodeURIComponent);
   const left = filePane(wantedFolder ? `addon:${wantedId}:${wantedFolder}` : "vault");
+  const middle = filePane("transfer", true);
   const right = filePane("host");
-  left.other = right; right.other = left;
+  const panes = [left, middle, right];
+  const refreshOthers = (pane) => panes.forEach((o) => { if (o !== pane && o.place && o.place.id === pane.place.id) o.refresh(); });
   const info = fold("files-about", "shield-check", "How Sidecar keeps your files",
     h("dl", { class: "facts" },
       fact("hard-drive", "Sidecar", "Encrypted with your vault key, names included. Locking the vault hides them."),
-      fact("inbox", "Transfer area", "A plain drop box shared with the This computer page and LocalSend. Not encrypted, so move files to Sidecar to keep them."),
+      fact("inbox", "Transfer area", "The middle column: a plain drop box shared with the This computer page and LocalSend. Not encrypted, so move files to Sidecar to keep them."),
       fact("usb", "USB drives", "Drives plugged into Sidecar's own USB ports. Not encrypted by Sidecar. Eject a drive before you unplug it. FAT, exFAT, NTFS and Linux (ext4) drives work."),
       fact("blocks", "Add-on folders", "Folders such as Music, shown once that add-on is installed. Encrypted, and the add-on can read what you put there but not change it."),
       fact("laptop", "This computer",
@@ -415,13 +410,19 @@ export function renderFiles(main, wanted) {
           ? "Your browser asks before Sidecar can see a folder here, and Sidecar sees only that folder, only while this page is open."
           : "This browser can't open folders for Sidecar. Pick files or a folder to copy them in; copies to this computer go to your Downloads folder. Chrome and Edge can open folders.")));
   const card = h("section", { class: "card files-card", "aria-label": "Files" },
-    h("div", { class: "file-panes" }, left.el, right.el), status, info);
-  main.append(h("div", { class: "page" },
+    h("div", { class: "file-panes" }, panes.map((p) => p.el)), status, info);
+  main.append(h("div", { class: "page page--wide" },
     h("div", { class: "page-head" }, h("div", {}, h("h1", {}, icon("folder", "sc-icon--md"), "Files"),
-      h("p", { class: "muted" }, "Your files on Sidecar, on USB drives plugged into it, and on this computer when the browser allows it."))),
+      h("p", { class: "muted" }, "Pick files on the left or right. Copy them straight across, or leave them in the transfer area in between."))),
     sections(card)));
 
-  // One copy at a time; the progress strip below the panes shows it.
+  // The open viewer, if any. It goes when the vault locks, along with what it shows.
+  let closeViewer = () => {};
+  let viewerNeedsVault = false;
+  const onLock = () => { if (viewerNeedsVault && vault.state !== "unlocked") closeViewer(); };
+  vault.listeners.add(onLock);
+
+  // One copy at a time; the progress strip below the columns shows it.
   let job = null;
   function progress(text, frac) {
     status.hidden = false;
@@ -437,7 +438,7 @@ export function renderFiles(main, wanted) {
     job = new AbortController();
     try { await fn(job.signal); }
     catch (e) { if (!(e.body && e.body.code === "aborted")) toast(e.message || String(e)); else toast("Stopped."); }
-    finally { job = null; done(); left.refresh(); right.refresh(); }
+    finally { job = null; done(); panes.forEach((p) => p.refresh()); }
   }
 
   /** Copy (or move, within Sidecar) the selection of `from` into the folder open in `to`. */
@@ -518,18 +519,20 @@ export function renderFiles(main, wanted) {
     });
   }
 
-  function filePane(start) {
-    const pane = { place: null, folder: null, parents: [], entries: [], selected: new Set(), other: null };
-    const switcher = h("div", { class: "segmented", role: "group", "aria-label": "Place" });
+  /** One column. A `fixed` one stays on the place it starts with, under a heading. */
+  function filePane(start, fixed) {
+    const pane = { place: null, folder: null, parents: [], entries: [], selected: new Set() };
+    const switcher = fixed ? h("h2", {}, icon("inbox"), "Transfer area")
+      : h("div", { class: "segmented", role: "group", "aria-label": "Place" });
     const crumbs = h("div", { class: "crumbs", role: "navigation", "aria-label": "Folder" });
     const tools = h("div", { class: "row file-tools" });
     const selbar = h("div", { class: "file-selbar", hidden: true });
     const body = h("div", { class: "file-body" });
     const foot = h("div", { class: "meta file-foot" });
     const fileInput = h("input", { type: "file", multiple: true, hidden: true, onchange: () => { upload(pane, fileInput.files); fileInput.value = ""; } });
-    pane.el = h("div", { class: "file-pane" }, h("div", { class: "file-head" }, switcher, tools), crumbs, selbar, body, foot, fileInput);
+    pane.el = h("div", { class: fixed ? "file-pane file-pane--transfer" : "file-pane", role: "group", "aria-label": fixed ? "Transfer area" : start === "host" ? "Right column" : "Left column" }, h("div", { class: "file-head" }, switcher, tools), crumbs, selbar, body, foot, fileInput);
 
-    const places = () => [["vault", "Sidecar", "hard-drive"], ["transfer", "Transfer area", "inbox"],
+    const places = () => [["vault", "Sidecar", "hard-drive"],
       ...addonFolders().map(([a, name]) => [`addon:${a.id}:${name}`, name, a.icon]), ["usb", "USB drives", "usb"], ["host", "This computer", "laptop"]];
     const addonFolders = () => addons.list.filter(isInstalled).flatMap((a) => a.folders.map((name) => [a, name]));
     const hostState = { place: null };
@@ -559,6 +562,7 @@ export function renderFiles(main, wanted) {
     }
 
     function drawSwitcher() {
+      if (fixed) return;
       switcher.replaceChildren(...places().map(([pid, label, ic]) => h("button", {
         type: "button", "aria-pressed": String(!!pane.place && pid === pane.place.id), "aria-label": label, title: label, onclick: () => setPlace(pid),
       }, icon(ic), h("span", { class: "place-label" }, pid === "usb" ? "USB" : label))));
@@ -628,7 +632,7 @@ export function renderFiles(main, wanted) {
         renderTools();
         renderCrumbs(r.path);
         renderList();
-        if (pane.other && pane.other.place) pane.other.renderSel();
+        for (const o of panes) if (o !== pane && o.place) o.renderSel();
       } catch (e) {
         if (pane.place !== p) return;
         if (e.status === 404 && pane.folder !== p.root) { pane.folder = p.root; pane.parents = p.root ? [p.root] : []; return refresh(); }
@@ -637,6 +641,19 @@ export function renderFiles(main, wanted) {
     }
     pane.refresh = () => refresh();
     pane.renderSel = () => renderSel();
+    /** Lists again after a change made elsewhere, keeping the selection. Leaves an unchanged list alone. */
+    pane.reload = async () => {
+      const p = pane.place, folder = pane.folder;
+      const r = await p.list(folder, pane.parents).catch(() => null); // the next change may work
+      if (!r || pane.place !== p || pane.folder !== folder || body.querySelector(".skeleton")) return;
+      const key = (list) => JSON.stringify(list.map((e) => [e.key, e.size, e.modified]));
+      foot.textContent = r.footer || "";
+      if (key(r.entries) === key(pane.entries)) return;
+      pane.entries = r.entries;
+      const still = new Set(r.entries.map((e) => e.key));
+      for (const k of pane.selected) if (!still.has(k)) pane.selected.delete(k);
+      renderList();
+    };
 
     function go(ref, parents) {
       pane.folder = ref;
@@ -646,6 +663,10 @@ export function renderFiles(main, wanted) {
 
     function renderCrumbs(path) {
       const p = pane.place;
+      if (fixed) {
+        crumbs.replaceChildren(h("span", { class: "tag" }, icon("lock-open"), "Not encrypted"));
+        return;
+      }
       const items = [];
       const rootLabel = p.id === "host" ? (p.rootName || p.label) : p.label;
       // Host paths are handles from the root down; Sidecar paths are folder entries.
@@ -700,9 +721,9 @@ export function renderFiles(main, wanted) {
       if (!pane.entries.length) {
         body.replaceChildren(h("div", { class: "file-empty" },
           icon(p.id === "transfer" ? "inbox" : "folder-open", "sc-icon--lg"),
-          h("p", {}, p.id === "transfer" ? "The transfer area is empty."
+          h("p", {}, p.id === "transfer" ? "Nothing waiting. Drop files here, or select some on either side and copy them in."
             : p.picked ? "Nothing here."
-            : p.canUpload ? "This folder is empty. Drop files here, or copy them from the other side." : "This folder is empty.")));
+            : p.canUpload ? "This folder is empty. Drop files here, or copy them from another column." : "This folder is empty.")));
         renderSel();
         return;
       }
@@ -742,7 +763,7 @@ export function renderFiles(main, wanted) {
           await p.eject(id);
           toast(`You can unplug ${p.nameOf(id)} now.`);
           if (pane.place === p && pane.folder) go(null, []); else refresh();
-          if (pane.other.place && pane.other.place.id === "usb") pane.other.refresh();
+          panes.forEach((o) => { if (o !== pane && o.place && o.place.id === "usb") o.refresh(); });
         } catch (err) { toast(err.message); refresh(); }
       } }, "Eject");
       return b;
@@ -809,6 +830,12 @@ export function renderFiles(main, wanted) {
         else go(e.ref, []);
         return;
       }
+      if (viewKind(e.name)) {
+        const files = pane.entries.filter((x) => x.kind === "file" && viewKind(x.name));
+        closeViewer = openViewer(files, files.indexOf(e), p, fileIcon);
+        viewerNeedsVault = !!p.needsVault;
+        return;
+      }
       if (!viewable(e.name)) {
         if (p.url) downloadUrl(p.url(e, false));
         else toast(`Sidecar can't show “${e.name}”. Open it from this computer's own file explorer.`);
@@ -833,7 +860,7 @@ export function renderFiles(main, wanted) {
           toast(`Deleted “${e.name}”.`);
         } catch (err) { toast(err.message); }
         refresh();
-        if (pane.other.place && pane.other.place.id === pane.place.id) pane.other.refresh();
+        refreshOthers(pane);
       });
       return b;
     }
@@ -880,22 +907,38 @@ export function renderFiles(main, wanted) {
       input.start();
     }
 
+    /** The button that sends the selection to the folder open in `to`, or why there's none. */
+    function sendTo(to, items) {
+      const p = pane.place, op = to.place;
+      if (op.needsVault && vault.state !== "unlocked") return { hint: "Unlock Sidecar to copy there." };
+      if (p.id === "vault" && op.id === "vault") {
+        if (pane.folder === to.folder) return {};
+        return { button: h("button", { type: "button", class: "small", onclick: () => move(pane, to, items) }, icon("folder-input"), h("span", { class: "name" }, `Move to ${to.where()}`)) };
+      }
+      if (op.readOnly) return { hint: op.id === "usb" && !to.folder ? "Open a drive to copy to it." : "The open drive is read-only." };
+      if ((p.id === "host" && op.id === "host") || (p.addon && op.addon)) return {};
+      // The transfer area is flat, so a folder on its own has nowhere to go.
+      if (op.flat && items.every((e) => e.kind === "folder")) return { hint: "The transfer area holds files, not folders." };
+      const dest = op.id === "host" && !op.writable ? "Downloads" : to.where();
+      return { button: h("button", { type: "button", class: fixed || op.flat ? "ghost small" : "small", title: `Copy to ${dest}`, onclick: () => copy(pane, to, items) },
+        icon(op.icon), h("span", { class: "name" }, `Copy to ${dest}`)) };
+    }
+
     function renderSel() {
       const n = pane.selected.size;
       selbar.hidden = n === 0;
       if (!n) { selbar.replaceChildren(); return; }
       const items = pane.entries.filter((e) => pane.selected.has(e.key));
-      const other = pane.other;
-      const op = other.place;
       const p = pane.place;
-      let target = null;
-      if (op && p.id === "vault" && op.id === "vault") {
-        target = h("button", { type: "button", class: "small", onclick: () => move(pane, other, items) }, icon("folder-input"), `Move to ${other.where()}`);
-      } else if (op && !(p.id === "host" && op.id === "host") && !(p.id === "transfer" && op.id === "transfer") && !(p.addon && op.addon) &&
-                 !op.readOnly &&
-                 !(op.needsVault && vault.state !== "unlocked")) {
-        const dest = op.id === "host" && !op.writable ? "Downloads" : other.where();
-        target = h("button", { type: "button", class: "small", onclick: () => copy(pane, other, items) }, icon("copy"), `Copy to ${dest}`);
+      // Straight across first, then the transfer area.
+      const others = [left, right, middle].filter((o) => o !== pane && o.place);
+      const targets = [], hints = [];
+      const seen = new Set();
+      for (const o of others) {
+        const { button, hint } = sendTo(o, items);
+        // Both sides can show the same folder: offer it once.
+        if (button && !seen.has(button.textContent)) { seen.add(button.textContent); targets.push(button); }
+        if (hint && !hints.includes(hint)) hints.push(hint);
       }
       const del = p.remove ? h("button", { type: "button", class: "danger small", onclick: async () => {
         if (del.dataset.armed !== "1") {
@@ -908,11 +951,10 @@ export function renderFiles(main, wanted) {
         for (const e of items) { try { await p.remove(e); } catch { failed++; } }
         toast(failed ? `${failed} item${failed === 1 ? "" : "s"} couldn't be deleted.` : `Deleted ${n} item${n === 1 ? "" : "s"}.`);
         refresh();
+        refreshOthers(pane);
       } }, "Delete") : null;
-      selbar.replaceChildren(...[h("span", { class: "meta" }, `${n} selected`), target,
-        p.id === "host" && op && op.id === "host" ? h("span", { class: "meta" }, "Pick Sidecar on the other side to copy.") : null,
-        op && op.readOnly ? h("span", { class: "meta" }, op.id === "usb" && !other.folder ? "Open a drive on the other side to copy to it." : "The drive on the other side is read-only.") : null,
-        del, h("button", { type: "button", class: "ghost small", onclick: () => { pane.selected.clear(); renderList(); } }, "Clear")].filter(Boolean));
+      selbar.replaceChildren(...[h("span", { class: "meta" }, `${n} selected`), ...targets,
+        ...hints.map((t) => h("span", { class: "meta file-hint" }, t)), del, h("button", { type: "button", class: "ghost small", onclick: () => { pane.selected.clear(); renderList(); } }, "Clear")].filter(Boolean));
     }
 
     // Files dragged in from the desktop upload into Sidecar places.
@@ -927,7 +969,7 @@ export function renderFiles(main, wanted) {
       if (!pane.place || !pane.place.canUpload) return;
       ev.preventDefault();
       const files = [...ev.dataTransfer.files].filter((f) => f.size > 0 || f.type);
-      if (!files.length) { toast("Drop files, not folders. To copy a folder, open it on the other side."); return; }
+      if (!files.length) { toast("Drop files, not folders. To copy a folder, open it on the left or right."); return; }
       upload(pane, files);
     });
 
@@ -948,5 +990,13 @@ export function renderFiles(main, wanted) {
     return pane;
   }
 
-  return () => { if (job) job.abort(); left.dispose(); right.dispose(); };
+  // Files also arrive from the This computer page and LocalSend: show them as they land.
+  const events = new EventSource("/api/host/events");
+  events.onmessage = (m) => {
+    let ev;
+    try { ev = JSON.parse(m.data); } catch { return; }
+    if (ev.type === "files_changed" && !job) middle.reload();
+  };
+
+  return () => { if (job) job.abort(); events.close(); closeViewer(); vault.listeners.delete(onLock); panes.forEach((p) => p.dispose()); };
 }

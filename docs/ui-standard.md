@@ -108,7 +108,7 @@ The Gruvbox, Nord and Catppuccin themes set the same tokens from their own palet
 | DataList | `.sc-dl` | `dl.facts` |
 | Kbd / Code | `kbd`, `code` | |
 | Separator / Progress / Skeleton | `.sc-separator`, `.sc-progress`, `.sc-skeleton` | `.files-bar`, `.skeleton` |
-| Popover / Dialog | `.sc-popover`, `.sc-dialog` | `#toast`, `.change-panel` |
+| Popover / Dialog | `.sc-popover`, `.sc-dialog` + `--full` | `#toast`, `.change-panel` |
 | Tooltip | `.sc-tooltip`, for icon-only controls (`js/sidebar.js` shows it in the sidebar) | |
 
 `design/preview.html` shows every component, variant, size and token in every theme and

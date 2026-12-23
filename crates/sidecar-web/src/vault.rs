@@ -655,6 +655,12 @@ impl BlobOpener {
         Ok(())
     }
 
+    /// Goes to chunk `n`, to read part of a file. Each chunk still proves itself, but only
+    /// reading to the end shows that the file wasn't cut short.
+    pub fn skip_to(&mut self, n: u32) {
+        self.counter = n;
+    }
+
     /// Opens the next chunk. A full-size chunk ([`STREAM_SEALED_CHUNK`] bytes) is never the
     /// last; anything shorter is. Fails if the chunk was altered, moved or swapped.
     pub fn open(&mut self, sealed: &[u8]) -> Result<Zeroizing<Vec<u8>>> {

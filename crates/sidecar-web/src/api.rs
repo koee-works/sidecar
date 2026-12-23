@@ -42,6 +42,7 @@ const JS_MODULES: &[(&str, &str)] = js_modules![
     "heartbeat.js",
     "statusbar.js",
     "addons.js",
+    "viewer.js",
     "pages/home.js",
     "pages/addons.js",
     "pages/notes.js",
@@ -1042,6 +1043,20 @@ mod tests {
         assert_eq!(v["state"], "uninitialized");
     }
 
+    /// GETs part of a file.
+    async fn part(app: &Router, uri: &str, range: &str) -> (StatusCode, HeaderMap, Vec<u8>) {
+        let req = axum::http::Request::builder()
+            .uri(uri)
+            .header("Remote-User", "karl")
+            .header("Range", range)
+            .body(Body::empty())
+            .unwrap();
+        let res = app.clone().oneshot(req).await.unwrap();
+        let (s, h) = (res.status(), res.headers().clone());
+        let b = res.into_body().collect().await.unwrap().to_bytes();
+        (s, h, b.to_vec())
+    }
+
     async fn raw(
         app: &Router,
         method: &str,
@@ -1109,6 +1124,11 @@ mod tests {
             .to_str()
             .unwrap()
             .starts_with("inline"));
+        let (s, _, body) = part(&app, plan, "bytes=1-2").await;
+        assert_eq!(
+            (s, body.as_slice()),
+            (StatusCode::PARTIAL_CONTENT, b"ac".as_slice())
+        );
         let page = "/api/drives/sda1/content?path=page.html&inline=1";
         let (_, h, _) = raw(&app, "GET", page, vec![]).await;
         assert!(h["content-disposition"]
@@ -1272,6 +1292,36 @@ mod tests {
             .unwrap()
             .starts_with("inline"));
 
+        // Players skip ahead by asking for part of the file.
+        let long: Vec<u8> = (0..200_000u32).map(|i| (i * 7 % 251) as u8).collect();
+        let (_, _, b) = raw(&app, "PUT", "/api/files/upload?name=a.mp4", long.clone()).await;
+        let film: serde_json::Value = serde_json::from_slice(&b).unwrap();
+        let film = format!(
+            "/api/files/{}/content?inline=1",
+            film["id"].as_str().unwrap()
+        );
+        for (range, from, to) in [
+            ("bytes=0-", 0, 200_000),
+            ("bytes=0-0", 0, 1),
+            ("bytes=65535-65536", 65_535, 65_537),
+            ("bytes=65536-131071", 65_536, 131_072),
+            ("bytes=70000-199999", 70_000, 200_000),
+            ("bytes=-5", 199_995, 200_000),
+        ] {
+            let (s, h, b) = part(&app, &film, range).await;
+            assert_eq!(s, StatusCode::PARTIAL_CONTENT, "{range}");
+            assert!(b == long[from..to], "{range}: {} bytes", b.len());
+            assert_eq!(h["content-length"], (to - from).to_string().as_str());
+            assert_eq!(
+                h["content-range"],
+                format!("bytes {from}-{}/200000", to - 1).as_str()
+            );
+            assert_eq!(h["content-type"], "video/mp4");
+        }
+        let (s, h, _) = part(&app, &film, "bytes=200000-").await;
+        assert_eq!(s, StatusCode::RANGE_NOT_SATISFIABLE);
+        assert_eq!(h["content-range"], "bytes */200000");
+
         // Pages never render inline.
         let (_, _, b) = raw(
             &app,
@@ -1322,6 +1372,11 @@ mod tests {
         assert_eq!(
             std::fs::read(tmp.path().join("transfer/x.html")).unwrap(),
             b"<script>"
+        );
+        let (s, _, b) = part(&app, "/api/host/files/x.html", "bytes=1-3").await;
+        assert_eq!(
+            (s, b.as_slice()),
+            (StatusCode::PARTIAL_CONTENT, b"scr".as_slice())
         );
         let (s, v) = send(
             &app,
@@ -1798,6 +1853,14 @@ mod tests {
             std::fs::read_to_string(root.join("song.txt")).unwrap(),
             "\"la la\""
         );
+
+        let song = format!("{base}/content?path=song.txt&inline=1");
+        let (s, h, b) = part(&app, &song, "bytes=-3").await;
+        assert_eq!(
+            (s, b.as_slice()),
+            (StatusCode::PARTIAL_CONTENT, b"la\"".as_slice())
+        );
+        assert_eq!(h["content-range"], "bytes 4-6/7");
 
         // An add-on from a file has the folders the manager made for it.
         std::fs::create_dir_all(tmp.path().join("addons/mine/folders/Photos")).unwrap();
