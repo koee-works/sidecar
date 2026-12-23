@@ -1,4 +1,4 @@
-// Home page: status tiles and app tiles.
+// Home page: status tiles, clock, calendar, usage and app tiles.
 
 import { $, api, h, icon } from "../core.js";
 import { vault } from "../vault.js";
@@ -6,12 +6,23 @@ import { KIND, setStatus, statusTile, TS_STATE } from "../ui.js";
 import { sleepBanner } from "../power.js";
 import { updateNotice } from "../update.js";
 import { addons, isInstalled } from "../addons.js";
+import { gone } from "../heartbeat.js";
+import { clockCard } from "../home/clock.js";
+import { calendarCard } from "../home/calendar.js";
+import { usageCard } from "../home/usage.js";
+
+const USAGE_EVERY_MS = 3000;
 
 export function renderHome(main) {
   const internet = statusTile("Internet", "globe");
   const tailscale = statusTile("Home network (Tailscale)", "house");
   const vaultTile = statusTile("Vault", "lock");
   const asleep = sleepBanner();
+  const clock = clockCard();
+  const calendar = calendarCard();
+  const usage = usageCard();
+  const tick = () => { const now = new Date(); clock.tick(now); calendar.tick(now); };
+  const measure = () => { if (!document.hidden && !gone) usage.refresh(); };
   const tiles = h("div", { class: "tiles" });
   const tile = (href, ic, name, text) => h("a", { class: "tile", href }, icon(ic, "sc-icon--lg"), h("strong", {}, name), h("span", {}, text));
   const drawTiles = () => tiles.replaceChildren(
@@ -27,8 +38,14 @@ export function renderHome(main) {
     asleep,
     updateNotice(),
     h("div", { class: "status-strip" }, internet.el, tailscale.el, vaultTile.el),
+    h("div", { class: "home-cards-room" }, h("div", { class: "home-cards" }, clock.el, calendar.el, usage.el)),
     h("h3", {}, icon("app-window"), "Apps"),
     tiles));
+
+  tick();
+  measure();
+  // The processor's load is the difference between two readings, so take the second one soon.
+  const timers = [setInterval(tick, 1000), setInterval(measure, USAGE_EVERY_MS), setTimeout(measure, 1000)];
 
   api("GET", "/api/network").then((n) => {
     if (!n.primary) return setStatus(internet, "Offline", "warn");
@@ -49,5 +66,5 @@ export function renderHome(main) {
     st === "unlocked" ? "ok" : "warn");
   vault.refresh().then(() => showVault(vault.state)).catch(() => setStatus(vaultTile, "Unknown", "warn"));
   vault.listeners.add(showVault);
-  return () => { vault.listeners.delete(showVault); addons.listeners.delete(drawTiles); asleep.dispose(); };
+  return () => { timers.forEach(clearInterval); vault.listeners.delete(showVault); addons.listeners.delete(drawTiles); asleep.dispose(); };
 }

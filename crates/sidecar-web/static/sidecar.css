@@ -28,6 +28,7 @@ h4 { font-size: var(--sc-type-label-size); line-height: var(--sc-type-label-lead
 
 /* Type roles as classes, for text that isn't a heading element. */
 .sc-text-display    { font-size: var(--sc-type-display-size); line-height: var(--sc-type-display-leading); font-weight: var(--sc-type-display-weight); letter-spacing: var(--sc-type-display-tracking); font-variant-numeric: tabular-nums; }
+.sc-text-clock      { font-size: var(--sc-type-clock-size); line-height: var(--sc-type-clock-leading); font-weight: var(--sc-type-clock-weight); letter-spacing: var(--sc-type-clock-tracking); font-variant-numeric: tabular-nums; }
 .sc-text-title      { font-size: var(--sc-type-title-size); line-height: var(--sc-type-title-leading); font-weight: var(--sc-type-title-weight); letter-spacing: var(--sc-type-title-tracking); }
 .sc-text-heading    { font-size: var(--sc-type-heading-size); line-height: var(--sc-type-heading-leading); font-weight: var(--sc-type-heading-weight); letter-spacing: var(--sc-type-heading-tracking); }
 .sc-text-subheading { font-size: var(--sc-type-subheading-size); line-height: var(--sc-type-subheading-leading); font-weight: var(--sc-type-subheading-weight); letter-spacing: var(--sc-type-subheading-tracking); }
@@ -371,6 +372,19 @@ kbd, .sc-kbd {
 .sc-progress, .files-bar { height: calc(var(--sc-space-2) * 0.75); border-radius: var(--sc-radius-full); overflow: hidden;
   background: var(--sc-color-surface-hover); box-shadow: inset 0 0 0 1px var(--sc-color-border-subtle); }
 .sc-progress > span, .files-bar span { display: block; height: 100%; background: var(--sc-color-accent-fill); }
+
+.sc-progress--warn > span { background: var(--sc-color-warn); }
+
+/* Calendar. Radix has none, so it's a Radix Table (ghost) of days the size of a size 2
+   control; today is filled like a solid button. */
+.sc-calendar { width: 100%; border-collapse: collapse; table-layout: fixed; text-align: center; font-variant-numeric: tabular-nums;
+  font-size: var(--sc-type-body-size); line-height: var(--sc-type-body-leading); letter-spacing: var(--sc-type-body-tracking); }
+.sc-calendar th { padding: 0 0 var(--sc-space-1); color: var(--sc-color-text-muted);
+  font-size: var(--sc-type-caption-size); line-height: var(--sc-type-caption-leading); font-weight: var(--sc-type-caption-weight); letter-spacing: var(--sc-type-caption-tracking); }
+.sc-calendar td { padding: 0; }
+.sc-calendar td > time { display: grid; place-items: center; width: var(--sc-size-control-md); height: var(--sc-size-control-md); margin: 0 auto; border-radius: var(--sc-radius-2); }
+.sc-calendar .is-outside { color: var(--sc-color-text-muted); }
+.sc-calendar [aria-current="date"] > time { background: var(--sc-color-accent-fill); color: var(--sc-color-on-accent); font-weight: var(--sc-font-weight-bold); }
 
 /* Skeleton (Radix Skeleton): pulses between steps 3 and 4. */
 .sc-skeleton, .skeleton { height: var(--sc-space-3); border-radius: var(--sc-radius-1); background: var(--sc-color-surface-hover); margin: var(--sc-space-3) 0;

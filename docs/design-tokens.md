@@ -71,7 +71,7 @@ Rules of thumb (the full list is in [ui-standard.md](ui-standard.md)):
   downloaded), Radix `size-1..9`, `line-height-1..9`, `letter-spacing-1..9`, weights
   `light` `regular` `medium` `bold`, and `leading-prose` for long-form reading.
 - **type**: roles that set size, line height, weight and letter spacing together, each a
-  Radix text size: `display` 7, `title` 6, `heading` 4, `subheading` 3, `stat` 6, `body` 2,
+  Radix text size: `clock` 8, `display` 7, `title` 6, `heading` 4, `subheading` 3, `stat` 6, `body` 2,
   `label` 2 medium, `caption` 1, `code`. Classes `.sc-text-<role>`.
 - **layout**: `page-pad`, `gap`, `card-pad`, `stack`, `row-pad`, built from the space scale.
 - **space**: Radix `space-1..9` (4 to 64px).
@@ -119,6 +119,15 @@ which connection), live download and upload speed, Tailscale, VPN, vault, and wh
 Sidecar is answering. Speeds come from `/api/traffic` (byte counters read from
 `/proc/net/dev`, no helper needed) sampled every 2 s; the rest refresh every 15 s and pause
 while the tab is hidden.
+
+## Clock, calendar and usage
+
+Three cards on Home (`static/js/home/`). The clock and calendar use the browser's own time,
+time zone and language, so they work offline and ask the Sidecar nothing. The calendar has
+no events; one that keeps them is for an add-on. Usage comes from `/api/usage` (`/proc`,
+`/sys/class/thermal` and the disk, no helper needed) every 3 s while Home is open and the
+tab is visible. Like the network speeds, the processor's load is worked out in the browser
+from two readings.
 
 ## Changing a token
 

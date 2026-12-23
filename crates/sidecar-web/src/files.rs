@@ -301,14 +301,23 @@ struct SweepState {
     swept: bool,
 }
 
-/// Free bytes on the file system holding `dir`.
-pub fn disk_free(dir: &Path) -> Option<u64> {
+/// Free and total bytes on the file system holding `dir`.
+fn disk_space(dir: &Path) -> Option<(u64, u64)> {
     let mut probe = dir.to_path_buf();
     while !probe.exists() {
         probe = probe.parent()?.to_path_buf();
     }
     let st = nix::sys::statvfs::statvfs(&probe).ok()?;
-    Some((st.blocks_available() as u64).saturating_mul(st.fragment_size() as u64))
+    let bytes = |blocks: u64| blocks.saturating_mul(st.fragment_size() as u64);
+    Some((
+        bytes(st.blocks_available() as u64),
+        bytes(st.blocks() as u64),
+    ))
+}
+
+/// Free bytes on the file system holding `dir`.
+pub fn disk_free(dir: &Path) -> Option<u64> {
+    disk_space(dir).map(|(free, _)| free)
 }
 
 impl Files {
@@ -392,6 +401,11 @@ impl Files {
                 }
             }
         }
+    }
+
+    /// Free and total bytes on the file system holding the files.
+    pub fn disk_space(&self) -> Option<(u64, u64)> {
+        disk_space(&self.dir)
     }
 
     pub fn free_bytes(&self) -> Option<u64> {
