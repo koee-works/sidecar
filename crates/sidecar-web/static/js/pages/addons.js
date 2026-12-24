@@ -39,6 +39,7 @@ function facts(a) {
     fact("globe", "Network", NETWORK[a.network]),
     fact("lock", "Your data", ["Encrypted with your vault. It sees only what you put in ",
       a.folders.length ? a.folders.map((f, i) => [i ? ", " : "", isInstalled(a) ? h("a", { href: filesLink(a, f) }, `its ${f} folder`) : `its ${f} folder`]).flat() : "it", "."]),
+    a.locks_with_vault ? fact("lock-keyhole", "Vault lock", "Always stops and closes when the vault locks. This can't be turned off.") : null,
     fact("memory-stick", "Memory", `Up to ${a.memory_mb} MB${addons.memoryLimits ? "" : " (not enforced on this Sidecar)"}`),
     a.state === "available" ? fact("download", "Download", `${a.download_mb} MB, needs internet once`) : null,
     fact("tag", "Version", [a.version, a.website ? [" · ", h("a", { href: a.website, target: "_blank", rel: "noopener noreferrer" }, "Website")] : null]),
@@ -54,6 +55,7 @@ function options(a) {
     }) }, s.choices.map((c) => h("option", { value: c.value, selected: c.value === s.value }, c.label)));
     return h("div", { class: "field" }, h("label", { for: id }, s.label), sel);
   });
+  if (a.locks_with_vault) return fields.length ? h("div", { class: "addon-options" }, fields) : null;
   const id = `keep-${a.id}`;
   const keep = h("input", { type: "checkbox", role: "switch", class: "sc-switch", id, checked: a.keep_running,
     onchange: () => change(keep, () => api("PUT", `/api/addons/${a.id}/options`, { keep_running: keep.checked })) });
@@ -226,7 +228,7 @@ export function renderAddon(main, id) {
   async function open(a) {
     if (!a.url) return message(h("h1", {}, `${a.name} has no address`), h("p", { class: "muted" }, "Add-on pages need Sidecar's front door, which isn't part of this setup."));
     // A frame can't show the browser's certificate warning; it just stays empty. Ask first.
-    try { await fetch(a.url, { mode: "no-cors", credentials: "include", cache: "no-store" }); }
+    try { await fetch(new URL(".well-known/sidecar-ping", a.url), { mode: "no-cors", credentials: "include", cache: "no-store" }); }
     catch {
       if (closed) return;
       return message(h("h1", {}, `Let ${a.name} open here`),
@@ -240,7 +242,8 @@ export function renderAddon(main, id) {
       h("h1", {}, icon(a.icon), a.name),
       h("div", { class: "row" }, a.from_file ? notReviewed() : null,
         a.folders.map((f) => h("a", { class: "button ghost small", href: filesLink(a, f) }, icon("folder"), addLabel(a, f))),
-        h("a", { class: "button ghost small", href: a.url, target: "_blank", rel: "noopener noreferrer" }, icon("external-link"), "Open in a tab"))));
+        // The dashboard closes its own frame when the vault locks, but not another tab.
+        a.locks_with_vault ? null : h("a", { class: "button ghost small", href: a.url, target: "_blank", rel: "noopener noreferrer" }, icon("external-link"), "Open in a tab"))));
     showFrame(a);
   }
 

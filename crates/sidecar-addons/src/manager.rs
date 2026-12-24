@@ -68,6 +68,12 @@ impl Saved {
     }
 }
 
+/// Whether an add-on stays open when the vault locks: the owner's choice, unless the add-on
+/// rules it out. Also when it was chosen before an update of the add-on ruled it out.
+fn stays_open(m: &Manifest, i: &Installed) -> bool {
+    i.keep_running && !m.locks_with_vault
+}
+
 /// What happened last, for the page. Not saved.
 #[derive(Debug, Clone, PartialEq, Eq)]
 enum Progress {
@@ -130,7 +136,8 @@ pub fn describe(
             .collect(),
         state,
         error,
-        keep_running: installed.is_some_and(|i| i.keep_running),
+        keep_running: installed.is_some_and(|i| stays_open(m, i)),
+        locks_with_vault: m.locks_with_vault,
         has_kept_data,
     }
 }
@@ -400,6 +407,7 @@ impl Manager {
             slot,
             uid: system::uid_of(&render::user(&m.id)).unwrap_or(u32::MAX - 1),
             state_dir: self.state_dir.clone(),
+            domain: self.domain.clone(),
         }
     }
 
@@ -435,7 +443,7 @@ impl Manager {
         let all = self.saved.lock().unwrap().installed.clone();
         let mut problem = synced.err();
         for (id, i) in all {
-            if i.keep_running {
+            if self.manifest(&id).is_ok_and(|m| stays_open(&m, &i)) {
                 continue;
             }
             if let Err(e) = self.stop(&id).await {
@@ -1005,6 +1013,9 @@ impl Manager {
                 bail!("that isn't one of the choices");
             }
         }
+        if keep_running == Some(true) && m.locks_with_vault {
+            bail!("{} always locks with the vault", m.name);
+        }
         let mut after = before.clone();
         after.settings.extend(settings);
         after.keep_running = keep_running.unwrap_or(before.keep_running);
@@ -1039,7 +1050,7 @@ impl Manager {
             let old = std::fs::read_to_string(&path).ok();
             let new = installed
                 .get(&m.id)
-                .map(|i| render::caddy_site(m, &self.place(m, i.slot), &self.domain));
+                .map(|i| render::caddy_site(m, &self.place(m, i.slot)));
             if old == new {
                 continue;
             }
@@ -1152,6 +1163,30 @@ mod tests {
         // Without the vault's key nothing can be installed.
         assert!(again.install("music").is_err());
         assert!(again.install("../music").is_err());
+    }
+
+    #[tokio::test]
+    async fn some_addons_always_lock_with_the_vault() {
+        let tmp = tempfile::tempdir().unwrap();
+        let m = Manager::load(tmp.path(), "x.example").unwrap();
+        let open = Installed {
+            keep_running: true,
+            ..Default::default()
+        };
+        m.save(|s| {
+            s.installed.insert("music".into(), open.clone());
+            s.installed
+                .insert("vaultwarden".into(), Installed::default());
+        })
+        .unwrap();
+        let keep = |id| m.set_options(id, BTreeMap::new(), Some(true));
+        keep("music").await.unwrap();
+        let e = keep("vaultwarden").await.unwrap_err();
+        assert!(e.to_string().contains("always locks"), "{e}");
+        assert!(!m.installed("vaultwarden").unwrap().keep_running);
+        // Chosen for a version that still allowed it.
+        assert!(stays_open(&m.manifest("music").unwrap(), &open));
+        assert!(!stays_open(&m.manifest("vaultwarden").unwrap(), &open));
     }
 
     fn own(id: &str, version: &str) -> String {

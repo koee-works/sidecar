@@ -1,7 +1,7 @@
 # Add-ons
 
 Add-ons are optional apps that run on the Sidecar beside its own: Navidrome (music),
-Kiwix (offline Wikipedia) and FreshRSS (news feeds) today, later an AI
+Kiwix (offline Wikipedia), FreshRSS (news feeds) and Vaultwarden (passwords) today, later an AI
 assistant and a calendar. Nothing is installed until the owner picks it on the **Add-ons**
 page (`#/addons`). The core (Notes, Files, Remote, Network, Settings) never depends on one.
 
@@ -55,7 +55,8 @@ The list of installed add-ons, with the manifests that came from files, is in
 - When the vault locks, the manager stops the add-on first and then removes the key, since files
   a running program holds open would stay readable.
 - **Keep running when the vault locks** (off by default) leaves one add-on running with its
-  folder open, for example for music that plays longer than the vault's idle time.
+  folder open, for example for music that plays longer than the vault's idle time. An add-on
+  with `locks_with_vault` in its manifest, such as Vaultwarden, has no such choice.
 - Uploads and copies end when the vault locks.
 
 ## Navidrome
@@ -96,6 +97,32 @@ it collect articles all day.
   Import / export**.
 - Phone apps that sync with FreshRSS can't connect: they can't get past Sidecar's sign-in.
 - Extensions can't be added, because the program's own files are read-only.
+
+## Vaultwarden
+
+[Vaultwarden](https://github.com/dani-garcia/vaultwarden) (AGPL-3.0) keeps passwords. It's a small
+server that works like Bitwarden's, with Bitwarden's web vault as its page. It has no network at all.
+
+Three things stand between someone else and the passwords:
+
+1. **Sidecar's sign-in**, as for every add-on.
+2. **Sidecar's vault.** Vaultwarden runs only while the vault is open, and its folder is encrypted
+   with the vault's key. It can't be set to keep running (`locks_with_vault`). When the vault
+   locks, the dashboard closes its page too, and there's no button to open it in a tab of its own,
+   since the dashboard couldn't close that one.
+3. **Its own master password**, chosen when making an account in it. Vaultwarden encrypts with it in
+   the browser, so neither Sidecar nor its recovery key can replace it when it's forgotten.
+
+What to know:
+
+- The Bitwarden phone apps, desktop apps and browser extensions can't connect: they can't get past
+  Sidecar's sign-in. Copy passwords from the page instead.
+- What asks the internet doesn't work: site icons, and checking passwords against known data breaches.
+  The web vault ticks such a check when making an account, which would then fail, so the
+  `start` script serves the page with the box unticked. Nothing else about the program is changed.
+- Passkeys don't work inside the dashboard's frame.
+- The passwords are only on this Sidecar. **Tools → Export** in Vaultwarden makes a copy; choose the
+  encrypted format.
 
 ## Install from a file
 
@@ -163,13 +190,15 @@ one, which covers every processor. These are all the fields; anything else is re
 | `data` | Where the program keeps its data |
 | `start` | Optional: a shell script (up to 4,000 characters) to run with the image's `/bin/sh` instead of its own start command. For images that write to `/etc`, need arguments or use a port below 1024. End it with `exec` and the program |
 | `user` | Optional: the number of the account to run as inside the container, for a program that refuses to be root. 0 (root) by default |
+| `locks_with_vault` | Optional: `true` for what must never stay open once the vault locks, such as passwords. The owner then can't choose **Keep running when the vault locks** |
 | `[page] port` | The port its web page listens on |
 | `[needs] network, memory_mb` | `none`, `internet` or `home`, and the memory limit (96 to 2048), which also has to hold Podman while it starts |
 | `[[folders]] name, path` | Up to 4 folders the owner fills from the Files page, read-only for the add-on |
-| `[env]`, `[[settings]]` | Fixed environment, and choices the owner can change. Not for secrets |
+| `[env]`, `[[settings]]` | Fixed environment, and choices the owner can change. Not for secrets. In an `[env]` value, `{address}` becomes the add-on's own address (`https://<id>.apps.<domain>`) and `{dashboard}` the dashboard's, for a program that has to know them |
 
 Navidrome's [`addon.toml`](../deploy/addons/music/addon.toml) is a complete example, and
-[FreshRSS's](../deploy/addons/freshrss/addon.toml) shows `start` and `user`. The owner is
+[FreshRSS's](../deploy/addons/freshrss/addon.toml) shows `start` and `user`. Every add-on is behind Sidecar's sign-in (Authelia)
+without asking for it, and no manifest can turn that off. The owner is
 already signed in when a request arrives, with their name in the `Remote-User` header, so use
 that instead of a login page if you can. If the add-on doesn't start, the Sidecar's log says
 why: `journalctl -u sidecar-addon-<id>`.
@@ -196,7 +225,7 @@ cargo run -p sidecar-addons -- --mock --socket /tmp/sidecar/addons.sock &
 `--mock` pretends to install and run add-ons, for working on the page. The real thing is tested
 by `deploy/addons/test-addons.sh` in CI: it installs Navidrome on a throwaway machine and checks
 privileges, network, encryption, locking and removal, installs and updates an add-on from
-a file, and runs Kiwix with a book and FreshRSS with a feed.
+a file, and runs Kiwix with a book, FreshRSS with a feed, and Vaultwarden through a lock.
 
 ## Not yet
 

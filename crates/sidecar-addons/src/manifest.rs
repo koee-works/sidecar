@@ -37,11 +37,16 @@ pub struct Manifest {
     /// Account inside the container, for a program that refuses to be root there.
     #[serde(default, skip_serializing_if = "is_root")]
     pub user: u16,
+    /// For what must never stay open once the vault locks, such as passwords: the owner can't
+    /// set it to keep running then.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub locks_with_vault: bool,
     pub page: Page,
     pub needs: Needs,
     #[serde(default)]
     pub folders: Vec<Folder>,
-    /// Fixed environment variables.
+    /// Fixed environment variables. `{address}` and `{dashboard}` in a value become the
+    /// add-on's own address on this Sidecar and the dashboard's.
     #[serde(default)]
     pub env: BTreeMap<String, String>,
     #[serde(default)]
@@ -104,6 +109,10 @@ pub struct Choice {
 
 fn is_root(user: &u16) -> bool {
     *user == 0
+}
+
+fn is_false(b: &bool) -> bool {
+    !b
 }
 
 /// Lowercase letters, digits and dashes; short enough for a Linux user name with a prefix.
@@ -328,6 +337,7 @@ mod tests {
         assert_eq!(m.folders[0].path, "/music");
         let saved = serde_json::to_string(&m).unwrap();
         assert!(!saved.contains("\"start\"") && !saved.contains("\"user\""));
+        assert!(!saved.contains("locks_with_vault"));
         assert!(m.setting("scan").unwrap().allows("@every 1h"));
     }
 
