@@ -261,10 +261,11 @@ want '{"action":"remove","id":"kiwix","delete_data":true}' done
 step "FreshRSS sets itself up, as an account of its own inside the container"
 want '{"action":"install","id":"freshrss"}' done
 wait_for running 600 freshrss
+# (No `grep -q` after it: that ends early, which fails curl and with it the pipe.)
 reader() { curl -s -m 10 "$@" "http://127.0.0.1:$PORT/i/"; }
-reader -H 'Remote-User: tester' | grep -q logged_in || fail "FreshRSS didn't take Sidecar's sign-in"
-! reader | grep -q logged_in || fail "FreshRSS lets anyone in"
-! reader -i -H 'Remote-User: tester' | grep -qi "frame-ancestors 'none'" || fail "FreshRSS can't be shown in the dashboard"
+reader -H 'Remote-User: tester' | grep logged_in >/dev/null || fail "FreshRSS didn't take Sidecar's sign-in"
+! reader | grep logged_in >/dev/null || fail "FreshRSS lets anyone in"
+! reader -i -H 'Remote-User: tester' | grep -i "frame-ancestors 'none'" >/dev/null || fail "FreshRSS can't be shown in the dashboard"
 pid=$(pgrep -f 'httpd -D FOREGROUND' | tail -1)
 first=$(awk -F: '$1 == "sc-freshrss" {print $2}' /etc/subuid)
 [[ "$(awk '/^Uid/ {print $2}' "/proc/$pid/status")" == $((first + 99)) ]] || fail "FreshRSS runs as someone else"
