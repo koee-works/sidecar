@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # End-to-end test of the add-on manager with the real Navidrome add-on, whose id is `music`
-# (install, encryption, firewall, lock, unlock, remove), and with one from a file (review, install, update). Needs root on a throwaway machine with systemd, Podman, Caddy
-# and nftables (CI, or a virtual machine): it creates accounts and changes /etc/caddy.
+# (install, encryption, firewall, lock, unlock, remove), and with one from a file (review, install, update), then the other add-ons of the catalog. Needs root on
+# a throwaway machine with systemd, Podman, Caddy and nftables (CI, or a virtual machine): it creates accounts and changes /etc/caddy.
 #
 #   sudo ADDONS_TEST=throwaway-machine deploy/addons/test-addons.sh path/to/sidecar-addons
 set -euo pipefail
@@ -241,5 +241,45 @@ wait_for running 300 hello
 want '{"action":"remove","id":"hello","delete_data":true}' done
 [[ "$(state hello)" == gone && ! -e /var/lib/sidecar-addons/data/hello && ! -e /etc/caddy/addons/hello.caddy ]] || fail "parts of it are left"
 ! getent passwd sc-hello >/dev/null || fail "its account is still there"
+
+# ---- the rest of the catalog, with their own start scripts
+
+step "Kiwix starts without books, and notices one that's added"
+want '{"action":"install","id":"kiwix"}' done
+wait_for running 600 kiwix
+[[ "$(page "")" == 200 ]] || fail "Kiwix's page answered $(page "")"
+books="/var/lib/sidecar-addons/data/kiwix/folders/Kiwix books"
+entries() { curl -s -m 10 "http://127.0.0.1:$PORT/catalog/v2/entries" | grep -c '<entry>' || true; }
+[[ "$(entries)" == 0 ]] || fail "Kiwix has $(entries) books already"
+curl -sSfL --retry 3 -o /tmp/book.zim https://raw.githubusercontent.com/kiwix/libkiwix/15.0.0/test/data/zimfile.zim
+install -o sidecar -g sidecar -m 0644 /tmp/book.zim "$books/Ray Charles.zim"
+for _ in {1..30}; do [[ "$(entries)" == 1 ]] && break; sleep 2; done
+[[ "$(entries)" == 1 ]] || fail "Kiwix didn't notice the book"
+grep -q "frame-ancestors 'self' https://sidecar" /etc/caddy/addons/kiwix.caddy || fail "Kiwix can't show its books"
+want '{"action":"remove","id":"kiwix","delete_data":true}' done
+
+step "FreshRSS sets itself up, as an account of its own inside the container"
+want '{"action":"install","id":"freshrss"}' done
+wait_for running 600 freshrss
+reader() { curl -s -m 10 "$@" "http://127.0.0.1:$PORT/i/"; }
+reader -H 'Remote-User: tester' | grep -q logged_in || fail "FreshRSS didn't take Sidecar's sign-in"
+! reader | grep -q logged_in || fail "FreshRSS lets anyone in"
+! reader -i -H 'Remote-User: tester' | grep -qi "frame-ancestors 'none'" || fail "FreshRSS can't be shown in the dashboard"
+pid=$(pgrep -f 'httpd -D FOREGROUND' | tail -1)
+first=$(awk -F: '$1 == "sc-freshrss" {print $2}' /etc/subuid)
+[[ "$(awk '/^Uid/ {print $2}' "/proc/$pid/status")" == $((first + 99)) ]] || fail "FreshRSS runs as someone else"
+[[ "$(awk '/^CapEff/ {print $2}' "/proc/$pid/status")" == 0000000000000000 ]] || fail "FreshRSS has privileges"
+[[ "$(stat -c %u /var/lib/sidecar-addons/data/freshrss/app)" == $((first + 99)) ]] || fail "its data belongs to someone else"
+
+step "FreshRSS fetches a feed, and keeps its articles over a lock"
+articles() { reader -H 'Remote-User: tester' | grep -c 'FreshRSS/releases/tag' || true; }
+for _ in {1..30}; do [[ "$(articles)" != 0 ]] && break; sleep 2; done
+[[ "$(articles)" != 0 ]] || fail "no articles: $(tail -n 3 /var/lib/sidecar-addons/data/freshrss/app/users/sidecar/log.txt)"
+want '{"action":"lock"}' done
+want "{\"action\":\"unlock\",\"key\":\"$KEY\"}" done
+wait_for running 300 freshrss
+[[ "$(articles)" != 0 ]] || fail "the articles are gone"
+want '{"action":"remove","id":"freshrss","delete_data":true}' done
+[[ ! -e /var/lib/sidecar-addons/data/freshrss ]] || fail "FreshRSS's data is still there"
 
 echo; echo "All add-on checks passed."

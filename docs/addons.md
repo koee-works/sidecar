@@ -1,6 +1,7 @@
 # Add-ons
 
-Add-ons are optional apps that run on the Sidecar beside its own: Navidrome (music) today, later an AI
+Add-ons are optional apps that run on the Sidecar beside its own: Navidrome (music),
+Kiwix (offline Wikipedia) and FreshRSS (news feeds) today, later an AI
 assistant and a calendar. Nothing is installed until the owner picks it on the **Add-ons**
 page (`#/addons`). The core (Notes, Files, Remote, Network, Settings) never depends on one.
 
@@ -71,6 +72,31 @@ offers a button for it.
 It was called Music up to v0.7.0. Its `id` is still `music`, also in its address, because the
 place and the encryption key of its data come from the `id`.
 
+## Kiwix
+
+[Kiwix](https://kiwix.org) (GPL-3.0) shows whole websites offline: Wikipedia, Wiktionary, Stack
+Exchange, medical and repair guides. It has no network at all, so the books come from the owner:
+
+1. Download a book (a `.zim` file) from [library.kiwix.org](https://library.kiwix.org). They
+   run from a few MB to over 100 GB.
+2. Put it in the **Kiwix books** folder on the Files page, like any other file.
+
+It shows up within about 10 seconds. While Kiwix takes in a new or deleted book, its page is away
+for a moment. A book that's still being copied isn't shown yet.
+
+## FreshRSS
+
+[FreshRSS](https://freshrss.org) (AGPL-3.0) follows news sites, blogs and podcasts. It reaches the
+internet, to fetch them, but not the home network. It checks for new articles every hour while it runs
+(changeable). By default that's while the vault is open; **Keep running when the vault locks** lets
+it collect articles all day.
+
+- Whoever signs in to Sidecar is its one user, called `sidecar` inside FreshRSS.
+- Subscriptions from another reader come in as an OPML file, under **Subscription management →
+  Import / export**.
+- Phone apps that sync with FreshRSS can't connect: they can't get past Sidecar's sign-in.
+- Extensions can't be added, because the program's own files are read-only.
+
 ## Install from a file
 
 **Add-ons → Install from a file** takes an `addon.toml`: a small text file that names the
@@ -95,9 +121,9 @@ installing needs internet once.
 An add-on is any web app in a container image. To run in Sidecar's box, the image has to:
 
 - have a build for **arm64** (the Pi) on a public registry, such as GitHub's or Docker Hub;
-- start by itself, without extra arguments, and serve plain HTTP on one port above 1023;
-- run as the container's root (Sidecar always starts it that way; it's an ordinary account
-  without privileges outside) and write only to its data folder and `/tmp` (64 MB). Its own
+- serve plain HTTP on one port above 1023, started by itself or by a `start` script;
+- run without privileges, as the container's root (an ordinary account outside) or as the account
+  number in `user`, and write only to its data folder and `/tmp` (64 MB). Its own
   files are read-only, and nothing on the data folder can be run as a program;
 - work at the root of its own address, inside a frame.
 
@@ -135,12 +161,15 @@ one, which covers every processor. These are all the fields; anything else is re
 | `id`, `name`, `summary`, `icon`, `version`, `website` | How it's shown. `icon` is a Lucide name in `design/icons.json` |
 | `image`, `download_mb` | The image with its `@sha256:` digest (the multi-platform index, with arm64) |
 | `data` | Where the program keeps its data |
+| `start` | Optional: a shell script (up to 4,000 characters) to run with the image's `/bin/sh` instead of its own start command. For images that write to `/etc`, need arguments or use a port below 1024. End it with `exec` and the program |
+| `user` | Optional: the number of the account to run as inside the container, for a program that refuses to be root. 0 (root) by default |
 | `[page] port` | The port its web page listens on |
 | `[needs] network, memory_mb` | `none`, `internet` or `home`, and the memory limit (96 to 2048), which also has to hold Podman while it starts |
 | `[[folders]] name, path` | Up to 4 folders the owner fills from the Files page, read-only for the add-on |
 | `[env]`, `[[settings]]` | Fixed environment, and choices the owner can change. Not for secrets |
 
-Navidrome's [`addon.toml`](../deploy/addons/music/addon.toml) is a complete example. The owner is
+Navidrome's [`addon.toml`](../deploy/addons/music/addon.toml) is a complete example, and
+[FreshRSS's](../deploy/addons/freshrss/addon.toml) shows `start` and `user`. The owner is
 already signed in when a request arrives, with their name in the `Remote-User` header, so use
 that instead of a login page if you can. If the add-on doesn't start, the Sidecar's log says
 why: `journalctl -u sidecar-addon-<id>`.
@@ -166,8 +195,8 @@ cargo run -p sidecar-addons -- --mock --socket /tmp/sidecar/addons.sock &
 
 `--mock` pretends to install and run add-ons, for working on the page. The real thing is tested
 by `deploy/addons/test-addons.sh` in CI: it installs Navidrome on a throwaway machine and checks
-privileges, network, encryption, locking and removal, then installs and updates an add-on from
-a file.
+privileges, network, encryption, locking and removal, installs and updates an add-on from
+a file, and runs Kiwix with a book and FreshRSS with a feed.
 
 ## Not yet
 

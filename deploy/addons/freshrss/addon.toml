@@ -22,8 +22,6 @@ cat > /data/config.custom.php <<'PHP'
 return [
   'auth_type' => 'http_auth',
   'http_auth_auto_register' => false,
-  // Sidecar's front door sends the real rule: only the dashboard may show it in a frame.
-  'csp.frame-ancestors' => '*',
   // Names of feeds stay out of the unencrypted journal.
   'simplepie_syslog_enabled' => false,
   'nb_parallel_refresh' => 3,
@@ -49,6 +47,8 @@ php_admin_value post_max_size 32M
 # Whoever the front door signed in is the one owner, whatever their name on the Sidecar.
 SetEnvIf Remote-User . REMOTE_USER=sidecar
 RequestHeader unset Remote-User
+# FreshRSS refuses to be framed. Sidecar's front door adds the real rule: only by the dashboard.
+Header edit Content-Security-Policy "frame-ancestors [^;]*" "frame-ancestors *"
 CONF
 
 while :; do
