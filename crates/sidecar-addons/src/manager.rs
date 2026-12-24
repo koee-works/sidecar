@@ -1,7 +1,7 @@
 //! The manager: keeps track of installed add-ons and applies what `render` writes.
 
 use std::collections::{BTreeMap, HashMap};
-use std::os::unix::fs::PermissionsExt;
+use std::os::unix::fs::{MetadataExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -503,7 +503,7 @@ impl Manager {
         let Some(key) = self.key.lock().unwrap().clone() else {
             return Ok(()); // locked again meanwhile
         };
-        self.open_folder(&m, &key).await?;
+        self.open_folder(&m, installed.slot, &key).await?;
         if installed.image != m.image {
             m.image = self.update(&m, &installed).await?;
         }
@@ -701,8 +701,8 @@ impl Manager {
     }
 
     /// Opens (or creates) the add-on's encrypted folder. `sidecar` owns the way in and the
-    /// folders the owner fills; the add-on's account owns only `app`.
-    async fn open_folder(&self, m: &Manifest, master: &MasterKey) -> Result<()> {
+    /// folders the owner fills; the add-on owns only `app`.
+    async fn open_folder(&self, m: &Manifest, slot: u32, master: &MasterKey) -> Result<()> {
         let dir = render::data(&self.state_dir, &m.id);
         let user = render::user(&m.id);
         let key = folder_key(master, &m.id);
@@ -710,8 +710,9 @@ impl Manager {
         std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o750))?;
         system::chown(&dir, &format!("sidecar:{user}")).await?;
         let folders = dir.join("folders");
+        let app_owner = render::data_owner(m, &self.place(m, slot));
         let mut make = vec![
-            (dir.join("app"), 0o700, format!("{user}:{user}")),
+            (dir.join("app"), 0o700, format!("{app_owner}:{app_owner}")),
             (folders.clone(), 0o755, "sidecar:sidecar".to_string()),
         ];
         for f in &m.folders {
@@ -723,6 +724,15 @@ impl Manager {
                 std::fs::set_permissions(&path, std::fs::Permissions::from_mode(mode))?;
                 system::chown(&path, &owner).await?;
             }
+        }
+        // A new version that runs as someone else.
+        let app = dir.join("app");
+        if std::fs::symlink_metadata(&app)?.uid() != app_owner {
+            let app = app.to_str().context("odd path")?;
+            let owner = format!("{app_owner}:{app_owner}");
+            // Never through links: the add-on made what's in there.
+            let args = ["-R", "-P", "--no-dereference", &owner, app];
+            system::run("/usr/bin/chown", &args).await?;
         }
         Ok(())
     }
@@ -1169,7 +1179,9 @@ mod tests {
         })
         .unwrap();
         let all = m.manifests();
-        assert_eq!((all.len(), all[0].version.as_str()), (1, "9"));
+        assert_eq!(all.len(), sidecar_addons::CATALOG.len());
+        let music: Vec<_> = all.iter().filter(|m| m.id == "music").collect();
+        assert_eq!((music.len(), music[0].version.as_str()), (1, "9"));
         assert!(m.review(&own("music", "10")).is_ok());
     }
 

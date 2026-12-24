@@ -1,0 +1,40 @@
+# Kiwix: kiwix-serve 4.0.0 (https://kiwix.org, GPL-3.0). See docs/addons.md.
+id = "kiwix"
+name = "Kiwix"
+summary = "Read Wikipedia and other sites offline. Get books from library.kiwix.org and add them to its folder"
+icon = "library"
+version = "4.0.0"
+website = "https://library.kiwix.org"
+# The multi-platform index of ghcr.io/kiwix/kiwix-serve:4.0.0.
+image = "ghcr.io/kiwix/kiwix-serve@sha256:7fb50a2b81e5806c63393c51d5777c71f18611b099ce90695e5cb973447a4ee3"
+download_mb = 41
+data = "/data"
+
+# The image wants the books named when it starts. This serves the whole folder, and starts again
+# when a book was added or removed. Files still being copied aren't readable yet, so they don't
+# count. No output: it would put the names of the owner's books in the unencrypted journal.
+start = '''
+books() { find /books -type f -name '*.[zZ][iI][mM]*' -perm -004 -exec ls -ln {} + 2>/dev/null; }
+trap 'kill $server; wait $server; exit 0' TERM INT
+while :; do
+  now=$(books)
+  kiwix-serve --port=8080 --skipInvalid /books >/dev/null 2>&1 &
+  server=$!
+  while [ "$(books)" = "$now" ]; do
+    kill -0 $server 2>/dev/null || { echo "kiwix-serve ended by itself" >&2; exit 1; }
+    sleep 10 & wait $!
+  done
+  kill $server; wait $server
+done
+'''
+
+[page]
+port = 8080
+
+[needs]
+network = "none"
+memory_mb = 256
+
+[[folders]]
+name = "Kiwix books"
+path = "/books"

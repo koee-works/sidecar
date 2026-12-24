@@ -65,6 +65,8 @@ fn quote(word: &str) -> String {
                 out.push('\\');
                 out.push(c);
             }
+            '\n' => out.push_str("\\n"),
+            '\t' => out.push_str("\\t"),
             c => out.push(c),
         }
     }
@@ -99,12 +101,12 @@ pub fn run_args(m: &Manifest, place: &Place, settings: &BTreeMap<String, String>
         "--tmpfs=/tmp:rw,size=64m,nosuid,nodev,noexec",
         "--cap-drop=all",
         "--security-opt=no-new-privileges",
-        // The container's root, whatever the image says: that's the add-on's own account, which
-        // owns its data folder.
-        "--user=0:0",
     ]
     .map(String::from)
     .to_vec();
+    // The container's root unless the manifest names someone, whatever the image says. Outside,
+    // that's `data_owner`.
+    a.push(format!("--user={0}:{0}", m.user));
     a.push(format!("--name={}", container(&m.id)));
     a.push(format!("--hostname={}", m.id));
     // The firewall (below) decides what it can reach. `none` also gets a network with no way
@@ -140,8 +142,23 @@ pub fn run_args(m: &Manifest, place: &Place, settings: &BTreeMap<String, String>
             .unwrap_or(&s.default);
         a.push(format!("--env={}={value}", s.env));
     }
+    if m.start.is_some() {
+        a.push("--entrypoint=/bin/sh".into());
+    }
     a.push(m.image.clone());
+    if let Some(script) = &m.start {
+        a.extend(["-c".into(), script.clone()]);
+    }
     a
+}
+
+/// Who the program is outside its container, and so the owner of its data: the add-on's own
+/// account for the container's root, and one of that account's extra user ids for anyone else.
+pub fn data_owner(m: &Manifest, place: &Place) -> u32 {
+    match m.user {
+        0 => place.uid,
+        n => place.first_subuid() + u32::from(n) - 1,
+    }
 }
 
 /// Podman network without a route out, created per account.
@@ -239,10 +256,10 @@ pub fn caddy_site(m: &Manifest, place: &Place, domain: &str) -> String {
          \t\theader_up -Remote-Groups\n\
          \t\theader_up -Remote-Email\n\
          \t}}\n\
-         \t# Only the dashboard may show it in a frame.\n\
+         \t# Only the dashboard and its own pages may show it in a frame.\n\
          \theader {{\n\
          \t\t-X-Frame-Options\n\
-         \t\t+Content-Security-Policy \"{browser}frame-ancestors https://sidecar.{domain}\"\n\
+         \t\t+Content-Security-Policy \"{browser}frame-ancestors 'self' https://sidecar.{domain}\"\n\
          \t\tReferrer-Policy no-referrer\n\
          \t\tdefer\n\
          \t}}\n\
@@ -333,6 +350,7 @@ mod tests {
     #[test]
     fn quoting_stops_systemd_expansion() {
         assert_eq!(quote("a b"), "\"a b\"");
+        assert_eq!(quote("a\n\tb"), "\"a\\n\\tb\"");
         assert_eq!(quote("100% $HOME \"x\\"), "\"100%% $$HOME \\\"x\\\\\"");
     }
 
@@ -354,6 +372,30 @@ mod tests {
         assert!(!args.iter().any(|a| a.contains("privileged")));
         // The image is last: anything after it would be a command for the container.
         assert!(args.last().unwrap().contains("@sha256:"));
+    }
+
+    #[test]
+    fn a_start_script_changes_nothing_about_the_box() {
+        let mut m = music();
+        m.user = 100;
+        m.start = Some("cd /app\nexec app \"$PORT\"\n".into());
+        let plain = run_args(&music(), &place(), &BTreeMap::new());
+        let args = run_args(&m, &place(), &BTreeMap::new());
+        let image = args.iter().position(|a| *a == m.image).unwrap();
+        assert_eq!(args[image + 1..], ["-c", m.start.as_deref().unwrap()]);
+        let new: Vec<_> = args[..image]
+            .iter()
+            .filter(|a| !plain.contains(a))
+            .collect();
+        assert_eq!(new, ["--user=100:100", "--entrypoint=/bin/sh"]);
+        assert_eq!(data_owner(&music(), &place()), 990);
+        assert_eq!(data_owner(&m, &place()), 2_065_536 + 99);
+        // One line in the unit, whatever the script holds.
+        let unit = service(&m, &place(), &BTreeMap::new());
+        assert!(
+            unit.contains("\"cd /app\\nexec app \\\"$$PORT\\\"\\n\"\n"),
+            "{unit}"
+        );
     }
 
     #[test]

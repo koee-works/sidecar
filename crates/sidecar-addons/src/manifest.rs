@@ -29,6 +29,14 @@ pub struct Manifest {
     pub download_mb: u32,
     /// Where the container keeps its own data. Encrypted on the Sidecar.
     pub data: String,
+    /// Shell script that starts the program, for an image that can't start by itself in
+    /// Sidecar's box. Runs inside the container, so it can do no more than the program could.
+    // Left out of the saved list when unused, so the Sidecar version before can still read it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub start: Option<String>,
+    /// Account inside the container, for a program that refuses to be root there.
+    #[serde(default, skip_serializing_if = "is_root")]
+    pub user: u16,
     pub page: Page,
     pub needs: Needs,
     #[serde(default)]
@@ -94,6 +102,10 @@ pub struct Choice {
     pub label: String,
 }
 
+fn is_root(user: &u16) -> bool {
+    *user == 0
+}
+
 /// Lowercase letters, digits and dashes; short enough for a Linux user name with a prefix.
 pub fn valid_id(id: &str) -> bool {
     (2..=16).contains(&id.len())
@@ -118,6 +130,14 @@ fn valid_text(s: &str, max: usize) -> bool {
             || matches!(c, '\u{200b}'..='\u{200f}' | '\u{2028}'..='\u{202e}' | '\u{2060}'..='\u{206f}' | '\u{feff}')
     };
     !s.trim().is_empty() && s.len() <= max && !s.chars().any(hidden)
+}
+
+/// Lines of plain text; tabs are fine.
+fn valid_script(s: &str) -> bool {
+    s.len() <= 4000
+        && !s.trim().is_empty()
+        && s.lines()
+            .all(|l| l.is_empty() || valid_text(&format!("|{}", l.replace('\t', " ")), 500))
 }
 
 fn valid_env_name(s: &str) -> bool {
@@ -219,6 +239,10 @@ impl Manifest {
             "download_mb out of range",
         )?;
         check(valid_mount(&self.data), "bad data path")?;
+        check(
+            self.start.as_deref().is_none_or(valid_script),
+            "start is empty, too long or has odd characters",
+        )?;
         check(self.page.port != 0, "bad page port")?;
         check(
             // Podman starts inside the limit too, and needs a good part of the minimum itself.
@@ -302,6 +326,8 @@ mod tests {
         assert_eq!((m.id.as_str(), m.name.as_str()), ("music", "Navidrome"));
         assert_eq!(m.needs.network, Network::None);
         assert_eq!(m.folders[0].path, "/music");
+        let saved = serde_json::to_string(&m).unwrap();
+        assert!(!saved.contains("\"start\"") && !saved.contains("\"user\""));
         assert!(m.setting("scan").unwrap().allows("@every 1h"));
     }
 
@@ -347,6 +373,10 @@ mod tests {
             ("memory_mb = 384", "memory_mb = 9000"),
             ("memory_mb = 384", "memory_mb = 32"),
             ("default = \"@every 1h\"", "default = \"rm -rf\""),
+            ("[page]", "user = 70000\n[page]"),
+            ("[page]", "start = \" \"\n[page]"),
+            ("[page]", "start = \"exec app\\u001b[2J\"\n[page]"),
+            ("[page]", "start = \"exec app \\u202E#\"\n[page]"),
             ("ND_LOGLEVEL = ", "\"ND LOGLEVEL\" = "),
         ] {
             assert!(MUSIC.contains(from), "{from}");
