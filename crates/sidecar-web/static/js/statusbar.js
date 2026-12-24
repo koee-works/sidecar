@@ -1,7 +1,7 @@
 // Status bar along the bottom of the window.
 
 import { $, api, h, icon } from "./core.js";
-import { vault } from "./vault.js";
+import { unlockButton, vault } from "./vault.js";
 import { KIND, TS_STATE } from "./ui.js";
 import { gone } from "./heartbeat.js";
 
@@ -83,6 +83,15 @@ export const statusBar = (() => {
   function showVault(st) {
     set("vault", st === "unlocked" ? "Unlocked" : st === "locked" ? "Locked" : "Not set up",
       st === "unlocked" ? "ok" : "warn");
+    vaultAction(unlockButton("sc-btn sc-btn--soft sc-btn--1"));
+  }
+
+  function vaultAction(button) {
+    const el = $("#sb-vault");
+    if (!el) return;
+    const old = el.querySelector("button");
+    if (old) old.remove();
+    if (button) el.append(button);
   }
 
   function every(ms, fn) {
@@ -107,6 +116,8 @@ export const statusBar = (() => {
       every(2000, traffic);
       every(15000, network);
       every(15000, tailscale);
+      // It locks by itself when idle, and nothing else tells an open page.
+      every(15000, () => { if (vault.state === "unlocked") vault.refresh().catch(() => {}); });
       document.addEventListener("visibilitychange", () => { if (!document.hidden && !gone) { network(); tailscale(); } });
     },
     refresh() { network(); tailscale(); },
@@ -114,6 +125,7 @@ export const statusBar = (() => {
       for (const t of timers) clearInterval(t);
       timers = [];
       for (const id of ["net", "ts", "vpn", "vault"]) set(id, "–", "");
+      vaultAction(null);
       for (const id of ["down", "up"]) { const el = $(`#sb-${id} .sb-text`); if (el) el.textContent = "–"; }
       set("link", label, "bad");
     },

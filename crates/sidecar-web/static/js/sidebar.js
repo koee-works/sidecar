@@ -2,6 +2,7 @@
 
 import { $, h, icon, toast } from "./core.js";
 import { theme } from "./prefs.js";
+import { vault } from "./vault.js";
 
 const NARROW = matchMedia("(max-width: 48rem)"); // there the navigation is a bar of icons at the bottom
 
@@ -11,6 +12,16 @@ function drawToggle() {
   const b = $("#sidebar-toggle");
   b.setAttribute("aria-label", collapsed() ? "Expand sidebar" : "Collapse sidebar");
   b.replaceChildren(icon(collapsed() ? "panel-left-open" : "panel-left-close", "sc-icon--md"));
+}
+
+/** Locks the vault while it is open, and unlocks or sets it up while it isn't. */
+function drawVaultButton(state) {
+  const b = $("#lock-btn");
+  const [name, label] = { unlocked: ["lock", "Lock vault"], locked: ["lock-open", "Unlock vault"], uninitialized: ["vault", "Set up vault"] }[state];
+  b.classList.toggle("sc-btn--gray", state === "unlocked");
+  if (state === "unlocked") b.removeAttribute("aria-haspopup"); else b.setAttribute("aria-haspopup", "dialog");
+  b.replaceChildren(icon(name), h("span", { class: "sidebar-label" }, label));
+  b.hidden = false;
 }
 
 /**
@@ -61,5 +72,7 @@ export function startSidebar() {
   $("#sidebar-toggle").addEventListener("click", () => {
     theme.save({ ...theme.prefs, sidebar: collapsed() ? "expanded" : "collapsed" }).catch((e) => toast(e.message));
   });
+  vault.listeners.add(drawVaultButton);
+  if (vault.state) drawVaultButton(vault.state);
   tooltips($(".sidebar"));
 }

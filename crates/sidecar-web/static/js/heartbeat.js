@@ -1,7 +1,7 @@
 // Hides the page when the Sidecar stops answering.
 
 import { $, h, icon } from "./core.js";
-import { vault } from "./vault.js";
+import { dropVaultDialog, vault } from "./vault.js";
 import { dropPage } from "./router.js";
 import { dropFrames } from "./addons.js";
 import { power, showPoweringDown } from "./power.js";
@@ -19,6 +19,7 @@ function hideEverything() {
   dropPage();
   dropFrames(true);
   vault.listeners.clear();
+  dropVaultDialog();
   for (const el of document.querySelectorAll("textarea, input")) el.value = "";
   if (power.expecting) {
     showPoweringDown(power.expecting);
