@@ -24,6 +24,7 @@ pub const CATALOG: &[&str] = &[
     include_str!("../../../deploy/addons/music/addon.toml"),
     include_str!("../../../deploy/addons/kiwix/addon.toml"),
     include_str!("../../../deploy/addons/freshrss/addon.toml"),
+    include_str!("../../../deploy/addons/vaultwarden/addon.toml"),
 ];
 
 /// Icons the dashboard has.

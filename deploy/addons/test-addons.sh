@@ -283,4 +283,29 @@ wait_for running 300 freshrss
 want '{"action":"remove","id":"freshrss","delete_data":true}' done
 [[ ! -e /var/lib/sidecar-addons/data/freshrss ]] || fail "FreshRSS's data is still there"
 
+step "Vaultwarden runs in the box, knows its address, and can't stay open without the vault"
+want '{"action":"install","id":"vaultwarden"}' done
+wait_for running 600 vaultwarden
+passwords() { curl -s -m 10 "$@"; }
+site=vaultwarden.apps.10.12.194.1.sslip.io
+passwords "http://127.0.0.1:$PORT/api/config" | grep "\"vault\":\"https://$site\"" >/dev/null || fail "it doesn't know its address"
+passwords -i "http://127.0.0.1:$PORT/" | grep -i '^content-security-policy' | grep 'https://sidecar.10.12.194.1.sslip.io' >/dev/null ||
+  fail "Vaultwarden can't be shown in the dashboard"
+# The one change to its page: no check on the internet when making an account.
+main=$(passwords "http://127.0.0.1:$PORT/" | grep -o 'app/main\.[0-9a-f]*\.js' | awk 'NR == 1')
+passwords "http://127.0.0.1:$PORT/$main" | grep -c '"checkForBreaches",this[.a-zA-Z]*control(!1)' >/dev/null || fail "making an account would fail offline"
+want '{"action":"set_options","id":"vaultwarden","keep_running":true}' "always locks with the vault"
+[[ -s /var/lib/sidecar-addons/data/vaultwarden/app/db.sqlite3 ]] || fail "it has no database"
+want '{"action":"lock"}' done
+[[ "$(page "")" == 000 ]] || fail "Vaultwarden still answers after locking"
+[[ ! -e /var/lib/sidecar-addons/data/vaultwarden/app/db.sqlite3 ]] || fail "its files are readable after locking"
+if [[ -n "$CADDYFILE" ]]; then
+  # With or without the vault, the dashboard can tell whether the browser trusts the address.
+  grep -q 'respond /.well-known/sidecar-ping 204' /etc/caddy/addons/vaultwarden.caddy || fail "the dashboard can't check its address"
+fi
+want "{\"action\":\"unlock\",\"key\":\"$KEY\"}" done
+wait_for running 300 vaultwarden
+want '{"action":"remove","id":"vaultwarden","delete_data":true}' done
+[[ ! -e /var/lib/sidecar-addons/data/vaultwarden ]] || fail "Vaultwarden's data is still there"
+
 echo; echo "All add-on checks passed."

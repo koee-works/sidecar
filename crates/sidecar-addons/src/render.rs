@@ -14,6 +14,8 @@ pub struct Place {
     /// Numeric id of its Linux account.
     pub uid: u32,
     pub state_dir: PathBuf,
+    /// This Sidecar's domain.
+    pub domain: String,
 }
 
 pub const MAX_SLOTS: u32 = 64;
@@ -30,6 +32,14 @@ impl Place {
     pub fn first_subuid(&self) -> u32 {
         FIRST_SUBUID + self.slot * SUBUIDS
     }
+}
+
+/// Where the browser finds the add-on's page, and the dashboard.
+fn address(id: &str, domain: &str) -> String {
+    format!("https://{id}.apps.{domain}")
+}
+fn dashboard(domain: &str) -> String {
+    format!("https://sidecar.{domain}")
 }
 
 /// The add-on's Linux account.
@@ -133,6 +143,9 @@ pub fn run_args(m: &Manifest, place: &Place, settings: &BTreeMap<String, String>
         ));
     }
     for (k, v) in &m.env {
+        let v = v
+            .replace("{address}", &address(&m.id, &place.domain))
+            .replace("{dashboard}", &dashboard(&place.domain));
         a.push(format!("--env={k}={v}"));
     }
     for s in &m.settings {
@@ -226,7 +239,8 @@ pub fn service(m: &Manifest, place: &Place, settings: &BTreeMap<String, String>)
 }
 
 /// The add-on's own site: `<id>.apps.<domain>`, behind the same sign-in as the dashboard.
-pub fn caddy_site(m: &Manifest, place: &Place, domain: &str) -> String {
+pub fn caddy_site(m: &Manifest, place: &Place) -> String {
+    let domain = &place.domain;
     // The page's script runs in the owner's browser, which has internet. An add-on without
     // network may only load from and send to itself there too.
     let browser = match m.needs.network {
@@ -241,10 +255,13 @@ pub fn caddy_site(m: &Manifest, place: &Place, domain: &str) -> String {
          \t# Pages of other add-ons share the sign-in: don't let them send anything here.\n\
          \t@foreign {{\n\
          \t\theader Origin *\n\
-         \t\tnot header Origin https://{id}.apps.{domain}\n\
+         \t\tnot header Origin {address}\n\
          \t\tnot header Sec-Fetch-Site same-origin\n\
          \t}}\n\
          \trespond @foreign \"Refused: this came from another site.\" 403\n\
+         \t# Lets the dashboard see that the browser trusts this address, whatever the add-on's own\n\
+         \t# headers say about other sites.\n\
+         \trespond /.well-known/sidecar-ping 204\n\
          \tforward_auth 127.0.0.1:9091 {{\n\
          \t\turi /api/authz/forward-auth\n\
          \t\tcopy_headers Remote-User Remote-Groups Remote-Email Remote-Name\n\
@@ -259,7 +276,7 @@ pub fn caddy_site(m: &Manifest, place: &Place, domain: &str) -> String {
          \t# Only the dashboard and its own pages may show it in a frame.\n\
          \theader {{\n\
          \t\t-X-Frame-Options\n\
-         \t\t+Content-Security-Policy \"{browser}frame-ancestors 'self' https://sidecar.{domain}\"\n\
+         \t\t+Content-Security-Policy \"{browser}frame-ancestors 'self' {dashboard}\"\n\
          \t\tReferrer-Policy no-referrer\n\
          \t\tdefer\n\
          \t}}\n\
@@ -269,6 +286,8 @@ pub fn caddy_site(m: &Manifest, place: &Place, domain: &str) -> String {
          \t}}\n\
          }}\n",
         id = m.id,
+        address = address(&m.id, domain),
+        dashboard = dashboard(domain),
         port = place.port(),
         // Validated text without control characters; quotes would end the string.
         name = m.name.replace(['"', '\\', '{', '}'], ""),
@@ -340,6 +359,7 @@ mod tests {
             slot: 1,
             uid: 990,
             state_dir: "/var/lib/sidecar-addons".into(),
+            domain: "10.12.194.1.sslip.io".into(),
         }
     }
 
@@ -399,6 +419,24 @@ mod tests {
     }
 
     #[test]
+    fn env_can_name_this_sidecars_addresses() {
+        let all = crate::catalog();
+        let m = all.iter().find(|m| m.id == "vaultwarden").unwrap();
+        let args = run_args(m, &place(), &BTreeMap::new());
+        for must in [
+            "--env=DOMAIN=https://vaultwarden.apps.10.12.194.1.sslip.io",
+            "--env=ALLOWED_IFRAME_ANCESTORS=https://sidecar.10.12.194.1.sslip.io",
+        ] {
+            assert!(args.iter().any(|a| a == must), "missing {must}");
+        }
+        // Anything else in braces is the program's own business.
+        let mut m = music();
+        m.env.insert("X".into(), "{\"a\": {b}}".into());
+        let args = run_args(&m, &place(), &BTreeMap::new());
+        assert!(args.iter().any(|a| a == "--env=X={\"a\": {b}}"));
+    }
+
+    #[test]
     fn unknown_setting_values_fall_back() {
         let bad = BTreeMap::from([("scan".to_string(), "x\nExecStart=/bin/sh".to_string())]);
         let unit = service(&music(), &place(), &bad);
@@ -409,7 +447,7 @@ mod tests {
 
     #[test]
     fn site_needs_sign_in_and_hides_the_cookie() {
-        let site = caddy_site(&music(), &place(), "10.12.194.1.sslip.io");
+        let site = caddy_site(&music(), &place());
         assert!(site.contains("\nmusic.apps.10.12.194.1.sslip.io {"));
         assert!(site.find("forward_auth").unwrap() < site.find("reverse_proxy").unwrap());
         assert!(site.contains("header_up Cookie \"authelia_session=[^;]*\" \"sidecar=1\""));
@@ -419,7 +457,7 @@ mod tests {
         assert!(site.contains("\"default-src 'self'"));
         let mut online = music();
         online.needs.network = Network::Internet;
-        assert!(!caddy_site(&online, &place(), "x.example").contains("default-src"));
+        assert!(!caddy_site(&online, &place()).contains("default-src"));
     }
 
     #[test]
@@ -428,7 +466,7 @@ mod tests {
         m.name = "A\" } evil { %h \\".into();
         let unit = service(&m, &place(), &BTreeMap::new());
         assert!(unit.contains("Description=Sidecar add-on: A\" } evil { %%h \n"));
-        let site = caddy_site(&m, &place(), "x.example");
+        let site = caddy_site(&m, &place());
         assert!(
             site.contains("respond \"A  evil  %h  isn't running."),
             "{site}"

@@ -42,7 +42,11 @@ impl Mock {
                             Some((_, at)) if at.elapsed() < Duration::from_secs(4) => {
                                 State::Installing
                             }
-                            Some((i, _)) if !m.unlocked && !i.keep_running => State::Stopped,
+                            Some((i, _))
+                                if !m.unlocked && !(i.keep_running && !a.locks_with_vault) =>
+                            {
+                                State::Stopped
+                            }
                             Some(_) => State::Running,
                         };
                         let kept = m.kept.contains(&a.id);

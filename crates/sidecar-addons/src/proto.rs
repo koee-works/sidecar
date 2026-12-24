@@ -135,6 +135,9 @@ pub struct AddonInfo {
     /// Why it's `failed`, or why an update didn't happen.
     pub error: Option<String>,
     pub keep_running: bool,
+    /// It always stops with the vault: `keep_running` can't be turned on.
+    #[serde(default)]
+    pub locks_with_vault: bool,
     /// Not installed, but its data was kept.
     pub has_kept_data: bool,
 }

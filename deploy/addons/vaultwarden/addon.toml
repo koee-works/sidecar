@@ -1,0 +1,48 @@
+# Vaultwarden 1.38.0 (https://github.com/dani-garcia/vaultwarden, AGPL-3.0). See docs/addons.md.
+id = "vaultwarden"
+name = "Vaultwarden"
+summary = "Keep your passwords in a Bitwarden-compatible manager that locks with your vault"
+icon = "key-round"
+version = "1.38.0"
+website = "https://github.com/dani-garcia/vaultwarden"
+# The multi-platform index of ghcr.io/dani-garcia/vaultwarden:1.38.0-alpine (Docker Hub has the
+# same one, as vaultwarden/server).
+image = "ghcr.io/dani-garcia/vaultwarden@sha256:2a74f1a9c84a5c51a516e506628b0ceadc4b86d59612857a724f4a0f91aa9707"
+download_mb = 77
+data = "/data"
+# Passwords never stay open on a Sidecar whose vault is locked.
+locks_with_vault = true
+
+# Making an account offers to check the new password against known data breaches, ticked. That
+# asks a site on the internet, which Sidecar doesn't let the page reach, and then no account is
+# made. This serves the same web pages with the box unticked; nothing else is changed.
+start = '''
+set -e
+web=/tmp/web-vault
+mkdir -p $web/app
+for f in /web-vault/*; do [ "$f" = /web-vault/app ] || ln -s "$f" $web/; done
+ln -s /web-vault/app/* $web/app/
+for f in $(grep -l '"checkForBreaches",this' /web-vault/app/*.js); do
+  rm "$web/app/${f##*/}"
+  sed 's/\("checkForBreaches",this[.a-zA-Z]*control(\)!0)/\1!1)/' "$f" > "$web/app/${f##*/}"
+done
+exec /start.sh
+'''
+
+[page]
+port = 8080
+
+[needs]
+# It can't send your passwords anywhere, not even encrypted.
+network = "none"
+memory_mb = 256
+
+[env]
+ROCKET_PORT = "8080"
+WEB_VAULT_FOLDER = "/tmp/web-vault"
+DOMAIN = "{address}"
+ALLOWED_IFRAME_ANCESTORS = "{dashboard}"
+# No network, so no site icons.
+DISABLE_ICON_DOWNLOAD = "true"
+# Sign-ins are logged with the account's email address: keep that out of the unencrypted journal.
+LOG_LEVEL = "off"
