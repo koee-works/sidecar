@@ -31,7 +31,7 @@ jobs:
       - run: deploy/gadget/test-gadget.sh
 
   addons:
-    # Installs the real Navidrome add-on on this throwaway machine: encryption, isolation, locking.
+    # Installs the real add-ons on this throwaway machine: encryption, isolation, locking.
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     steps:

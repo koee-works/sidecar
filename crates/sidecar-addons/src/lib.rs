@@ -20,7 +20,11 @@ pub mod sync;
 pub const STATE_DIR: &str = "/var/lib/sidecar-addons";
 
 /// Manifests of the reviewed add-ons, built in: they are as trustworthy as Sidecar itself.
-pub const CATALOG: &[&str] = &[include_str!("../../../deploy/addons/music/addon.toml")];
+pub const CATALOG: &[&str] = &[
+    include_str!("../../../deploy/addons/music/addon.toml"),
+    include_str!("../../../deploy/addons/kiwix/addon.toml"),
+    include_str!("../../../deploy/addons/freshrss/addon.toml"),
+];
 
 /// Icons the dashboard has.
 const ICONS: &str = include_str!("../../../design/icons.json");
@@ -68,6 +72,7 @@ mod tests {
         ids.dedup();
         assert_eq!(ids.len(), all.len());
         assert_eq!(all[0].id, "music");
+        assert!(all.iter().all(|m| icon_or_default(&m.icon) == m.icon));
     }
 
     #[test]

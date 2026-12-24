@@ -1,0 +1,85 @@
+# FreshRSS 1.31.0 (https://freshrss.org, AGPL-3.0). See docs/addons.md.
+id = "freshrss"
+name = "FreshRSS"
+summary = "Follow news sites, blogs and podcasts in one place, without an account anywhere"
+icon = "rss"
+version = "1.31.0"
+website = "https://freshrss.org"
+# The multi-platform index of docker.io/freshrss/freshrss:1.31.0-alpine.
+image = "docker.io/freshrss/freshrss@sha256:2cf8cb46b968cd39f0690938c66c3bf6604404b5125904a35d439c68c006991e"
+download_mb = 29
+data = "/data"
+# The image's own account for Apache, which refuses to run as root.
+user = 100
+
+# The image's own start command edits files under /etc and needs root's privileges. This does the
+# same from /tmp: sets FreshRSS up the first time, checks feeds now and then, and runs Apache.
+start = '''
+set -e
+cd /var/www/FreshRSS
+cat > /data/config.custom.php <<'PHP'
+<?php
+return [
+  'auth_type' => 'http_auth',
+  'http_auth_auto_register' => false,
+  // Names of feeds stay out of the unencrypted journal.
+  'simplepie_syslog_enabled' => false,
+  'nb_parallel_refresh' => 3,
+];
+PHP
+php cli/prepare.php >/dev/null
+[ -e /data/applied_migrations.txt ] || php cli/do-install.php --default-user sidecar >/dev/null
+[ -d /data/users/sidecar ] || php cli/create-user.php --user sidecar >/dev/null
+
+cp -r /etc/apache2/conf.d /tmp/conf.d
+sed -i -e 's/^Listen .*/Listen 8080/' -e '/^CustomLog/d' -e '/^ErrorLog/d' /tmp/conf.d/FreshRSS.Apache.conf
+sed 's#/etc/apache2/conf.d/#/tmp/conf.d/#' /etc/apache2/httpd.conf > /tmp/httpd.conf
+cat > /tmp/conf.d/zz-sidecar.conf <<'CONF'
+PidFile /tmp/httpd.pid
+DefaultRuntimeDir /tmp
+# Apache can't open the journal as a file.
+ErrorLog /tmp/httpd.log
+LogLevel crit
+StartServers 2
+MinSpareServers 1
+MaxSpareServers 3
+MaxRequestWorkers 8
+php_admin_value upload_max_filesize 32M
+php_admin_value post_max_size 32M
+# Whoever the front door signed in is the one owner, whatever their name on the Sidecar.
+SetEnvIf Remote-User . REMOTE_USER=sidecar
+RequestHeader unset Remote-User
+# FreshRSS refuses to be framed. Sidecar's front door adds the real rule: only by the dashboard.
+Header edit Content-Security-Policy "frame-ancestors [^;]*" "frame-ancestors *"
+CONF
+
+while :; do
+  php app/actualize_script.php >/dev/null 2>&1 || true
+  sleep "$REFRESH"
+done &
+exec httpd -D FOREGROUND -f /tmp/httpd.conf
+'''
+
+[page]
+port = 8080
+
+[needs]
+network = "internet"
+memory_mb = 384
+
+[env]
+DATA_PATH = "/data"
+COPY_LOG_TO_SYSLOG = "Off"
+COPY_SYSLOG_TO_STDERR = "Off"
+
+[[settings]]
+key = "refresh"
+label = "Check for new articles"
+env = "REFRESH"
+default = "3600"
+choices = [
+  { value = "900", label = "Every 15 minutes" },
+  { value = "3600", label = "Every hour" },
+  { value = "21600", label = "Every 6 hours" },
+  { value = "86400", label = "Once a day" },
+]
