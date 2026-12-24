@@ -32,11 +32,13 @@ php cli/prepare.php >/dev/null
 [ -d /data/users/sidecar ] || php cli/create-user.php --user sidecar >/dev/null
 
 cp -r /etc/apache2/conf.d /tmp/conf.d
-sed -i -e 's/^Listen .*/Listen 8080/' -e '/^CustomLog/d' /tmp/conf.d/FreshRSS.Apache.conf
+sed -i -e 's/^Listen .*/Listen 8080/' -e '/^CustomLog/d' -e '/^ErrorLog/d' /tmp/conf.d/FreshRSS.Apache.conf
 sed 's#/etc/apache2/conf.d/#/tmp/conf.d/#' /etc/apache2/httpd.conf > /tmp/httpd.conf
 cat > /tmp/conf.d/zz-sidecar.conf <<'CONF'
 PidFile /tmp/httpd.pid
 DefaultRuntimeDir /tmp
+# Apache can't open the journal as a file.
+ErrorLog /tmp/httpd.log
 LogLevel crit
 StartServers 2
 MinSpareServers 1
