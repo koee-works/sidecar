@@ -6,7 +6,7 @@
 
 import { api, errorBox, h, icon, skeleton, timeAgo, toast } from "../core.js";
 import { vault, vaultGate } from "../vault.js";
-import { fold, sections, subgrid } from "../ui.js";
+import { fold, pageHead, sections, subgrid } from "../ui.js";
 import { openSession } from "../remote/session.js";
 
 const KINDS = { ssh: "SSH", rdp: "Remote desktop (RDP)", vnc: "Screen sharing (VNC)" };
@@ -16,7 +16,9 @@ const KIND_ICON = { ssh: "square-terminal", rdp: "monitor", vnc: "screen-share" 
 const AUTH = { key: "SSH key", password: "Saved password", ask: "Ask each time", none: "No password" };
 
 export function renderRemote(main) {
-  const page = h("div", { class: "page" });
+  const content = h("div", {});
+  const head = pageHead("monitor", "Remote", "Reach your own computers and servers over SSH or remote desktop. Nothing is installed on this computer.");
+  const page = h("div", { class: "page" }, head, content);
   main.append(page);
   let app = null;
   let shown = null;
@@ -25,14 +27,14 @@ export function renderRemote(main) {
     if (shown === vault.state) return;
     shown = vault.state;
     if (app) { app.destroy(); app = null; }
-    page.replaceChildren();
-    if (vault.state !== "unlocked") page.append(vaultGate(show));
-    else app = remoteApp(page);
+    content.replaceChildren();
+    if (vault.state !== "unlocked") content.append(vaultGate(show));
+    else app = remoteApp(content, head);
   };
   const onVault = () => show();
 
-  page.append(skeleton(4));
-  vault.refresh().then(show).catch((e) => page.replaceChildren(errorBox(e)));
+  content.append(skeleton(4));
+  vault.refresh().then(show).catch((e) => content.replaceChildren(errorBox(e)));
   vault.listeners.add(onVault);
   return () => {
     vault.listeners.delete(onVault);
@@ -56,7 +58,7 @@ export function parseTarget(text) {
   return { username, host, port };
 }
 
-function remoteApp(page) {
+function remoteApp(page, head) {
   let data = null;
   let session = null;
   let editing = null; // connection being edited, {} for a new one
@@ -77,8 +79,6 @@ function remoteApp(page) {
   const quick = h("form", { class: "remote-quick", onsubmit: (e) => { e.preventDefault(); quickConnect(); } }, qKind, qTarget, qBtn);
 
   const listView = h("div", { class: "page-inner" },
-    h("div", { class: "page-head" }, h("div", {}, h("h1", {}, icon("monitor", "sc-icon--md"), "Remote"),
-      h("p", { class: "muted" }, "Reach your own computers and servers over SSH or remote desktop. Nothing is installed on this computer."))),
     notice,
     sections(
       h("section", { class: "card", "aria-labelledby": "rc-title" },
@@ -315,11 +315,12 @@ function remoteApp(page) {
 
   function start(request, info) {
     if (session) return;
-    listView.hidden = true;
+    // A session has its own title, the connection's name, and needs the room.
+    head.hidden = listView.hidden = true;
     session = openSession(page, request, info, (again) => {
       session = null;
       if (again) { start(request, info); return; }
-      listView.hidden = false;
+      head.hidden = listView.hidden = false;
       load();
     });
   }

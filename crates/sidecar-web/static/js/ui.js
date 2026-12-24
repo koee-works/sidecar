@@ -22,6 +22,15 @@ export function statusTile(label, iconName) {
 }
 export function setStatus(t, text, cls) { t.value.textContent = text; t.value.className = `value ${cls || ""}`; }
 
+/**
+ * The top of every page: its H1 (icon and name) and a line on what it is for. `actions` sit
+ * at the right. It stays in place while the page loads or the vault is locked.
+ */
+export function pageHead(iconName, title, about, ...actions) {
+  return h("div", { class: "page-head" },
+    h("div", {}, h("h1", {}, icon(iconName, "sc-icon--md"), title), about ? h("p", { class: "muted" }, about) : null), actions);
+}
+
 // Section pages: full-width sections, one per row (see .sections in app.css).
 export function sections(...cards) { return h("div", { class: "sections" }, cards); }
 // A section's own parts side by side; wraps to one column when narrow.

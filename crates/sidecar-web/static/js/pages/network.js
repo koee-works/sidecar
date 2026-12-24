@@ -1,7 +1,7 @@
 // Network page: uplinks, Wi-Fi, VPN, kill switch and confirm-or-roll-back changes.
 
 import { $, api, ApiError, errorBox, h, icon, relabel, skeleton, toast } from "../core.js";
-import { countrySelect, fact, fold, KIND, KIND_ICON, sections, subgrid, TS_STATE } from "../ui.js";
+import { countrySelect, fact, fold, KIND, KIND_ICON, pageHead, sections, subgrid, TS_STATE } from "../ui.js";
 
 const SECURITY = { open: "Open", owe: "Enhanced open", wep: "WEP", wpa: "WPA", wpa2: "WPA2", wpa3: "WPA3", enterprise: "Enterprise" };
 const UPLINK = { ethernet: "Ethernet", known_wifi: "Wi-Fi", host_shared: "Shared by this computer", phone_hotspot: "Phone hotspot" };
@@ -100,8 +100,7 @@ export function renderNetwork(main) {
     h("div", { class: "card-head" }, h("h2", { id: "v-title" }, icon("shield-check"), "VPN profiles")), vpnBox);
 
   main.append(h("div", { class: "page" },
-    h("div", { class: "page-head" }, h("div", {}, h("h1", {}, icon("network", "sc-icon--md"), "Network"),
-      h("p", { class: "muted" }, "How the Sidecar reaches the internet and your home network."))),
+    pageHead("network", "Network", "How the Sidecar reaches the internet and your home network."),
     sections(
       h("section", { class: "card", "aria-labelledby": "c-title" },
         h("div", { class: "card-head" }, h("h2", { id: "c-title" }, icon("arrow-right-left"), "Connections"), reconnectBtn), conns),

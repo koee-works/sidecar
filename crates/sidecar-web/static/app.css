@@ -63,7 +63,7 @@ main:focus { outline: none; }
 .page-head p { margin: 0; font-size: var(--sc-type-body-size); line-height: var(--sc-type-body-leading); letter-spacing: var(--sc-type-body-tracking); }
 
 @media (max-width: 48rem) {
-  .shell { grid-template-columns: minmax(0, 1fr); }
+  .shell { grid-template-columns: minmax(0, 1fr); align-content: start; }
   .sidebar { position: static; height: auto; overflow: visible; flex-direction: row; align-items: center;
              padding: var(--sc-space-2) var(--sc-space-3); gap: var(--sc-space-2); border-right: 0;
              border-bottom: var(--sc-border-width-thin) solid var(--sc-color-border); }
@@ -166,11 +166,16 @@ details.fold > summary .sc-icon:first-child { transition: none; } }
 /* ---- vault gate ---- */
 .gate { max-width: 26rem; margin: var(--sc-space-8) auto; }
 .gate .card { padding: var(--sc-space-5); }
+.gate h2 { margin-bottom: var(--sc-space-1); }
 
 /* ---- notes ---- */
-.notes { display: grid; grid-template-columns: 17.5rem 1fr; background: var(--sc-color-surface);
+.notes { display: grid; grid-template: minmax(0, 1fr) / 17.5rem 1fr; background: var(--sc-color-surface);
          border: var(--sc-border-width-thin) solid var(--sc-color-border); border-radius: var(--sc-radius-4);
-         height: calc(100vh - 10rem); min-height: 28rem; overflow: hidden; }
+         flex: 1; min-height: 28rem; overflow: hidden; }
+/* The open app fills the window below the page title. */
+.notes-page:has(.notes) { display: flex; flex-direction: column;
+                          height: max(34rem, calc(100dvh - var(--sc-size-statusbar) - 2 * var(--sc-layout-page-pad))); }
+.notes-content:has(> .notes) { flex: 1; min-height: 0; display: flex; flex-direction: column; }
 .notes-side { border-right: var(--sc-border-width-thin) solid var(--sc-color-border); display: flex; flex-direction: column; min-width: 0; }
 .notes-side .tools { padding: var(--sc-space-3); display: flex; gap: var(--sc-space-2); border-bottom: var(--sc-border-width-thin) solid var(--sc-color-border); }
 .notes-side .tools button { white-space: nowrap; flex: none; }
@@ -240,7 +245,8 @@ details.fold > summary .sc-icon:first-child { transition: none; } }
 .prose del { color: var(--sc-color-text-muted); }
 
 @media (max-width: 48rem) {
-  .notes { grid-template-columns: 1fr; height: auto; min-height: 0; }
+  .notes-page:has(.notes) { height: auto; }
+  .notes { grid-template: none / 1fr; min-height: 0; }
   .editor .panes { min-height: 60vh; }
   .editor-bar { flex-wrap: wrap; }
   .editor-bar .note-status { flex-basis: 100%; }
@@ -544,6 +550,7 @@ input.mono { font-family: var(--sc-font-family-mono); letter-spacing: .02em; }
 .remote-bar { display: flex; align-items: center; gap: var(--sc-space-3); flex-wrap: wrap; min-height: var(--sc-size-control-md); }
 .remote-title { display: flex; align-items: center; gap: var(--sc-space-2); min-width: 0; }
 .remote-title .tag { margin-left: 0; }
+.remote-title h1 { margin: 0; font-size: var(--sc-type-subheading-size); line-height: var(--sc-type-subheading-leading); letter-spacing: var(--sc-type-subheading-tracking); }
 .remote-tools { margin-left: auto; }
 .remote-stage-wrap { position: relative; flex: 1; min-height: 0; overflow: hidden;
                      border: var(--sc-border-width-thin) solid var(--sc-color-border); border-radius: var(--sc-radius-4); background: var(--sc-color-surface); }

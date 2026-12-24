@@ -44,7 +44,11 @@ changes, copy values from those packages, never by eye.
    nearest step that passes and say so in `tokens.json` (field borders and focus rings
    use step 9, and a few step-11 text colours lean toward 12). `build_tokens.py` fails
    the build if any theme misses a contrast pair.
-9. **Themes and density keep working.** Never hard-code a colour that only looks right in
+9. **Every page has one H1: its name.** Build it with `pageHead()` in `ui.js`, outside the
+   part that changes, so it stays while the page loads or the vault is locked. Cards under it,
+   the vault lock included, use `h2`. Full-window views (an open add-on, a remote session)
+   put a compact H1 in their top bar instead.
+10. **Themes and density keep working.** Never hard-code a colour that only looks right in
    the default theme. Density is Radix Themes `scaling` (dense 90%, comfy 110%); anything
    built from the scales follows it for free.
 

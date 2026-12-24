@@ -2,7 +2,7 @@
 
 import { addons, hideFrames, isInstalled, showFrame } from "../addons.js";
 import { $, api, errorBox, h, icon, skeleton, toast } from "../core.js";
-import { fact } from "../ui.js";
+import { fact, pageHead } from "../ui.js";
 import { vault, vaultGate } from "../vault.js";
 
 const STATE = {
@@ -169,8 +169,7 @@ export function renderAddons(main) {
   const pick = h("button", { type: "button", class: "ghost", onclick: () => input.click() }, icon("upload"), "Install from a file");
   const box = h("div", { class: "sections" }, h("section", { class: "card" }, skeleton(4)));
   main.append(h("div", { class: "page" },
-    h("div", { class: "page-head" }, h("div", {}, h("h1", {}, icon("blocks", "sc-icon--md"), "Add-ons"),
-      h("p", { class: "muted" }, "Optional apps that run on your Sidecar, each shut off from your notes, files and passwords.")), pick, input),
+    pageHead("blocks", "Add-ons", "Optional apps that run on your Sidecar, each shut off from your notes, files and passwords.", pick, input),
     notes, fromFile, box));
 
   let shown = "";
@@ -197,9 +196,10 @@ export function renderAddons(main) {
 /** One add-on's page: its frame once it runs, or why it isn't there yet. */
 export function renderAddon(main, id) {
   let shown = "", closed = false;
-  const message = (...content) => {
+  // `a` is missing only for an address that names no add-on.
+  const message = (a, ...content) => {
     hideFrames();
-    main.replaceChildren(h("div", { class: "page" }, h("div", { class: "gate" }, h("div", { class: "card", role: "status" }, content))));
+    main.replaceChildren(h("div", { class: "page" }, a ? pageHead(a.icon, a.name) : pageHead("blocks", "Add-on"), h("div", { class: "gate" }, h("div", { class: "card", role: "status" }, content))));
   };
   const back = () => h("a", { class: "button ghost", href: "#/addons" }, icon("arrow-left"), "Go to Add-ons");
 
@@ -210,26 +210,26 @@ export function renderAddon(main, id) {
     if (now === shown) return;
     shown = now;
     if (!a || a.state === "available") {
-      return message(h("h1", {}, a ? `${a.name} isn't installed` : "That add-on isn't here"), h("div", { class: "row" }, back()));
+      return message(a, h("h2", {}, a ? `${a.name} isn't installed` : "That add-on isn't here"), h("div", { class: "row" }, back()));
     }
     document.title = `${a.name} · Sidecar`;
     if (a.state === "running" && (vault.state === "unlocked" || a.keep_running)) return open(a);
     if (vault.state !== "unlocked") {
       hideFrames();
-      return main.replaceChildren(h("div", { class: "page" }, vaultGate(() => {})));
+      return main.replaceChildren(h("div", { class: "page" }, pageHead(a.icon, a.name), vaultGate(() => {})));
     }
-    if (a.state === "failed") return message(h("h1", {}, `${a.name} isn't running`), h("p", {}, a.error), h("div", { class: "row" }, back()));
-    message(h("h1", {}, a.state === "installing" ? `Installing ${a.name}…` : `Starting ${a.name}…`),
+    if (a.state === "failed") return message(a, h("h2", {}, `${a.name} isn't running`), h("p", {}, a.error), h("div", { class: "row" }, back()));
+    message(a, h("h2", {}, a.state === "installing" ? `Installing ${a.name}…` : `Starting ${a.name}…`),
       h("p", { class: "muted" }, "This page opens it by itself when it's ready."), skeleton(2));
   }
 
   async function open(a) {
-    if (!a.url) return message(h("h1", {}, `${a.name} has no address`), h("p", { class: "muted" }, "Add-on pages need Sidecar's front door, which isn't part of this setup."));
+    if (!a.url) return message(a, h("h2", {}, `${a.name} has no address`), h("p", { class: "muted" }, "Add-on pages need Sidecar's front door, which isn't part of this setup."));
     // A frame can't show the browser's certificate warning; it just stays empty. Ask first.
     try { await fetch(a.url, { mode: "no-cors", credentials: "include", cache: "no-store" }); }
     catch {
       if (closed) return;
-      return message(h("h1", {}, `Let ${a.name} open here`),
+      return message(a, h("h2", {}, `Let ${a.name} open here`),
         h("p", {}, `${a.name} has an address of its own, and this browser doesn't trust its certificate yet. Open it once in a tab, accept the warning as you did for Sidecar, then come back.`),
         h("div", { class: "row" },
           h("a", { class: "button", href: a.url, target: "_blank", rel: "noopener noreferrer" }, icon("external-link"), `Open ${a.name} in a tab`),
