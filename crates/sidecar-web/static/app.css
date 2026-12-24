@@ -121,6 +121,9 @@ details.fold > summary .sc-icon:first-child { transition: none; } }
 /* ---- home ---- */
 .status-strip { display: grid; gap: var(--sc-layout-gap); grid-template-columns: repeat(auto-fit, minmax(13rem, 1fr)); margin-bottom: var(--sc-space-2); }
 /* .status and .tile are Radix Cards (base styles in sidecar.css). */
+/* A tile with something to do has its button at the right, across both lines. */
+.status:has(> .status-action > *) { display: grid; grid-template-columns: minmax(0, 1fr) auto; column-gap: var(--sc-space-3); }
+.status > .status-action { grid-area: 1 / 2 / span 2; align-self: center; }
 .status .label { display: flex; align-items: center; gap: var(--sc-space-2); font-size: var(--sc-type-caption-size); line-height: var(--sc-type-caption-leading); letter-spacing: var(--sc-type-caption-tracking); color: var(--sc-color-text-muted); }
 .status .value { display: flex; align-items: center; gap: var(--sc-space-2); margin-top: var(--sc-space-2);
                  font-size: var(--sc-type-heading-size); line-height: var(--sc-type-heading-leading); font-weight: var(--sc-type-heading-weight); letter-spacing: var(--sc-type-heading-tracking); color: var(--sc-color-text);
@@ -166,7 +169,10 @@ details.fold > summary .sc-icon:first-child { transition: none; } }
 /* ---- vault gate ---- */
 .gate { max-width: 26rem; margin: var(--sc-space-8) auto; }
 .gate .card { padding: var(--sc-space-5); }
-.gate h2 { margin-bottom: var(--sc-space-1); }
+.gate h2, .vault-dialog h2 { margin-bottom: var(--sc-space-1); }
+.vault-dialog { width: 28rem; }
+.vault-dialog-close { position: absolute; top: var(--sc-space-3); right: var(--sc-space-3); }
+.vault-dialog:has(.recovery) .vault-dialog-close { display: none; }
 
 /* ---- notes ---- */
 .notes { display: grid; grid-template: minmax(0, 1fr) / 17.5rem 1fr; background: var(--sc-color-surface);
@@ -435,14 +441,25 @@ textarea.mono { font-family: var(--sc-font-family-mono); font-size: var(--sc-typ
 .sb-item[data-state="warn"] .sb-dot { background: var(--sc-color-warn); }
 .sb-item[data-state="bad"] .sb-dot { background: var(--sc-color-bad); }
 .sb-item[data-state="bad"] .sb-text { color: var(--sc-color-bad); }
+#sb-vault { flex: none; }
+#sb-vault .sc-btn { margin-left: var(--sc-space-1); }
 .sb-spacer { flex: 1; }
 .sb-spacer + .sb-item { border-left: 0; }
 body:has(.statusbar:not(:empty)) main { padding-bottom: calc(var(--sc-layout-page-pad) + var(--sc-size-statusbar) + var(--bottom-nav)); }
 body:has(.statusbar:not(:empty)) .sidebar { padding-bottom: var(--sc-space-3); }
 body:has(.statusbar:not(:empty)) #toast { bottom: calc(var(--sc-space-5) + var(--sc-size-statusbar) + var(--bottom-nav)); }
-@media (max-width: 64rem) { #sb-vpn, #sb-vault { display: none; } }
+@media (max-width: 64rem) {
+  #sb-vpn { display: none; }
+  /* Unlocking matters more than live speeds: they come back once the vault is open. */
+  .statusbar:has(#sb-vault .sc-btn) .sb-speed { display: none; }
+}
 @media (max-width: 48rem) {
+  /* Taller, so its unlock button can be a thumb's size. */
+  :root { --sc-size-statusbar: var(--sc-size-control-lg); }
   .statusbar { left: 0; }
+  #sb-vault .sb-text { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); }
+  #sb-vault:has(.sc-btn) > .sc-icon, #sb-vault:has(.sc-btn) > .sb-dot { display: none; } /* the button says it */
+  #sb-vault .sc-btn { margin: 0; height: var(--sc-size-control-md); padding: 0 var(--sc-space-3); }
   #sb-ts, #sb-link .sb-text, .sb-spacer { display: none; }
 }
 

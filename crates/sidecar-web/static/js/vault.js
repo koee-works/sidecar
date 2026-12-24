@@ -11,7 +11,6 @@ export const vault = {
   set(state) {
     if (state === this.state) return;
     this.state = state;
-    $("#lock-btn").hidden = state !== "unlocked";
     for (const fn of this.listeners) fn(state);
   },
   async refresh() {
@@ -66,18 +65,24 @@ function minLength(input, err, what) {
   return false;
 }
 
-/** Renders the setup, unlock or recovery form. Calls onOpen() once the vault is unlocked. */
-export function vaultGate(onOpen) {
-  const card = h("div", { class: "card" });
-  const view = h("div", { class: "gate" }, card);
+let gates = 0; // keeps field ids apart when a page and the dialog both show a form
+
+/**
+ * Renders the setup, unlock or recovery form. Calls onOpen() once the vault is unlocked.
+ * `bare` leaves out the card around it, for the dialog.
+ */
+export function vaultGate(onOpen, { bare = false } = {}) {
+  const n = ++gates;
+  const card = h("div", { class: bare ? "" : "card" });
+  const view = h("div", { class: bare ? "" : "gate" }, card);
   if (vault.state === "uninitialized") createForm();
   else unlockForm();
   return view;
 
   function createForm() {
     const err = h("div", { class: "error-text", role: "alert" });
-    const pass = h("input", { type: "password", id: "vault-pass", autocomplete: "new-password", required: true });
-    const again = h("input", { type: "password", id: "vault-pass2", autocomplete: "new-password", required: true });
+    const pass = h("input", { type: "password", id: `vault-pass-${n}`, autocomplete: "new-password", required: true });
+    const again = h("input", { type: "password", id: `vault-pass2-${n}`, autocomplete: "new-password", required: true });
     const submit = h("button", { type: "submit" }, icon("vault"), "Create vault");
     const form = h("form", { onsubmit: async (ev) => {
       ev.preventDefault();
@@ -85,19 +90,21 @@ export function vaultGate(onOpen) {
       if (!minLength(pass, err, "passphrase")) return;
       if (pass.value !== again.value) { err.textContent = "The two passphrases don't match."; again.focus(); return; }
       submit.disabled = true; relabel(submit, "vault", "Creating…");
+      form.setAttribute("aria-busy", "true"); // the answer holds the recovery key: the dialog stays open for it
       try {
         const r = await api("POST", "/api/vault/setup", { passphrase: pass.value, mode: "separate" });
         pass.value = again.value = "";
         vault.mode = "separate"; vault.hasRecoveryKey = true;
-        card.replaceChildren(recoveryKeyPanel(r.recovery_key, () => { vault.set("unlocked"); onOpen(); }, "Open my notes"));
+        card.replaceChildren(recoveryKeyPanel(r.recovery_key, () => { vault.set("unlocked"); onOpen(); }, "Continue"));
       } catch (e) {
         err.textContent = e.message;
+        form.removeAttribute("aria-busy");
         submit.disabled = false; relabel(submit, "vault", "Create vault");
       }
     } },
-      h("div", { class: "field" }, h("label", { for: "vault-pass" }, "Choose a vault passphrase"), pass,
+      h("div", { class: "field" }, h("label", { for: `vault-pass-${n}` }, "Choose a vault passphrase"), pass,
         h("div", { class: "hint" }, "At least 12 characters. It encrypts your notes and files on the Sidecar.")),
-      h("div", { class: "field" }, h("label", { for: "vault-pass2" }, "Type it again"), again),
+      h("div", { class: "field" }, h("label", { for: `vault-pass2-${n}` }, "Type it again"), again),
       err, h("div", { class: "row" }, submit));
     card.replaceChildren(
       h("h2", {}, icon("vault"), "Set up your vault"),
@@ -109,7 +116,7 @@ export function vaultGate(onOpen) {
   function unlockForm() {
     const name = vault.secretName();
     const err = h("div", { class: "error-text", role: "alert" });
-    const pass = h("input", { type: "password", id: "vault-pass", autocomplete: "current-password", required: true });
+    const pass = h("input", { type: "password", id: `vault-pass-${n}`, autocomplete: "current-password", required: true });
     const submit = h("button", { type: "submit" }, icon("lock-open"), "Unlock");
     const form = h("form", { onsubmit: async (ev) => {
       ev.preventDefault();
@@ -126,7 +133,7 @@ export function vaultGate(onOpen) {
         pass.select();
       }
     } },
-      h("div", { class: "field" }, h("label", { for: "vault-pass" }, name.charAt(0).toUpperCase() + name.slice(1)), pass,
+      h("div", { class: "field" }, h("label", { for: `vault-pass-${n}` }, name.charAt(0).toUpperCase() + name.slice(1)), pass,
         vault.mode === "account" ? h("div", { class: "hint" }, "The password you sign in to Sidecar with.") : null),
       err,
       h("div", { class: "row" }, submit,
@@ -142,9 +149,9 @@ export function vaultGate(onOpen) {
     const account = vault.mode === "account";
     const what = account ? "password" : "passphrase";
     const err = h("div", { class: "error-text", role: "alert" });
-    const key = h("input", { type: "text", id: "rk", autocomplete: "off", autocapitalize: "characters", spellcheck: "false", class: "mono", placeholder: "XXXX-XXXX-XXXX-XXXX-XXXX-XXXX-XXXX-XXXX", required: true });
-    const pass = h("input", { type: "password", id: "rk-pass", autocomplete: "new-password", required: true });
-    const again = h("input", { type: "password", id: "rk-pass2", autocomplete: "new-password", required: true });
+    const key = h("input", { type: "text", id: `rk-${n}`, autocomplete: "off", autocapitalize: "characters", spellcheck: "false", class: "mono", placeholder: "XXXX-XXXX-XXXX-XXXX-XXXX-XXXX-XXXX-XXXX", required: true });
+    const pass = h("input", { type: "password", id: `rk-pass-${n}`, autocomplete: "new-password", required: true });
+    const again = h("input", { type: "password", id: `rk-pass2-${n}`, autocomplete: "new-password", required: true });
     const submit = h("button", { type: "submit" }, icon("key-round"), "Open vault");
     const form = h("form", { onsubmit: async (ev) => {
       ev.preventDefault();
@@ -164,13 +171,13 @@ export function vaultGate(onOpen) {
         submit.disabled = false; relabel(submit, "key-round", "Open vault");
       }
     } },
-      h("div", { class: "field" }, h("label", { for: "rk" }, "Recovery key"), key,
+      h("div", { class: "field" }, h("label", { for: `rk-${n}` }, "Recovery key"), key,
         h("div", { class: "hint" }, "Capitals and dashes are optional.")),
-      h("div", { class: "field" }, h("label", { for: "rk-pass" }, account ? "Your current account password" : "New vault passphrase"), pass,
+      h("div", { class: "field" }, h("label", { for: `rk-pass-${n}` }, account ? "Your current account password" : "New vault passphrase"), pass,
         h("div", { class: "hint" }, account
           ? "The password you sign in with now. From here on it unlocks the vault too."
           : "At least 12 characters. It replaces the old passphrase.")),
-      h("div", { class: "field" }, h("label", { for: "rk-pass2" }, "Type it again"), again),
+      h("div", { class: "field" }, h("label", { for: `rk-pass2-${n}` }, "Type it again"), again),
       err,
       h("div", { class: "row" }, submit, h("button", { type: "button", class: "link", onclick: unlockForm }, "Back")));
     card.replaceChildren(
@@ -181,6 +188,55 @@ export function vaultGate(onOpen) {
   }
 }
 
+let dialog = null;
+
+/** Opens the unlock (or set-up) form over whatever page is showing. */
+export async function openVaultDialog() {
+  if (dialog) return;
+  // The page is making the vault or showing its new recovery key, which must not be redrawn.
+  const making = $('#main .recovery, #main .gate form[aria-busy="true"]');
+  if (making) { making.scrollIntoView({ block: "center" }); return; }
+  const opener = document.activeElement;
+  const el = dialog = h("dialog", { class: "sc-dialog vault-dialog" });
+  // The form differs by how the vault was set up, and it may have been unlocked in another tab.
+  try { await vault.refresh(); } catch (e) { dialog = null; toast(e.message); return; }
+  if (dialog !== el) return; // the Sidecar went away meanwhile
+  if (vault.state === "unlocked") { dialog = null; return; }
+  el.setAttribute("aria-label", vault.state === "locked" ? "Unlock the vault" : "Set up your vault");
+  // A new recovery key is shown only once, so nothing but its own button closes the dialog.
+  const mustStay = () => !!el.querySelector('.recovery, form[aria-busy="true"]');
+  let done = false;
+  el.append(
+    h("button", { type: "button", class: "sc-btn sc-btn--icon vault-dialog-close", title: "Close", "aria-label": "Close",
+      onclick: () => { if (!mustStay()) el.close(); } }, icon("x")),
+    vaultGate(() => { done = true; el.close(); }, { bare: true }));
+  el.addEventListener("cancel", (ev) => { if (mustStay()) ev.preventDefault(); });
+  el.addEventListener("close", () => {
+    if (dialog !== el) return;
+    if (!done && mustStay()) { el.showModal(); return; } // some browsers close on a second Escape anyway
+    dialog = null;
+    el.remove();
+    // The button that opened it is often gone once the vault is open.
+    if (done && !(opener && opener.isConnected && opener.offsetParent)) $("#main").focus({ preventScroll: true });
+  });
+  document.body.append(el);
+  el.showModal();
+}
+
+/** Takes the dialog away at once, with anything typed in it: the Sidecar has stopped answering. */
+export function dropVaultDialog() {
+  const el = dialog;
+  dialog = null;
+  if (el) el.remove();
+}
+
+/** A button that opens the dialog, or null while the vault is open or its state isn't known. */
+export function unlockButton(cls) {
+  if (!vault.state || vault.state === "unlocked") return null;
+  const locked = vault.state === "locked";
+  return h("button", { type: "button", class: cls, "aria-haspopup": "dialog", "aria-label": locked ? "Unlock vault" : "Set up vault", onclick: openVaultDialog },
+    icon(locked ? "lock-open" : "vault"), locked ? "Unlock" : "Set up");
+}
 
 export async function lockVault() {
   try {

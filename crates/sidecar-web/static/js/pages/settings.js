@@ -1,7 +1,7 @@
 // Settings page: appearance, vault, updates, power, phone rescue and account.
 
 import { $, api, errorBox, h, icon, relabel, skeleton, toast } from "../core.js";
-import { lockVault, recoveryKeyPanel, vault } from "../vault.js";
+import { lockVault, recoveryKeyPanel, unlockButton, vault } from "../vault.js";
 import { theme } from "../prefs.js";
 import { fact, fold, pageHead, sections, subgrid } from "../ui.js";
 import { rescueCard } from "../rescue.js";
@@ -84,8 +84,7 @@ export function renderSettings(main) {
           fact("fingerprint-pattern", "Unlocks with", vault.mode === "account" ? "Your account password" : "A separate vault passphrase"),
           fact("key-round", "Recovery key", vault.hasRecoveryKey ? "Made" : "None yet", vault.hasRecoveryKey ? "ok" : "warn")]),
       h("div", { class: "row vault-actions" },
-        st === "unlocked" ? h("button", { type: "button", class: "ghost", onclick: lockVault }, icon("lock"), "Lock now") :
-          h("a", { class: "button ghost", href: "#/notes" }, icon(st === "locked" ? "lock-open" : "vault"), st === "locked" ? "Unlock" : "Set up"),
+        st === "unlocked" ? h("button", { type: "button", class: "ghost", onclick: lockVault }, icon("lock"), "Lock now") : unlockButton("sc-btn"),
         st === "unlocked" ? newKeyButton() : null),
       fold("vault-crypto", "shield-check", "How your notes are protected",
         h("dl", { class: "facts" },

@@ -109,8 +109,9 @@ exists.
 1. Choose **Sign in**. If the browser warns about the certificate again (this time for
    `auth.10.12.194.1.sslip.io`), continue the same way as before.
 2. Sign in with your user name and password. The dashboard opens.
-3. Notes and Files ask for your password once more to unlock the vault. It locks again when
-   you unplug Sidecar or it restarts.
+3. Choose **Unlock** and type your password once more to open the vault, which holds your notes
+   and files. The button is on Home, in the sidebar and in the bar along the bottom. The vault
+   locks again after 30 minutes without use, when you unplug Sidecar, or when it restarts.
 
 You're in. Next time, plug Sidecar in, wait for the steady green light, and open
 **Start Sidecar.html** or http://10.12.194.1/.

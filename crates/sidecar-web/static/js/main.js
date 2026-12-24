@@ -1,7 +1,7 @@
 // Entry point: wires up the shell and starts the router.
 
 import { $, api } from "./core.js";
-import { lockVault, vault } from "./vault.js";
+import { lockVault, openVaultDialog, vault } from "./vault.js";
 import { leavePage, markNav, navigate } from "./router.js";
 import { addons, renderAddonLinks } from "./addons.js";
 import { theme } from "./prefs.js";
@@ -11,6 +11,7 @@ import { statusBar } from "./statusbar.js";
 
 document.addEventListener("DOMContentLoaded", () => {
   $("#lock-btn").addEventListener("click", async () => {
+    if (vault.state !== "unlocked") { openVaultDialog(); return; }
     // Save any open note before the key goes away.
     await leavePage();
     await lockVault();

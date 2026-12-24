@@ -1,7 +1,7 @@
 // Home page: status tiles, clock, calendar, usage and app tiles.
 
 import { $, api, h, icon } from "../core.js";
-import { vault } from "../vault.js";
+import { unlockButton, vault } from "../vault.js";
 import { KIND, pageHead, setStatus, statusTile, TS_STATE } from "../ui.js";
 import { sleepBanner } from "../power.js";
 import { updateNotice } from "../update.js";
@@ -61,9 +61,14 @@ export function renderHome(main) {
     setStatus(tailscale, label, cls);
   }).catch(() => setStatus(tailscale, "Not running", "warn"));
 
-  const showVault = (st) => setStatus(vaultTile,
-    st === "unlocked" ? "Unlocked" : st === "locked" ? "Locked" : "Not set up",
-    st === "unlocked" ? "ok" : "warn");
+  const unlock = h("div", { class: "status-action" });
+  vaultTile.el.append(unlock);
+  const showVault = (st) => {
+    setStatus(vaultTile,
+      st === "unlocked" ? "Unlocked" : st === "locked" ? "Locked" : "Not set up",
+      st === "unlocked" ? "ok" : "warn");
+    unlock.replaceChildren(...[unlockButton("sc-btn")].filter(Boolean));
+  };
   vault.refresh().then(() => showVault(vault.state)).catch(() => setStatus(vaultTile, "Unknown", "warn"));
   vault.listeners.add(showVault);
   return () => { timers.forEach(clearInterval); vault.listeners.delete(showVault); addons.listeners.delete(drawTiles); asleep.dispose(); };

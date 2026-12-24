@@ -3,7 +3,7 @@
 import { addons, hideFrames, isInstalled, showFrame } from "../addons.js";
 import { $, api, errorBox, h, icon, skeleton, toast } from "../core.js";
 import { fact, pageHead } from "../ui.js";
-import { vault, vaultGate } from "../vault.js";
+import { openVaultDialog, vault, vaultGate } from "../vault.js";
 
 const STATE = {
   available: ["Not installed", ""], installing: ["Installing…", "info"], stopped: ["Waiting for the vault", "warn"],
@@ -182,7 +182,7 @@ export function renderAddons(main) {
     if (now === shown) return;
     shown = now;
     notes.replaceChildren(...(vault.state === "unlocked" ? [] : [h("div", { class: "sc-callout sc-callout--info addon-note" }, icon("lock"),
-      h("span", {}, "Unlock the vault to install or change add-ons. ", h("a", { href: "#/files" }, "Unlock")))]));
+      h("span", {}, "Unlock the vault to install or change add-ons. ", h("button", { type: "button", class: "link", "aria-haspopup": "dialog", onclick: openVaultDialog }, vault.state === "uninitialized" ? "Set up" : "Unlock")))]));
     box.replaceChildren(...(addons.available
       ? addons.list.map((a) => card(a, draw))
       : [h("section", { class: "card" }, errorBox(new Error(addons.error)))]));
