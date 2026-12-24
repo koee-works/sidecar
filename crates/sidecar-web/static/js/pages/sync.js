@@ -2,7 +2,7 @@
 
 import { api, errorBox, h, icon, skeleton, timeAgo, toast } from "../core.js";
 import { KINDS, sync } from "../sync.js";
-import { fact, fold, sections } from "../ui.js";
+import { fact, fold, pageHead, sections } from "../ui.js";
 import { vault, vaultGate } from "../vault.js";
 
 const STATE = {
@@ -181,8 +181,7 @@ export function renderSync(main, rest) {
   const box = h("div", { class: "sections" }, h("section", { class: "card" }, skeleton(4)));
   const add = h("a", { class: "button", href: "#/sync/add", hidden: true }, icon("plus"), "Add a connection");
   main.append(h("div", { class: "page" },
-    h("div", { class: "page-head" }, h("div", {}, h("h1", {}, icon("folder-sync", "sc-icon--md"), "Sync"),
-      h("p", { class: "muted" }, "Keep files the same on your Sidecar and your home server or cloud.")), add), box));
+    pageHead("folder-sync", "Sync", "Keep files the same on your Sidecar and your home server or cloud.", add), box));
 
   let shown = "";
   function draw(force) {
@@ -226,9 +225,9 @@ const ABOUT = {
 function renderAdd(main, kind) {
   const box = h("div", { class: "sections" });
   const back = h("a", { class: "button ghost", href: kind ? "#/sync/add" : "#/sync" }, icon("arrow-left"), "Back");
-  main.append(h("div", { class: "page" }, h("div", { class: "page-head" },
-    h("div", {}, h("h1", {}, icon(kind ? KINDS[kind].icon : "plus", "sc-icon--md"), kind ? `Connect ${/^[A-Z][a-z]+ (share|server|storage)/.test(KINDS[kind].label) ? `a ${KINDS[kind].label}` : KINDS[kind].label}` : "Add a connection"),
-      h("p", { class: "muted" }, kind ? ABOUT[kind] : "Where should the files in this folder also be?")), back), box));
+  main.append(h("div", { class: "page" },
+    pageHead(kind ? KINDS[kind].icon : "plus", kind ? `Connect ${/^[A-Z][a-z]+ (share|server|storage)/.test(KINDS[kind].label) ? `a ${KINDS[kind].label}` : KINDS[kind].label}` : "Add a connection",
+      kind ? ABOUT[kind] : "Where should the files in this folder also be?", back), box));
   let drawn = false, form = null;
   function draw() {
     if (!vault.state) return;

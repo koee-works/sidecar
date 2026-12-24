@@ -2,7 +2,7 @@
 
 import { $, api, ApiError, errorBox, fmtSize, h, icon, skeleton, toast } from "../core.js";
 import { vault, vaultGate } from "../vault.js";
-import { fact, fold, sections } from "../ui.js";
+import { fact, fold, pageHead, sections } from "../ui.js";
 import { addons, isInstalled } from "../addons.js";
 import { KINDS, sync } from "../sync.js";
 import { fileExt, openViewer, viewable, viewKind } from "../viewer.js";
@@ -464,8 +464,7 @@ export function renderFiles(main, wanted) {
   const card = h("section", { class: "card files-card", "aria-label": "Files" },
     h("div", { class: "file-panes" }, panes.map((p) => p.el)), status, info);
   main.append(h("div", { class: "page page--wide" },
-    h("div", { class: "page-head" }, h("div", {}, h("h1", {}, icon("folder", "sc-icon--md"), "Files"),
-      h("p", { class: "muted" }, "Pick files on the left or right. Copy them straight across, or leave them in the transfer area in between."))),
+    pageHead("folder", "Files", "Pick files on the left or right. Copy them straight across, or leave them in the transfer area in between."),
     sections(card)));
 
   // The open viewer, if any. It goes when the vault locks, along with what it shows.

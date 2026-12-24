@@ -1671,6 +1671,20 @@ mod tests {
         }
     }
 
+    /// Every page starts with the shared page title, so none loses its H1.
+    #[test]
+    fn pages_have_titles() {
+        for (path, src) in JS_MODULES.iter().filter(|(p, _)| p.starts_with("pages/")) {
+            for page in src.split("export function render").skip(1) {
+                let name = page.split('(').next().unwrap();
+                assert!(
+                    page.contains("pageHead("),
+                    "render{name} in static/js/{path} needs pageHead() from ui.js"
+                );
+            }
+        }
+    }
+
     /// Braces in the stylesheets balance and never close more than they opened. A missing
     /// `}` after an `@media` block silently scopes every later rule to that media query.
     #[test]

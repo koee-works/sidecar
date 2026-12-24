@@ -1,11 +1,13 @@
 // Notes page: encrypted markdown notes.
 
 import { $, api, errorBox, h, icon, skeleton, timeAgo, toast } from "../core.js";
+import { pageHead } from "../ui.js";
 import { vault, vaultGate } from "../vault.js";
 
 export function renderNotes(main) {
-  const page = h("div", { class: "page" });
-  main.append(page);
+  const content = h("div", { class: "notes-content" });
+  main.append(h("div", { class: "page notes-page" },
+    pageHead("notebook-pen", "Notes", "Write in markdown. Your notes are encrypted on the Sidecar."), content));
   let editor = null;
   let shown = null; // vault state the page currently shows
 
@@ -14,17 +16,17 @@ export function renderNotes(main) {
     if (shown === vault.state) return;
     shown = vault.state;
     if (editor) { editor.destroy(); editor = null; }
-    page.replaceChildren();
+    content.replaceChildren();
     if (vault.state !== "unlocked") {
-      page.append(vaultGate(show));
+      content.append(vaultGate(show));
     } else {
-      editor = notesApp(page);
+      editor = notesApp(content);
     }
   };
   const onVault = () => show();
 
-  page.append(skeleton(4));
-  vault.refresh().then(show).catch((e) => page.replaceChildren(errorBox(e)));
+  content.append(skeleton(4));
+  vault.refresh().then(show).catch((e) => content.replaceChildren(errorBox(e)));
   vault.listeners.add(onVault);
   return async () => {
     vault.listeners.delete(onVault);

@@ -2,7 +2,7 @@
 
 import { $, api, h, icon } from "../core.js";
 import { vault } from "../vault.js";
-import { KIND, setStatus, statusTile, TS_STATE } from "../ui.js";
+import { KIND, pageHead, setStatus, statusTile, TS_STATE } from "../ui.js";
 import { sleepBanner } from "../power.js";
 import { updateNotice } from "../update.js";
 import { addons, isInstalled } from "../addons.js";
@@ -34,7 +34,7 @@ export function renderHome(main) {
   drawTiles();
   addons.listeners.add(drawTiles);
   main.append(h("div", { class: "page" },
-    h("div", { class: "page-head" }, h("div", {}, h("h1", {}, icon("layout-dashboard", "sc-icon--md"), "Home"), h("p", { class: "muted" }, "Your Sidecar at a glance."))),
+    pageHead("layout-dashboard", "Home", "Your Sidecar at a glance."),
     asleep,
     updateNotice(),
     h("div", { class: "status-strip" }, internet.el, tailscale.el, vaultTile.el),

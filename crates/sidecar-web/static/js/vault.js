@@ -100,7 +100,7 @@ export function vaultGate(onOpen) {
       h("div", { class: "field" }, h("label", { for: "vault-pass2" }, "Type it again"), again),
       err, h("div", { class: "row" }, submit));
     card.replaceChildren(
-      h("h1", {}, icon("vault", "sc-icon--md"), "Set up your vault"),
+      h("h2", {}, icon("vault"), "Set up your vault"),
       h("p", { class: "muted" }, "Notes and other app data are stored encrypted. Pick a passphrase to create the vault. You'll get a recovery key next."),
       form);
     setTimeout(() => pass.focus(), 0);
@@ -132,7 +132,7 @@ export function vaultGate(onOpen) {
       h("div", { class: "row" }, submit,
         vault.hasRecoveryKey ? h("button", { type: "button", class: "link", onclick: recoverForm }, "Forgot it? Use your recovery key") : null));
     card.replaceChildren(
-      h("h1", {}, icon("lock", "sc-icon--md"), "Vault locked"),
+      h("h2", {}, icon("lock"), "Vault locked"),
       h("p", { class: "muted" }, `Notes and files are encrypted. Unlock the vault to open them. It locks again after ${vault.idleMinutes} minutes without use.`),
       form);
     setTimeout(() => pass.focus(), 0);
@@ -174,7 +174,7 @@ export function vaultGate(onOpen) {
       err,
       h("div", { class: "row" }, submit, h("button", { type: "button", class: "link", onclick: unlockForm }, "Back")));
     card.replaceChildren(
-      h("h1", {}, icon("key-round", "sc-icon--md"), "Use your recovery key"),
+      h("h2", {}, icon("key-round"), "Use your recovery key"),
       h("p", { class: "muted" }, "Use this if you forgot your " + vault.secretName() + " or the Sidecar was reset. Your recovery key stays the same."),
       form);
     setTimeout(() => key.focus(), 0);

@@ -3,7 +3,7 @@
 import { $, api, errorBox, h, icon, relabel, skeleton, toast } from "../core.js";
 import { lockVault, recoveryKeyPanel, vault } from "../vault.js";
 import { theme } from "../prefs.js";
-import { fact, fold, sections, subgrid } from "../ui.js";
+import { fact, fold, pageHead, sections, subgrid } from "../ui.js";
 import { rescueCard } from "../rescue.js";
 import { powerCard } from "../power.js";
 import { updateCard } from "../update.js";
@@ -65,7 +65,7 @@ export function renderSettings(main) {
   const vaultBox = h("div", {}, skeleton(2));
   const account = h("div", {}, skeleton(2));
   main.append(h("div", { class: "page" },
-    h("div", { class: "page-head" }, h("div", {}, h("h1", {}, icon("settings", "sc-icon--md"), "Settings"))),
+    pageHead("settings", "Settings"),
     sections(
       h("section", { class: "card", "aria-labelledby": "v-title" },
         h("div", { class: "card-head" }, h("h2", { id: "v-title" }, icon("vault"), "Vault")), vaultBox),

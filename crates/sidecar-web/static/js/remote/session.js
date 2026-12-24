@@ -22,7 +22,7 @@ export function openSession(page, request, info, onClose) {
   const fullBtn = h("button", { type: "button", class: "ghost small", "aria-label": "Full screen", title: "Full screen", onclick: toggleFull }, icon("maximize"));
   const bar = h("div", { class: "remote-bar" },
     backBtn,
-    h("div", { class: "remote-title" }, h("span", { class: "tag" }, SHORT[info.kind]), h("strong", { class: "name" }, info.name)),
+    h("div", { class: "remote-title" }, h("span", { class: "tag" }, SHORT[info.kind]), h("h1", { class: "name" }, info.name)),
     statusText, tools, fullBtn);
   const wrap = h("div", { class: "remote-session" }, bar, h("div", { class: "remote-stage-wrap" }, stage, overlay));
   page.append(wrap);
