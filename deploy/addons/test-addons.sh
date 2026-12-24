@@ -288,8 +288,8 @@ want '{"action":"install","id":"vaultwarden"}' done
 wait_for running 600 vaultwarden
 passwords() { curl -s -m 10 "$@"; }
 site=vaultwarden.apps.10.12.194.1.sslip.io
-passwords "http://127.0.0.1:$PORT/api/config" | grep -q "\"vault\":\"https://$site\"" || fail "it doesn't know its address"
-passwords -i "http://127.0.0.1:$PORT/" | grep -i '^content-security-policy' | grep -q 'https://sidecar.10.12.194.1.sslip.io' ||
+passwords "http://127.0.0.1:$PORT/api/config" | grep "\"vault\":\"https://$site\"" >/dev/null || fail "it doesn't know its address"
+passwords -i "http://127.0.0.1:$PORT/" | grep -i '^content-security-policy' | grep 'https://sidecar.10.12.194.1.sslip.io' >/dev/null ||
   fail "Vaultwarden can't be shown in the dashboard"
 # The one change to its page: no check on the internet when making an account.
 main=$(passwords "http://127.0.0.1:$PORT/" | grep -o 'app/main\.[0-9a-f]*\.js' | awk 'NR == 1')
