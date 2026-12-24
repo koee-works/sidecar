@@ -1,6 +1,7 @@
-# Music: Navidrome 0.65.0 (https://www.navidrome.org, GPL-3.0). See docs/addons.md.
+# Navidrome 0.65.0 (https://www.navidrome.org, GPL-3.0). See docs/addons.md.
+# The id was here before the name: changing it would cut installed ones off from their data.
 id = "music"
-name = "Music"
+name = "Navidrome"
 summary = "Play your own music in the browser, with no internet needed"
 icon = "music"
 version = "0.65.0"

@@ -31,7 +31,7 @@ ExecStopPost=-+/usr/local/lib/sidecar/sidecar-led booting
 NoNewPrivileges=yes
 CapabilityBoundingSet=
 ProtectSystem=strict
-# Folders the owner fills for add-ons (such as Music), and the Synced folder.
+# Folders the owner fills for add-ons (such as Navidrome), and the Synced folder.
 ReadWritePaths=-/var/lib/sidecar-addons/data
 ProtectHome=yes
 PrivateTmp=yes

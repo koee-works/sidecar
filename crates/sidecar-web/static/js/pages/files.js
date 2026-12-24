@@ -14,7 +14,7 @@ import { fileExt, openViewer, viewable, viewKind } from "../viewer.js";
 // - "Transfer area": the plain, flat folder the /host/ page and LocalSend use (/api/host/files).
 // - "USB drives": drives plugged into the Pi (/api/drives). The top level lists the drives;
 //   clicking one opens it, and Eject closes it.
-// - One place per add-on folder, such as Music (/api/addons/<id>/folders/<name>): encrypted,
+// - One place per add-on folder, such as Navidrome's Music (/api/addons/<id>/folders/<name>): encrypted,
 //   and readable by that add-on.
 // - "Synced": folders kept the same on a home server or in a cloud (docs/sync.md). Encrypted
 //   here; the top level lists the connections, which the Sync page makes. The files go through
@@ -443,7 +443,7 @@ function hostNothingPlace() {
 
 export function renderFiles(main, wanted) {
   const status = h("div", { class: "files-progress", hidden: true, role: "status", "aria-live": "polite" });
-  // #/files/music/Music opens the Music add-on's folder on the left, #/files/sync/Home a synced one.
+  // #/files/music/Music opens Navidrome's Music folder on the left, #/files/sync/Home a synced one.
   const [wantedId, wantedFolder] = (wanted || "").split("/").map(decodeURIComponent);
   const left = filePane(!wantedFolder ? "vault" : wantedId === "sync" ? "synced" : `addon:${wantedId}:${wantedFolder}`, false, wantedId === "sync" ? wantedFolder : null);
   const middle = filePane("transfer", true);
@@ -456,7 +456,7 @@ export function renderFiles(main, wanted) {
       fact("inbox", "Transfer area", "The middle column: a plain drop box shared with the This computer page and LocalSend. Not encrypted, so move files to Sidecar to keep them."),
       fact("usb", "USB drives", "Drives plugged into Sidecar's own USB ports. Not encrypted by Sidecar. Eject a drive before you unplug it. FAT, exFAT, NTFS and Linux (ext4) drives work."),
       fact("folder-sync", "Synced", "Folders that are kept the same on your home server or in your cloud, set up on the Sync page. Encrypted on the Sidecar, and not at the other end unless you chose that."),
-      fact("blocks", "Add-on folders", "Folders such as Music, shown once that add-on is installed. Encrypted, and the add-on can read what you put there but not change it."),
+      fact("blocks", "Add-on folders", "Folders such as Navidrome's Music, shown once that add-on is installed. Encrypted, and the add-on can read what you put there but not change it."),
       fact("laptop", "This computer",
         hasFolderAccess
           ? "Your browser asks before Sidecar can see a folder here, and Sidecar sees only that folder, only while this page is open."

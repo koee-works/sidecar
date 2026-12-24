@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# End-to-end test of the add-on manager with the real Music add-on (install, encryption,
-# firewall, lock, unlock, remove) and with one from a file (review, install, update). Needs root on a throwaway machine with systemd, Podman, Caddy
+# End-to-end test of the add-on manager with the real Navidrome add-on, whose id is `music`
+# (install, encryption, firewall, lock, unlock, remove), and with one from a file (review, install, update). Needs root on a throwaway machine with systemd, Podman, Caddy
 # and nftables (CI, or a virtual machine): it creates accounts and changes /etc/caddy.
 #
 #   sudo ADDONS_TEST=throwaway-machine deploy/addons/test-addons.sh path/to/sidecar-addons
@@ -67,49 +67,49 @@ systemctl daemon-reload
 systemctl restart sidecar-addons
 trap 'systemctl stop sidecar-addons' EXIT
 for _ in {1..50}; do [[ -S "$SOCK" ]] && break; sleep 0.2; done
-[[ "$(state)" == available* ]] || fail "Music isn't on offer: $(state)"
+[[ "$(state)" == available* ]] || fail "Navidrome isn't on offer: $(state)"
 want '{"action":"install","id":"music"}' "unlock the vault first"
 
-step "Install Music"
+step "Install Navidrome"
 want "{\"action\":\"unlock\",\"key\":\"$KEY\"}" done
 want '{"action":"install","id":"music"}' done
 wait_for running 900
-[[ "$(page app/)" == 200 ]] || fail "Music's page answered $(page app/)"
+[[ "$(page app/)" == 200 ]] || fail "Navidrome's page answered $(page app/)"
 
 step "It runs without privileges, and its folder is encrypted"
 pid=$(pgrep -f '/app/navidrome' | tail -1)
-[[ "$(awk '/^Uid/ {print $2}' "/proc/$pid/status")" -ge 100 ]] || fail "Music runs as root"
-[[ "$(awk '/^CapEff/ {print $2}' "/proc/$pid/status")" == 0000000000000000 ]] || fail "Music has privileges"
-[[ "$(awk '/^NoNewPrivs/ {print $2}' "/proc/$pid/status")" == 1 ]] || fail "Music could gain privileges"
+[[ "$(awk '/^Uid/ {print $2}' "/proc/$pid/status")" -ge 100 ]] || fail "Navidrome runs as root"
+[[ "$(awk '/^CapEff/ {print $2}' "/proc/$pid/status")" == 0000000000000000 ]] || fail "Navidrome has privileges"
+[[ "$(awk '/^NoNewPrivs/ {print $2}' "/proc/$pid/status")" == 1 ]] || fail "Navidrome could gain privileges"
 [[ "$(stat -c '%U:%G %a' "$DATA")" == "sidecar:sc-music 750" ]] || fail "wrong owner: $(stat -c '%U:%G %a' "$DATA")"
 [[ "$(stat -c '%U %a' "$DATA/folders/Music")" == "sidecar 755" ]] || fail "wrong owner of the Music folder"
 
-step "A song put in the folder shows up; Music can't change it"
+step "A song put in the folder shows up; Navidrome can't change it"
 python3 - "$DATA/folders/Music/Test tone.wav" <<'PY'
 import math, struct, sys, wave
 w = wave.open(sys.argv[1], "wb"); w.setnchannels(1); w.setsampwidth(2); w.setframerate(8000)
 w.writeframes(b"".join(struct.pack("<h", int(9000 * math.sin(i / 3))) for i in range(16000)))
 PY
 chown sidecar:sidecar "$DATA/folders/Music/Test tone.wav"
-inside ls /music | grep -q "Test tone.wav" || fail "Music can't see the song"
-! inside touch /music/planted 2>/dev/null || fail "Music can write to its folder"
-! inside touch /planted 2>/dev/null || fail "Music can write to its own program"
+inside ls /music | grep -q "Test tone.wav" || fail "Navidrome can't see the song"
+! inside touch /music/planted 2>/dev/null || fail "Navidrome can write to its folder"
+! inside touch /planted 2>/dev/null || fail "Navidrome can write to its own program"
 
-step "Music reaches nothing: not the internet, not the Sidecar"
+step "Navidrome reaches nothing: not the internet, not the Sidecar"
 address=$(ip -4 -o addr show scope global | awk '{sub("/.*", "", $4); print $4; exit}')
 python3 -m http.server 8099 --bind "$address" >/dev/null 2>&1 &
 server=$!
 sleep 1
 curl -s -m 5 -o /dev/null "http://$address:8099/" || fail "the test server isn't up"
-! inside wget -q -T 4 -O /dev/null "http://$address:8099/" 2>/dev/null || fail "Music reached the Sidecar"
-! inside wget -q -T 4 -O /dev/null http://1.1.1.1/ 2>/dev/null || fail "Music reached the internet"
+! inside wget -q -T 4 -O /dev/null "http://$address:8099/" 2>/dev/null || fail "Navidrome reached the Sidecar"
+! inside wget -q -T 4 -O /dev/null http://1.1.1.1/ 2>/dev/null || fail "Navidrome reached the internet"
 # The same account outside a container is refused too, so an escape gains nothing.
 ! ( cd / && setpriv --reuid=sc-music --regid=sc-music --clear-groups curl -s -m 5 -o /dev/null "http://$address:8099/" ) ||
   fail "the add-on's account reached the Sidecar"
 kill $server
 
 step "Its page has a site of its own at the front door"
-grep -q '^music.apps.10.12.194.1.sslip.io {' /etc/caddy/addons/music.caddy || fail "no site for Music"
+grep -q '^music.apps.10.12.194.1.sslip.io {' /etc/caddy/addons/music.caddy || fail "no site for Navidrome"
 if [[ -n "$CADDYFILE" ]]; then
   code=$(curl -sk -o /dev/null -m 20 -w '%{http_code}' --resolve music.apps.10.12.194.1.sslip.io:443:127.0.0.1 \
     https://music.apps.10.12.194.1.sslip.io/app/)
@@ -117,20 +117,20 @@ if [[ -n "$CADDYFILE" ]]; then
   [[ "$code" == 503 ]] || fail "the front door answered $code without a sign-in"
 fi
 
-step "Restarting the manager doesn't leave Music running without the vault"
+step "Restarting the manager doesn't leave Navidrome running without the vault"
 systemctl stop sidecar-addons
-# As if a Sidecar update had brought a newer Music: it moves to that build by itself.
+# As if a Sidecar update had brought a newer Navidrome: it moves to that build by itself.
 sed -i 's/@sha256:[0-9a-f]*/@sha256:'"$(printf '0%.0s' {1..64})"'/' /var/lib/sidecar-addons/state.json
 systemctl start sidecar-addons
 for _ in {1..50}; do [[ -S "$SOCK" ]] && break; sleep 0.2; done
-[[ "$(page app/)" == 000 ]] || fail "Music runs although nobody said the vault is open"
+[[ "$(page app/)" == 000 ]] || fail "Navidrome runs although nobody said the vault is open"
 want "{\"action\":\"unlock\",\"key\":\"$KEY\"}" done
 wait_for running 300
-grep -q '"image": ".*@sha256:0000' /var/lib/sidecar-addons/state.json && fail "Music wasn't updated"
+grep -q '"image": ".*@sha256:0000' /var/lib/sidecar-addons/state.json && fail "Navidrome wasn't updated"
 
-step "Lock: Music stops and its folder is unreadable"
+step "Lock: Navidrome stops and its folder is unreadable"
 want '{"action":"lock"}' done
-[[ "$(page app/)" == 000 ]] || fail "Music still answers after locking"
+[[ "$(page app/)" == 000 ]] || fail "Navidrome still answers after locking"
 ! ls "$DATA" | grep -qx folders || fail "names are readable after locking"
 ! cat "$DATA/folders/Music/Test tone.wav" >/dev/null 2>&1 || fail "the song is readable after locking"
 [[ "$(state)" == stopped* ]] || fail "state is $(state)"
@@ -147,10 +147,10 @@ wait_for running 300
 step "Remove, keeping the data, then remove everything"
 want '{"action":"remove","id":"music","delete_data":false}' done
 [[ -f "$DATA/folders/Music/Test tone.wav" || -d "$DATA" ]] || fail "the data is gone"
-[[ ! -e /var/lib/sidecar-addons/images/music && ! -e /etc/caddy/addons/music.caddy ]] || fail "parts of Music are left"
+[[ ! -e /var/lib/sidecar-addons/images/music && ! -e /etc/caddy/addons/music.caddy ]] || fail "parts of Navidrome are left"
 want '{"action":"remove","id":"music","delete_data":true}' done
 [[ ! -e "$DATA" ]] || fail "the data is still there"
-! getent passwd sc-music >/dev/null || fail "Music's account is still there"
+! getent passwd sc-music >/dev/null || fail "Navidrome's account is still there"
 [[ "$(state)" == available* ]] || fail "state is $(state)"
 
 # ---- an add-on from a file: whoami, a tiny page that shows the request it got
@@ -181,7 +181,7 @@ OLDER=1699d99cb4b9acc17f74ca670b3d8d0b7ba27c948b3445f0593b58ebece92f04   # v1.10
 OTHER=c2c89736959e8830c3db090e2f54500499ceb0460267f91dce494728d7327770   # v1.11.0, only for the other kind of processor
 [[ "$(uname -m)" == x86_64 ]] || OTHER=4f90b33ddca9c4d4f06527070d6e503b16d71016edea036842be2a84e60c91cb
 
-step "A file is read before anything happens, and can't pass for Music"
+step "A file is read before anything happens, and can't pass for Navidrome"
 want "$(file review_file 1.0 "$HELLO" none)" '"from_file":true'
 [[ "$(state hello)" == gone ]] || fail "reviewing installed it"
 want "$(file install_file 1.0 "$HELLO" none music)" "belongs to one of Sidecar's own"

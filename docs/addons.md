@@ -1,6 +1,6 @@
 # Add-ons
 
-Add-ons are optional apps that run on the Sidecar beside its own: Music today, later an AI
+Add-ons are optional apps that run on the Sidecar beside its own: Navidrome (music) today, later an AI
 assistant and a calendar. Nothing is installed until the owner picks it on the **Add-ons**
 page (`#/addons`). The core (Notes, Files, Remote, Network, Settings) never depends on one.
 
@@ -57,16 +57,19 @@ The list of installed add-ons, with the manifests that came from files, is in
   folder open, for example for music that plays longer than the vault's idle time.
 - Uploads and copies end when the vault locks.
 
-## Music
+## Navidrome
 
-[Navidrome](https://www.navidrome.org) (GPL-3.0), unchanged, with no network at all. Put songs
-in its **Music** folder on the Files page: from this computer, from Sidecar or from the transfer
+[Navidrome](https://www.navidrome.org) (GPL-3.0) plays music. It runs unchanged,
+with no network at all. Put songs in its **Music** folder on the Files page: from this computer, from Sidecar or from the transfer
 area. It looks for new songs every hour (changeable), and signs the owner in by itself. Music
 keeps playing while other Sidecar pages are open.
 
 Until Sidecar has a publicly trusted certificate, a browser that hasn't installed Sidecar's
-certificate has to accept the warning once for Music's own address. The page says so and
+certificate has to accept the warning once for Navidrome's own address. The page says so and
 offers a button for it.
+
+It was called Music up to v0.7.0. Its `id` is still `music`, also in its address, because the
+place and the encryption key of its data come from the `id`.
 
 ## Install from a file
 
@@ -81,7 +84,7 @@ installing needs internet once.
 - **Updating:** install a newer file with the same `id`. The add-on keeps its data and settings
   and is stopped during the download. If the download fails, the old version runs on. A new
   version that downloads but doesn't start is not undone: install the older file again.
-- A file can't use the `id` of a catalog add-on, so it can't pass for Music or get at its data.
+- A file can't use the `id` of a catalog add-on, so it can't pass for Navidrome or get at its data.
   If an add-on by that `id` was removed but its data kept, the page says that the new one will
   be able to read it.
 - The page of one add-on can't send requests to another add-on or to the dashboard, although
@@ -137,7 +140,7 @@ one, which covers every processor. These are all the fields; anything else is re
 | `[[folders]] name, path` | Up to 4 folders the owner fills from the Files page, read-only for the add-on |
 | `[env]`, `[[settings]]` | Fixed environment, and choices the owner can change. Not for secrets |
 
-Music's [`addon.toml`](../deploy/addons/music/addon.toml) is a complete example. The owner is
+Navidrome's [`addon.toml`](../deploy/addons/music/addon.toml) is a complete example. The owner is
 already signed in when a request arrives, with their name in the `Remote-User` header, so use
 that instead of a login page if you can. If the add-on doesn't start, the Sidecar's log says
 why: `journalctl -u sidecar-addon-<id>`.
@@ -145,6 +148,8 @@ why: `journalctl -u sidecar-addon-<id>`.
 ## Adding an add-on to the catalog
 
 1. Write `deploy/addons/<id>/addon.toml`, as above, and try it from the file first.
+   Someone else's program keeps its own name (Navidrome, not Music). Plain names such as Music
+   are for apps made for Sidecar.
 2. Add it to `CATALOG` in `crates/sidecar-addons/src/lib.rs`.
    To update one, change `version` and `image`. A Sidecar that gets the new catalog downloads
    the new build the next time the add-on starts, and keeps the old one while offline.
@@ -160,7 +165,7 @@ cargo run -p sidecar-addons -- --mock --socket /tmp/sidecar/addons.sock &
 ```
 
 `--mock` pretends to install and run add-ons, for working on the page. The real thing is tested
-by `deploy/addons/test-addons.sh` in CI: it installs Music on a throwaway machine and checks
+by `deploy/addons/test-addons.sh` in CI: it installs Navidrome on a throwaway machine and checks
 privileges, network, encryption, locking and removal, then installs and updates an add-on from
 a file.
 

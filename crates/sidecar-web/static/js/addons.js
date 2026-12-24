@@ -2,7 +2,7 @@
 //
 // An add-on's page lives at its own address (https://<id>.apps.<domain>), so the browser keeps
 // it away from the dashboard. Its frame sits beside #main instead of inside it: leaving the
-// Music page only hides the frame, and the music plays on.
+// Navidrome page only hides the frame, and the music plays on.
 
 import { $, api, h, icon } from "./core.js";
 import { vault } from "./vault.js";

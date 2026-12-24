@@ -105,7 +105,8 @@ pub fn valid_id(id: &str) -> bool {
 }
 
 /// Ids that would be mistaken for something else: `music-download` is the unit that downloads
-/// Music, and a double dash starts the encoded form of a name in another alphabet.
+/// Navidrome (its id is `music`), and a double dash starts the encoded form of a name in another
+/// alphabet.
 fn confusing_id(id: &str) -> bool {
     id.ends_with("-download") || id.contains("--")
 }
@@ -298,6 +299,7 @@ mod tests {
     #[test]
     fn parses_music() {
         let m = Manifest::parse(MUSIC).unwrap();
+        assert_eq!((m.id.as_str(), m.name.as_str()), ("music", "Navidrome"));
         assert_eq!(m.needs.network, Network::None);
         assert_eq!(m.folders[0].path, "/music");
         assert!(m.setting("scan").unwrap().allows("@every 1h"));
@@ -340,8 +342,8 @@ mod tests {
             ("id = \"music\"", "id = \"music-download\""),
             ("id = \"music\"", "id = \"xn--msic-0ra\""),
             // Text that would read as something else, or start a new line in a unit.
-            ("name = \"Music\"", "name = \"Mu\\u202Esic\""),
-            ("name = \"Music\"", "name = \"Music\\nUser=root\""),
+            ("name = \"Navidrome\"", "name = \"Navi\\u202Edrome\""),
+            ("name = \"Navidrome\"", "name = \"Navidrome\\nUser=root\""),
             ("memory_mb = 384", "memory_mb = 9000"),
             ("memory_mb = 384", "memory_mb = 32"),
             ("default = \"@every 1h\"", "default = \"rm -rf\""),

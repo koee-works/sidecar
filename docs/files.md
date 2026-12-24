@@ -15,7 +15,7 @@ area moves below the two columns, and on a phone all three stack.
 | **Transfer area** (middle column) | The plain drop box the `/host/` page and LocalSend use | `/var/lib/sidecar/transfer/` (not encrypted) |
 | **USB** | Drives plugged into the Pi's own USB ports: folders, upload, download, rename, delete | On the drive, not encrypted by Sidecar |
 | **Synced** | Folders kept the same on a home server or in a cloud, shown while sync is on (see [sync.md](sync.md)) | Encrypted, `/var/lib/sidecar-addons/data/sync/folders/` |
-| **Music** and other add-on folders | What you give an add-on to use, shown while it's installed. The add-on can read it, not change it | Encrypted, `/var/lib/sidecar-addons/data/<id>/folders/` (see [addons.md](addons.md)) |
+| **Music** (for Navidrome) and other add-on folders | What you give an add-on to use, shown while it's installed. The add-on can read it, not change it | Encrypted, `/var/lib/sidecar-addons/data/<id>/folders/` (see [addons.md](addons.md)) |
 | **This computer** | A folder on the host, through the host's own browser | Never stored on Sidecar unless copied in |
 
 ## Sidecar storage (encrypted)
